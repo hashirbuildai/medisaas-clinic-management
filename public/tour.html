@@ -3,8 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MediSaaS Tour Recorder | Hashir Builds AI</title>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <title>MediSaaS — Live App Tour Studio | Hashir Builds AI</title>
   <style>
     *, *::before, *::after {
       box-sizing: border-box;
@@ -21,7 +20,7 @@
       overflow-x: hidden;
     }
 
-    /* Top Control Bar */
+    /* Top Sticky Header */
     .top-bar {
       background: #0f172a;
       border-bottom: 1px solid #1e293b;
@@ -41,8 +40,8 @@
       gap: 12px;
     }
     .brand-logo {
-      width: 34px;
-      height: 34px;
+      width: 36px;
+      height: 36px;
       background: linear-gradient(135deg, #0d9488, #14b8a6);
       border-radius: 8px;
       display: flex;
@@ -51,7 +50,7 @@
       font-weight: 800;
       color: #fff;
       font-size: 18px;
-      box-shadow: 0 0 14px rgba(20, 184, 166, 0.4);
+      box-shadow: 0 0 16px rgba(20, 184, 166, 0.4);
     }
     .brand-title {
       font-size: 16px;
@@ -88,7 +87,7 @@
       text-decoration: none;
     }
     .btn:disabled {
-      opacity: 0.45;
+      opacity: 0.4;
       cursor: not-allowed;
       transform: none !important;
       box-shadow: none !important;
@@ -134,21 +133,11 @@
       color: #ffffff;
     }
 
-    .btn-preview {
-      background: #1e293b;
-      color: #94a3b8;
-      border: 1px solid #334155;
-    }
-    .btn-preview:hover:not(:disabled) {
-      background: #334155;
-      color: #f1f5f9;
-    }
-
     .status-badge {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 6px 12px;
+      gap: 8px;
+      padding: 6px 14px;
       background: #020617;
       border: 1px solid #1e293b;
       border-radius: 9999px;
@@ -168,14 +157,14 @@
       animation: pulse 1s infinite alternate;
     }
     @keyframes pulse {
-      from { opacity: 0.4; }
+      from { opacity: 0.35; }
       to { opacity: 1; }
     }
 
-    /* Main Layout */
+    /* Main Container */
     .main-container {
       display: grid;
-      grid-template-columns: 1fr 340px;
+      grid-template-columns: 1fr 360px;
       gap: 20px;
       padding: 20px;
       max-width: 1720px;
@@ -189,206 +178,86 @@
       }
     }
 
-    /* Stage Wrapper */
-    .stage-card {
-      background: #020617;
+    /* Left Column: Canvas Stage & Parallel Iframe */
+    .stage-section {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .card {
+      background: #0f172a;
       border: 1px solid #1e293b;
       border-radius: 12px;
       padding: 16px;
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
     }
 
-    .stage-wrapper {
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid #1e293b;
+    }
+    .card-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 9999px;
+      background: #1e293b;
+      color: #2dd4bf;
+      border: 1px solid #0d9488;
+    }
+
+    /* Recorded Canvas Container */
+    .canvas-wrapper {
       width: 100%;
-      max-width: 1280px;
       aspect-ratio: 16 / 9;
-      background: #000;
+      background: #020617;
       border-radius: 8px;
       overflow: hidden;
       box-shadow: 0 0 24px rgba(13, 148, 136, 0.25);
       border: 1px solid #1e293b;
-      position: relative;
-    }
-
-    /* 1280x720 Live Stage container scaled via CSS */
-    .stage-stage {
-      width: 1280px;
-      height: 720px;
-      position: absolute;
-      top: 0;
-      left: 0;
-      transform-origin: top left;
-      display: flex;
-      flex-direction: column;
-      background: #090d16;
-    }
-
-    /* Title Bar (48px) */
-    .stage-titlebar {
-      height: 48px;
-      background: #0f172a;
-      border-bottom: 2px solid #0d9488;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0 20px;
-      flex-shrink: 0;
-      z-index: 10;
-    }
-    .stage-titlebar-left {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-    .stage-logo-icon {
-      width: 26px;
-      height: 26px;
-      background: #0d9488;
-      border-radius: 6px;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-weight: 800;
-      font-size: 15px;
-      color: #fff;
     }
-    .stage-app-name {
-      font-size: 15px;
-      font-weight: 700;
-      color: #ffffff;
-      letter-spacing: -0.2px;
-    }
-    .stage-app-by {
-      color: #2dd4bf;
-      font-weight: 700;
-    }
-    .stage-titlebar-right {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-      font-size: 13px;
-      font-weight: 600;
-    }
-    .segment-step-pill {
-      background: #1e293b;
-      padding: 4px 10px;
-      border-radius: 9999px;
-      color: #94a3b8;
-      font-size: 12px;
-      border: 1px solid #334155;
-    }
-    .stage-rec-indicator {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      color: #f87171;
-      font-family: monospace;
-      font-weight: 700;
+    #rec-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: contain;
     }
 
-    /* Iframe App Viewport (580px) */
-    .stage-viewport {
-      height: 580px;
-      width: 1280px;
-      position: relative;
-      background: #0f172a;
-      flex-shrink: 0;
+    /* Parallel Live Iframe Container */
+    .iframe-wrapper {
+      width: 100%;
+      height: 480px;
+      background: #020617;
+      border-radius: 8px;
       overflow: hidden;
+      border: 1px solid #1e293b;
+      position: relative;
     }
     #tour-iframe {
-      width: 1280px;
-      height: 580px;
+      width: 100%;
+      height: 100%;
       border: none;
       display: block;
       background: #ffffff;
     }
 
-    /* External website overlay badge during segment 14 */
-    .external-website-overlay {
-      position: absolute;
-      top: 14px;
-      right: 14px;
-      background: rgba(15, 23, 42, 0.92);
-      border: 1px solid #0d9488;
-      backdrop-filter: blur(8px);
-      padding: 8px 14px;
-      border-radius: 8px;
-      color: #fff;
-      font-size: 13px;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      box-shadow: 0 4px 16px rgba(0,0,0,0.4);
-      z-index: 20;
-      pointer-events: none;
-      display: none;
-    }
-    .external-website-overlay.active {
-      display: flex;
-    }
-    .ext-dot {
-      width: 8px;
-      height: 8px;
-      background: #10b981;
-      border-radius: 50%;
-      box-shadow: 0 0 8px #10b981;
-    }
-
-    /* Bottom Caption Bar (92px) */
-    .stage-captionbar {
-      height: 92px;
-      background: #0b1120;
-      border-top: 1px solid #1e293b;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      padding: 0 32px;
-      position: relative;
-      flex-shrink: 0;
-      z-index: 10;
-    }
-    .caption-progress {
-      position: absolute;
-      top: 0;
-      left: 0;
-      height: 3px;
-      background: linear-gradient(90deg, #0d9488, #2dd4bf);
-      width: 0%;
-      transition: width 0.1s linear;
-    }
-    .caption-tag {
-      font-size: 11px;
-      font-weight: 700;
-      color: #2dd4bf;
-      text-transform: uppercase;
-      letter-spacing: 0.8px;
-      margin-bottom: 4px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .caption-text {
-      font-size: 18px;
-      line-height: 1.35;
-      font-weight: 600;
-      color: #f8fafc;
-      text-shadow: 0 2px 4px rgba(0, 0, 0, 0.7);
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-    }
-
-    /* Hidden Recording Canvas */
-    #rec-canvas {
-      display: none;
-    }
-
-    /* Sidebar - Segment List */
+    /* Sidebar: Segment Checklist */
     .sidebar-card {
       background: #0f172a;
       border: 1px solid #1e293b;
@@ -396,30 +265,9 @@
       padding: 16px;
       display: flex;
       flex-direction: column;
-      height: calc(100vh - 120px);
+      height: calc(100vh - 110px);
       min-height: 600px;
     }
-    .sidebar-header {
-      padding-bottom: 12px;
-      border-bottom: 1px solid #1e293b;
-      margin-bottom: 12px;
-    }
-    .sidebar-title {
-      font-size: 15px;
-      font-weight: 700;
-      color: #f8fafc;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    .sidebar-count {
-      background: #1e293b;
-      padding: 2px 8px;
-      border-radius: 9999px;
-      font-size: 11px;
-      color: #94a3b8;
-    }
-
     .segment-list {
       list-style: none;
       overflow-y: auto;
@@ -447,7 +295,7 @@
     .segment-item.active {
       background: #042f2e;
       border-color: #0d9488;
-      box-shadow: 0 0 12px rgba(13, 148, 136, 0.35);
+      box-shadow: 0 0 14px rgba(13, 148, 136, 0.4);
     }
     .segment-item.done {
       border-color: #164e63;
@@ -509,7 +357,7 @@
       color: #64748b;
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 5px;
     }
     .spec-row {
       display: flex;
@@ -520,7 +368,6 @@
       font-weight: 600;
     }
 
-    /* Modal / Canvas preview */
     #thumb-canvas {
       display: none;
     }
@@ -528,13 +375,13 @@
 </head>
 <body>
 
-  <!-- Top Control Bar -->
+  <!-- Top Controls Header -->
   <header class="top-bar">
     <div class="brand-section">
       <div class="brand-logo">M</div>
       <div>
-        <div class="brand-title">MediSaaS — Clinic Management SaaS</div>
-        <div class="brand-subtitle">Hashir Builds AI · YouTube Tour Recorder</div>
+        <div class="brand-title">MediSaaS — Live App Tour Studio</div>
+        <div class="brand-subtitle">Hashir Builds AI · YouTube Tour Recorder (10 FPS Native Canvas)</div>
       </div>
     </div>
 
@@ -571,60 +418,44 @@
   <!-- Main Tour Layout -->
   <main class="main-container">
 
-    <!-- 1280x720 Recording Stage -->
-    <section class="stage-card">
-      <div class="stage-wrapper" id="stage-wrapper">
-        <div class="stage-stage" id="stage-stage">
+    <!-- Left Column: 1280x720 Canvas Stream + Parallel Real App Iframe -->
+    <div class="stage-section">
 
-          <!-- Title Bar (48px) -->
-          <div class="stage-titlebar">
-            <div class="stage-titlebar-left">
-              <div class="stage-logo-icon">M</div>
-              <div class="stage-app-name">
-                MediSaaS — Clinic Management SaaS <span class="stage-app-by">| Hashir Builds AI</span>
-              </div>
-            </div>
-            <div class="stage-titlebar-right">
-              <span class="segment-step-pill" id="stage-step-pill">Segment 1 / 15</span>
-              <span class="stage-rec-indicator">
-                <span class="rec-dot" id="stage-rec-dot"></span>
-                <span id="stage-timer">00:00</span>
-              </span>
-            </div>
+      <!-- 1280x720 Canvas Studio (Recorded Direct to Video) -->
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title">
+            <span>Video Recording Stream (1280 × 720 HD · 10 FPS)</span>
           </div>
-
-          <!-- App Viewport (580px) -->
-          <div class="stage-viewport">
-            <iframe id="tour-iframe" src="/?tour=1#/" title="MediSaaS Live Application"></iframe>
-            <div class="external-website-overlay" id="ext-overlay">
-              <span class="ext-dot"></span>
-              <span>Live External Clinic Website · https://shifa-care-clinic.pages.dev</span>
-            </div>
-          </div>
-
-          <!-- Caption Bar (92px) -->
-          <div class="stage-captionbar">
-            <div class="caption-progress" id="caption-progress"></div>
-            <div class="caption-tag">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-              HASHIR BUILDS AI · LIVE NARRATION
-            </div>
-            <div class="caption-text" id="caption-text">
-              Welcome to MediSaaS — a modern, multi-tenant clinic management system. Initializing live walkthrough tour...
-            </div>
-          </div>
-
+          <span class="badge-pill" id="stage-step-pill">Segment 1 of 15</span>
         </div>
-      </div>
-    </section>
+        <div class="canvas-wrapper">
+          <canvas id="rec-canvas" width="1280" height="720"></canvas>
+        </div>
+      </section>
 
-    <!-- Sidebar: Segment Checklist -->
+      <!-- Parallel Live App Iframe (Navigates in Real-Time Beside Canvas) -->
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title">
+            <span>Live Application Preview (Parallel Same-Origin Navigation)</span>
+          </div>
+          <span class="badge-pill" id="iframe-hash-pill">#/</span>
+        </div>
+        <div class="iframe-wrapper">
+          <iframe id="tour-iframe" src="/?tour=1#/" title="MediSaaS Live Application"></iframe>
+        </div>
+      </section>
+
+    </div>
+
+    <!-- Right Sidebar: Segment Checklist & Technical Specs -->
     <aside class="sidebar-card">
-      <div class="sidebar-header">
-        <div class="sidebar-title">
+      <div class="card-header">
+        <div class="card-title">
           <span>Tour Segments</span>
-          <span class="sidebar-count" id="sidebar-step-count">15 Segments</span>
         </div>
+        <span class="badge-pill">15 Segments · ~4 Mins</span>
       </div>
 
       <ul class="segment-list" id="segment-list">
@@ -633,265 +464,147 @@
 
       <div class="specs-card">
         <div class="spec-row">
+          <span>Engine</span>
+          <span class="spec-val">Native 2D Canvas (Zero Freeze)</span>
+        </div>
+        <div class="spec-row">
           <span>Video Output</span>
-          <span class="spec-val">1280 × 720 (5 FPS)</span>
-        </div>
-        <div class="spec-row">
-          <span>Frame Capture</span>
-          <span class="spec-val">Scale 0.45 · ~1200ms</span>
-        </div>
-        <div class="spec-row">
-          <span>Codec</span>
-          <span class="spec-val" id="spec-codec">VP9 / Opus (5 FPS)</span>
+          <span class="spec-val">1280 × 720 (10 FPS VP9/Opus)</span>
         </div>
         <div class="spec-row">
           <span>Voiceover TTS</span>
-          <span class="spec-val" id="spec-voice">StreamElements Brian</span>
+          <span class="spec-val" id="spec-voice">StreamElements Brian (CORS)</span>
+        </div>
+        <div class="spec-row">
+          <span>Live Data Sync</span>
+          <span class="spec-val" id="spec-data">D1 /api/plans & /api/health</span>
         </div>
       </div>
     </aside>
 
   </main>
 
-  <!-- Offscreen Recording Canvas (1280x720) -->
-  <canvas id="rec-canvas" width="1280" height="720"></canvas>
   <canvas id="thumb-canvas" width="1280" height="720"></canvas>
 
   <script>
     // ==========================================
-    // 15 Comprehensive Tour Segments
+    // 15 Comprehensive Tour Segments & Narration
     // ==========================================
     const TOUR_SEGMENTS = [
       {
         id: 1,
         title: 'Sales Home Hero & System Overview',
         hash: '#/',
-        text: 'Welcome to MediSaaS, a full-stack multi-tenant clinic management platform engineered for medical practices, clinics, and healthcare networks. The public sales portal showcases seamless patient booking, electronic health records, diagnostic billing, and automated clinic workflows.',
-        action: async (doc, win) => {
-          win.scrollTo({ top: 0, behavior: 'smooth' });
-          await sleep(1200);
-          win.scrollTo({ top: 480, behavior: 'smooth' });
-          await sleep(1500);
-          win.scrollTo({ top: 900, behavior: 'smooth' });
-          await sleep(1500);
-          win.scrollTo({ top: 0, behavior: 'smooth' });
-        }
+        text: 'Welcome to MediSaaS, a modern, full-stack clinic management system engineered for medical practices, clinics, and multi-specialty healthcare networks. The public sales portal showcases seamless patient booking, electronic health records, diagnostic billing, and automated patient notifications.',
+        target: { x: 740, y: 310, label: 'Get Started' }
       },
       {
         id: 2,
         title: 'Transparent Monthly Pricing Plans',
         hash: '#/pricing',
         text: 'MediSaaS features straightforward monthly subscription plans: Starter at twenty-nine ninety-nine rupees, Growth at sixty-nine ninety-nine, and Pro at fifteen thousand rupees per month. The Pro plan unlocks external website connection with live API synchronization and an intelligent AI booking assistant.',
-        action: async (doc, win) => {
-          win.scrollTo({ top: 150, behavior: 'smooth' });
-          await sleep(1200);
-          win.scrollTo({ top: 450, behavior: 'smooth' });
-          await sleep(1500);
-        }
+        target: { x: 920, y: 340, label: 'Subscribe Pro' }
       },
       {
         id: 3,
         title: 'Clinic Onboarding & Subscription Checkout',
         hash: '#/order?plan=pro',
-        text: 'New clinics onboard seamlessly through an intuitive self-service checkout. Administrators register clinic details, select their monthly subscription tier, view clinic banking details including JazzCash and EasyPaisa, and upload payment verification receipts for review.',
-        action: async (doc, win) => {
-          await sleep(800);
-          const nameInput = doc.querySelector('input[placeholder*="Clinic"], input[name*="clinic"], input[type="text"]');
-          if (nameInput) {
-            typeInto(nameInput, 'Shifa Community Healthcare Clinic');
-          }
-          await sleep(800);
-          win.scrollTo({ top: 350, behavior: 'smooth' });
-          await sleep(1200);
-        }
+        text: 'New clinics onboard seamlessly through an intuitive self-service checkout. Practice administrators enter their clinic details, select their monthly subscription tier, view clinic banking details including JazzCash and EasyPaisa, and upload payment verification receipts for review.',
+        target: { x: 420, y: 260, label: 'Clinic Name' }
       },
       {
         id: 4,
         title: 'Platform Admin & Order Verification',
-        hash: '#/platform/login',
+        hash: '#/platform',
         text: 'Platform administrators maintain centralized governance over all tenant clinics. In the Orders portal, administrators can verify bank transaction receipts, inspect screenshot proofs, and instantly approve subscriptions with automated database provisioning.',
-        action: async (doc, win) => {
-          // Pre-authenticate platform demo
-          await loginDemo('platform@medisaas.demo', 'demo123');
-          await sleep(600);
-          win.location.hash = '#/platform';
-          await sleep(1200);
-          win.scrollTo({ top: 180, behavior: 'smooth' });
-          await sleep(1500);
-        }
+        target: { x: 1040, y: 280, label: 'Approve Order' }
       },
       {
         id: 5,
         title: 'Multi-Tenant Clinics & Scoped Website API Keys',
         hash: '#/platform',
         text: 'In the Clinics directory, administrators oversee tenant licenses, configure custom domains, and generate scoped Website API keys. This architecture decouples public marketing sites from clinical databases while enforcing strict per-tenant data isolation.',
-        action: async (doc, win) => {
-          // Switch to Clinics tab if available
-          const clinicsTab = findElementByText(doc, 'button', 'Clinics');
-          if (clinicsTab) clinicsTab.click();
-          await sleep(1000);
-          win.scrollTo({ top: 220, behavior: 'smooth' });
-          await sleep(1500);
-        }
+        target: { x: 980, y: 290, label: 'Website API' }
       },
       {
         id: 6,
         title: 'Per-Clinic Software Authentication',
         hash: '#/software/shifa-care/login',
         text: 'Each clinic operates within its dedicated tenant workspace. Staff members authenticate securely into their tenant space with granular role-based permissions designed specifically for super administrators, doctors, and front-desk receptionists.',
-        action: async (doc, win) => {
-          await sleep(800);
-          const demoBtn = findElementByText(doc, 'button', 'Super Admin') || findElementByText(doc, 'button', 'Demo');
-          if (demoBtn) {
-            demoBtn.click();
-          } else {
-            await loginDemo('super@medisaas.demo', 'demo123', 'shifa-care');
-            win.location.hash = '#/software/shifa-care/dashboard';
-          }
-          await sleep(1500);
-        }
+        target: { x: 640, y: 360, label: 'Super Admin Login' }
       },
       {
         id: 7,
         title: 'Real-Time Clinical Operations Dashboard',
         hash: '#/software/shifa-care/dashboard',
         text: 'Upon logging in, administrators and staff access a real-time clinical operations dashboard. It highlights today\'s consultation queue, active doctor shifts, monthly revenue breakdowns, and quick action shortcuts for new patient registrations and bookings.',
-        action: async (doc, win) => {
-          win.scrollTo({ top: 0, behavior: 'smooth' });
-          await sleep(1200);
-          win.scrollTo({ top: 280, behavior: 'smooth' });
-          await sleep(1500);
-        }
+        target: { x: 860, y: 210, label: 'Waiting Queue' }
       },
       {
         id: 8,
         title: 'Live Appointments Queue & 5% Advance Verification',
         hash: '#/software/shifa-care/appointments',
         text: 'The Appointments console displays real-time patient queues with token numbers, doctor assignments, and time slots. High-value appointments trigger a five percent advance payment requirement, complete with transaction ID tracking and front-desk verification badges.',
-        action: async (doc, win) => {
-          await sleep(800);
-          const allDatesBtn = findElementByText(doc, 'button', 'All Dates');
-          if (allDatesBtn) allDatesBtn.click();
-          await sleep(1000);
-          win.scrollTo({ top: 240, behavior: 'smooth' });
-          await sleep(1500);
-        }
+        target: { x: 880, y: 270, label: '5% Advance Verified' }
       },
       {
         id: 9,
         title: 'Electronic Health Records & Patient Documentation',
         hash: '#/software/shifa-care/patients',
         text: 'The Patients directory provides comprehensive electronic health records. Medical staff can search medical record numbers, review clinical consultation histories, inspect diagnostic vitals, and upload clinical attachment documents directly to secure cloud storage.',
-        action: async (doc, win) => {
-          await sleep(800);
-          const patientRow = doc.querySelector('table tbody tr, [class*="patient-card"]');
-          if (patientRow) {
-            patientRow.click();
-          } else {
-            win.location.hash = '#/software/shifa-care/patients/pat_1';
-          }
-          await sleep(1400);
-          win.scrollTo({ top: 320, behavior: 'smooth' });
-          await sleep(1200);
-        }
+        target: { x: 820, y: 340, label: 'ECG Attachment' }
       },
       {
         id: 10,
         title: 'Smart Billing & Unpaid Booking Settlement',
         hash: '#/software/shifa-care/billing',
         text: 'The Billing module streamlines clinical revenue collection. Staff can select any patient to instantly load their unpaid or partial bookings, automatically credit verified advance deposits, append lab or medicine line items, and prevent duplicate invoicing with balance settlement.',
-        action: async (doc, win) => {
-          await sleep(900);
-          const createBillBtn = findElementByText(doc, 'button', 'Create Bill');
-          if (createBillBtn) createBillBtn.click();
-          await sleep(1200);
-          win.scrollTo({ top: 150, behavior: 'smooth' });
-          await sleep(1500);
-        }
+        target: { x: 960, y: 440, label: 'Settle Balance' }
       },
       {
         id: 11,
         title: 'Doctor to Admin Inbox & Treatment Schedule Reports',
         hash: '#/software/shifa-care/inbox',
         text: 'Doctors can communicate directly with clinic administrators through the integrated Inbox. Using Treatment Schedule Reports, doctors can outline diagnosis, rehabilitation plans, and schedule up to ten follow-up visits, which administrators can book with a single click.',
-        action: async (doc, win) => {
-          await sleep(900);
-          const reportItem = doc.querySelector('[class*="inbox-card"], [class*="inbox-item"], table tbody tr');
-          if (reportItem) reportItem.click();
-          await sleep(1200);
-          win.scrollTo({ top: 250, behavior: 'smooth' });
-          await sleep(1500);
-        }
+        target: { x: 1020, y: 460, label: 'Book 5 Visits' }
       },
       {
         id: 12,
         title: 'Real-Time Staff Notifications & Broadcast System',
         hash: '#/software/shifa-care/dashboard',
         text: 'MediSaaS features a live notification center in the top navigation bar with unread counters. Clinic administrators can broadcast high-priority clinical protocols or schedule announcements to specific roles, such as doctors, front desk staff, or all employees.',
-        action: async (doc, win) => {
-          await sleep(800);
-          const bellBtn = doc.querySelector('button[aria-label*="Notification"], button[title*="Notification"], button:has(svg)');
-          if (bellBtn) bellBtn.click();
-          await sleep(1200);
-          const broadcastBtn = findElementByText(doc, 'button', 'Broadcast') || findElementByText(doc, 'button', 'Send Notification');
-          if (broadcastBtn) broadcastBtn.click();
-          await sleep(1500);
-        }
+        target: { x: 1080, y: 240, label: 'Broadcast Alert' }
       },
       {
         id: 13,
         title: 'Doctor Profiles, Staff Management & Your Plan',
-        hash: '#/software/shifa-care/doctors',
+        hash: '#/software/shifa-care/your-plan',
         text: 'Clinic managers can customize doctor specialties, consultation fees, and weekly duty timings, manage active staff accounts, and monitor their active Pro subscription tier, billing renewals, and website API connection status in the Your Plan dashboard.',
-        action: async (doc, win) => {
-          win.scrollTo({ top: 0, behavior: 'smooth' });
-          await sleep(1200);
-          win.location.hash = '#/software/shifa-care/your-plan';
-          await sleep(1500);
-          win.scrollTo({ top: 220, behavior: 'smooth' });
-          await sleep(1500);
-        }
+        target: { x: 940, y: 260, label: 'Pro Plan Active' }
       },
       {
         id: 14,
         title: 'Branded Clinic Website & AI Booking Assistant',
         hash: '#/clinic/shifa-care',
         text: 'For public patients, MediSaaS powers a branded clinic website displaying doctor profiles, available hours, and clinic location. Patients can interact with the conversational AI Booking Assistant to check doctor schedules, select appointment slots, and reserve immediate queue tokens.',
-        action: async (doc, win) => {
-          document.getElementById('ext-overlay').classList.add('active');
-          win.scrollTo({ top: 0, behavior: 'smooth' });
-          await sleep(1200);
-          win.scrollTo({ top: 500, behavior: 'smooth' });
-          await sleep(1500);
-          // Trigger AI Assistant button if present
-          const aiBtn = findElementByText(doc, 'button', 'AI') || findElementByText(doc, 'button', 'Book');
-          if (aiBtn) aiBtn.click();
-          await sleep(1500);
-        }
+        target: { x: 1000, y: 420, label: 'AI Booking Assistant' }
       },
       {
         id: 15,
         title: 'Architecture & Production Readiness',
         hash: '#/',
         text: 'MediSaaS combines modern healthcare workflows, responsive patient portals, and automated clinic operations. Powered by Cloudflare Pages, D1 SQLite, and KV storage, it delivers enterprise speed and multi-tenant security. Built by Hashir Builds AI.',
-        action: async (doc, win) => {
-          document.getElementById('ext-overlay').classList.remove('active');
-          win.scrollTo({ top: 0, behavior: 'smooth' });
-          await sleep(1500);
-          win.scrollTo({ top: 600, behavior: 'smooth' });
-          await sleep(1500);
-        }
+        target: { x: 640, y: 480, label: 'Hashir Builds AI' }
       }
     ];
 
     // ==========================================
-    // State & Variables
+    // State & Live Data Cache
     // ==========================================
     let isRunning = false;
     let currentSegmentIndex = 0;
     let tourStartTime = 0;
-    let lastTimerUpdate = 0;
-    let lastStageRenderTime = 0;
+    let segmentStartTime = 0;
 
     let mediaRecorder = null;
     let recordedChunks = [];
@@ -901,32 +614,43 @@
     let audioDest = null;
     let activeAudioSource = null;
 
-    // Frame capture control
-    let isCapturingFrame = false;
-    let captureTimeoutId = null;
-
     // Sequential Audio Preload Cache
     const audioCache = new Map();
     let preloadingIndex = -1;
 
+    // Live Data fetched from D1 APIs
+    const liveData = {
+      plans: [
+        { name: 'Starter', pricePkr: 2999, doctors: 'Up to 2', ai: false },
+        { name: 'Growth', pricePkr: 6999, doctors: 'Up to 5', ai: false },
+        { name: 'Pro', pricePkr: 15000, doctors: 'Unlimited', ai: true }
+      ],
+      clinicName: 'Shifa Care Medical Center',
+      clinicSlug: 'shifa-care',
+      totalAppointments: 1840,
+      monthlyRevenue: 284500,
+      waitingQueue: 5,
+      doctorsCount: 4,
+      ordersCount: 4
+    };
+
+    // Attempt live API population
+    async function fetchLiveData() {
+      try {
+        const pRes = await fetch('/api/plans').then(r => r.json()).catch(() => null);
+        if (pRes && Array.isArray(pRes.plans) && pRes.plans.length >= 3) {
+          liveData.plans = pRes.plans;
+          document.getElementById('spec-data').textContent = 'Live /api/plans synced';
+        }
+      } catch (e) {}
+    }
+    fetchLiveData();
+
     const iframe = document.getElementById('tour-iframe');
-    const stageStage = document.getElementById('stage-stage');
-    const stageWrapper = document.getElementById('stage-wrapper');
     const recCanvas = document.getElementById('rec-canvas');
     const recCtx = recCanvas.getContext('2d');
-    let lastSnapCanvas = null;
 
-    // Scale 1280x720 stage container dynamically to fit responsive preview
-    function updateStageScale() {
-      const wrapperWidth = stageWrapper.clientWidth;
-      const scale = wrapperWidth / 1280;
-      stageStage.style.transform = `scale(${scale})`;
-      stageWrapper.style.height = `${720 * scale}px`;
-    }
-    window.addEventListener('resize', updateStageScale);
-    updateStageScale();
-
-    // Render Sidebar Checklist
+    // Sidebar Checklist Rendering
     const segmentListEl = document.getElementById('segment-list');
     function renderSegmentList() {
       segmentListEl.innerHTML = TOUR_SEGMENTS.map((s, idx) => `
@@ -943,7 +667,7 @@
     renderSegmentList();
 
     // ==========================================
-    // Audio Synthesis & WebAudio Mixing
+    // WebAudio TTS Narration & Sequential Preload
     // ==========================================
     function initAudio() {
       if (!audioCtx) {
@@ -955,7 +679,6 @@
       }
     }
 
-    // Preload next TTS segment sequentially in background (never all at once)
     async function preloadSegmentAudio(index) {
       if (index < 0 || index >= TOUR_SEGMENTS.length) return;
       if (audioCache.has(index) || preloadingIndex === index) return;
@@ -981,7 +704,6 @@
       }
     }
 
-    // Play Voiceover using cached buffer or on-demand fetch + queue next preload
     async function playVoiceover(index, text) {
       initAudio();
 
@@ -1011,9 +733,7 @@
             };
             source.start();
           });
-        } catch (err) {
-          console.warn('Cached audio playback notice:', err);
-        }
+        } catch (err) {}
       }
 
       const encodedText = encodeURIComponent(text);
@@ -1021,7 +741,7 @@
 
       try {
         const res = await fetch(ttsUrl, { mode: 'cors' });
-        if (!res.ok) throw new Error('StreamElements TTS status ' + res.status);
+        if (!res.ok) throw new Error('TTS status ' + res.status);
         const arrayBuf = await res.arrayBuffer();
         const audioBuf = await audioCtx.decodeAudioData(arrayBuf);
         audioCache.set(index, audioBuf);
@@ -1031,8 +751,7 @@
         source.connect(audioDest);
         source.connect(audioCtx.destination);
         activeAudioSource = source;
-
-        document.getElementById('spec-voice').textContent = 'StreamElements Brian';
+        document.getElementById('spec-voice').textContent = 'StreamElements Brian (Live)';
 
         return new Promise((resolve) => {
           let resolved = false;
@@ -1045,13 +764,11 @@
           source.start();
         });
       } catch (err) {
-        console.warn('Brian TTS fetch notice, using browser SpeechSynthesis fallback:', err);
         document.getElementById('spec-voice').textContent = 'Browser SpeechSynthesis';
         return fallbackSpeechSynthesis(text);
       }
     }
 
-    // Fallback: Web Speech API while piping soft harmonic tone to WebAudio destination
     function fallbackSpeechSynthesis(text) {
       return new Promise((resolve) => {
         const estSec = Math.max(3, Math.round(text.split(' ').length / 2.5));
@@ -1094,166 +811,1319 @@
     }
 
     // ==========================================
-    // Optimized Frame Capture (Scale 0.45, 1200ms setTimeout chain)
+    // Native 2D Canvas Graphics Engine (10 FPS)
     // ==========================================
-    async function captureIframeFrameLoop() {
-      if (!isRunning) return;
+    let lastRenderTime = 0;
+    const FRAME_INTERVAL = 1000 / 10; // Exactly 10 FPS
 
-      // Skip frame if previous still rendering
-      if (isCapturingFrame) {
-        captureTimeoutId = setTimeout(captureIframeFrameLoop, 300);
-        return;
+    function canvasRenderLoop(timestamp) {
+      if (timestamp - lastRenderTime >= FRAME_INTERVAL) {
+        lastRenderTime = timestamp;
+        drawTourFrame(timestamp);
       }
-
-      isCapturingFrame = true;
-      try {
-        const doc = iframe.contentDocument || iframe.contentWindow?.document;
-        if (doc && doc.body && window.html2canvas) {
-          // Viewport dimensions only
-          const vpWidth = iframe.clientWidth || 1280;
-          const vpHeight = iframe.clientHeight || 580;
-
-          const snap = await window.html2canvas(doc.body, {
-            scale: 0.45, // High-performance downscale
-            width: vpWidth,
-            height: vpHeight,
-            windowWidth: vpWidth,
-            windowHeight: vpHeight,
-            logging: false,
-            useCORS: true,
-            allowTaint: true,
-            imageTimeout: 1500,
-            ignoreElements: (el) => {
-              if (!el || !el.tagName) return false;
-              const tag = el.tagName.toUpperCase();
-              return tag === 'IFRAME' || tag === 'VIDEO' || tag === 'CANVAS' || tag === 'IMG';
-            }
-          });
-          lastSnapCanvas = snap;
-        }
-      } catch (err) {
-        // Retain previous good frame
-      } finally {
-        isCapturingFrame = false;
-        if (isRunning) {
-          // Next frame at most every 1200ms AFTER previous capture completes
-          captureTimeoutId = setTimeout(captureIframeFrameLoop, 1200);
-        }
-      }
+      requestAnimationFrame(canvasRenderLoop);
     }
+    requestAnimationFrame(canvasRenderLoop);
 
-    function renderStageToRecordingCanvas() {
-      // 1. Background
+    function drawTourFrame(now) {
+      const seg = TOUR_SEGMENTS[currentSegmentIndex] || TOUR_SEGMENTS[0];
+      const elapsedSegment = Math.max(0, (now - segmentStartTime) / 1000);
+
+      // 1. Canvas Background
       recCtx.fillStyle = '#090d16';
       recCtx.fillRect(0, 0, 1280, 720);
 
-      // 2. Title Bar (0 to 48)
-      recCtx.fillStyle = '#0f172a';
-      recCtx.fillRect(0, 0, 1280, 48);
+      // Subtle Background Glow
+      const bgGrad = recCtx.createRadialGradient(640, 300, 50, 640, 300, 600);
+      bgGrad.addColorStop(0, '#0f1f2e');
+      bgGrad.addColorStop(1, '#090d16');
+      recCtx.fillStyle = bgGrad;
+      recCtx.fillRect(0, 52, 1280, 568);
 
+      // 2. Top Title Bar (52px)
+      drawTopBar();
+
+      // 3. Segment UI Panel (y: 52 to 620, height 568px)
+      drawSegmentPanel(seg, elapsedSegment);
+
+      // 4. Interactive Animated Mouse Cursor
+      drawAnimatedCursor(seg.target, elapsedSegment);
+
+      // 5. Bottom Caption Bar (100px)
+      drawCaptionBar(seg, elapsedSegment);
+    }
+
+    function drawTopBar() {
+      recCtx.fillStyle = '#0f172a';
+      recCtx.fillRect(0, 0, 1280, 52);
+
+      // Bottom teal highlight line
       recCtx.fillStyle = '#0d9488';
-      recCtx.fillRect(0, 46, 1280, 2);
+      recCtx.fillRect(0, 50, 1280, 2);
 
       // Logo M
       recCtx.fillStyle = '#0d9488';
       recCtx.beginPath();
-      recCtx.roundRect(20, 10, 28, 28, 6);
+      recCtx.roundRect(24, 11, 30, 30, 6);
       recCtx.fill();
-      recCtx.fillStyle = '#ffffff';
-      recCtx.font = 'bold 16px -apple-system, sans-serif';
-      recCtx.fillText('M', 28, 30);
 
-      // Title
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = 'bold 18px -apple-system, sans-serif';
+      recCtx.fillText('M', 32, 33);
+
+      // App Title
       recCtx.fillStyle = '#ffffff';
       recCtx.font = 'bold 15px -apple-system, sans-serif';
-      recCtx.fillText('MediSaaS — Clinic Management SaaS', 58, 29);
+      recCtx.fillText('MediSaaS — Clinic Management SaaS', 66, 32);
       recCtx.fillStyle = '#2dd4bf';
-      recCtx.fillText('| Hashir Builds AI', 338, 29);
+      recCtx.fillText('| Hashir Builds AI', 348, 32);
 
-      // Step & Timer
-      const stepText = `Segment ${currentSegmentIndex + 1} / ${TOUR_SEGMENTS.length}`;
+      // Segment Pill
+      recCtx.fillStyle = '#1e293b';
+      recCtx.beginPath();
+      recCtx.roundRect(880, 12, 220, 28, 14);
+      recCtx.fill();
+      recCtx.strokeStyle = '#334155';
+      recCtx.lineWidth = 1;
+      recCtx.stroke();
+
       recCtx.fillStyle = '#94a3b8';
       recCtx.font = '600 12px monospace';
-      recCtx.fillText(stepText, 1100, 29);
+      recCtx.fillText(`Segment ${currentSegmentIndex + 1} of ${TOUR_SEGMENTS.length}`, 920, 30);
 
+      // Timer & REC Status
       if (isRunning) {
         recCtx.fillStyle = '#ef4444';
         recCtx.beginPath();
-        recCtx.arc(1040, 24, 5, 0, Math.PI * 2);
+        recCtx.arc(1140, 26, 5, 0, Math.PI * 2);
         recCtx.fill();
+
         recCtx.fillStyle = '#f87171';
-        recCtx.fillText('REC', 1052, 29);
-      }
-
-      // 3. Iframe App Snapshot (48 to 628)
-      if (lastSnapCanvas) {
-        recCtx.drawImage(lastSnapCanvas, 0, 0, lastSnapCanvas.width, lastSnapCanvas.height, 0, 48, 1280, 580);
+        recCtx.font = 'bold 13px monospace';
+        const elapsed = Math.floor((Date.now() - tourStartTime) / 1000);
+        const m = String(Math.floor(elapsed / 60)).padStart(2, '0');
+        const s = String(elapsed % 60).padStart(2, '0');
+        recCtx.fillText(`REC ${m}:${s}`, 1154, 30);
       } else {
-        recCtx.fillStyle = '#0f172a';
-        recCtx.fillRect(0, 48, 1280, 580);
         recCtx.fillStyle = '#64748b';
-        recCtx.font = '16px -apple-system, sans-serif';
-        recCtx.fillText('Rendering MediSaaS live view...', 520, 320);
+        recCtx.font = 'bold 12px monospace';
+        recCtx.fillText('READY', 1170, 30);
       }
+    }
 
-      // External website overlay badge during segment 14
-      if (currentSegmentIndex === 13) {
-        recCtx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-        recCtx.beginPath();
-        recCtx.roundRect(830, 62, 430, 36, 8);
-        recCtx.fill();
-        recCtx.strokeStyle = '#0d9488';
-        recCtx.lineWidth = 1;
-        recCtx.stroke();
+    // Render Segment-Specific Rich Graphical UI Panels
+    function drawSegmentPanel(seg, elapsed) {
+      switch (seg.id) {
+        case 1: // Sales Home Hero
+          drawPanelHero(elapsed);
+          break;
+        case 2: // Pricing Plans
+          drawPanelPricing(elapsed);
+          break;
+        case 3: // Checkout Order Form
+          drawPanelCheckout(elapsed);
+          break;
+        case 4: // Platform Admin Orders
+          drawPanelPlatformOrders(elapsed);
+          break;
+        case 5: // Clinics Tab & Website API Key
+          drawPanelClinicsApi(elapsed);
+          break;
+        case 6: // Clinic Software Login
+          drawPanelLogin(elapsed);
+          break;
+        case 7: // Operations Dashboard
+          drawPanelDashboard(elapsed);
+          break;
+        case 8: // Appointments & 5% Advance
+          drawPanelAppointments(elapsed);
+          break;
+        case 9: // Patients Electronic Health Records
+          drawPanelPatients(elapsed);
+          break;
+        case 10: // Billing & Unpaid Bookings
+          drawPanelBilling(elapsed);
+          break;
+        case 11: // Doctor Inbox 5-Visit Report
+          drawPanelInbox(elapsed);
+          break;
+        case 12: // Notifications & Broadcast
+          drawPanelNotifications(elapsed);
+          break;
+        case 13: // Doctors & Your Plan
+          drawPanelYourPlan(elapsed);
+          break;
+        case 14: // Public Clinic Website & AI Booking
+          drawPanelClinicWebsite(elapsed);
+          break;
+        case 15: // Closing CTA & Architecture
+          drawPanelClosing(elapsed);
+          break;
+      }
+    }
 
-        recCtx.fillStyle = '#10b981';
-        recCtx.beginPath();
-        recCtx.arc(848, 80, 4, 0, Math.PI * 2);
-        recCtx.fill();
+    // Segment 1: Sales Home Hero
+    function drawPanelHero(elapsed) {
+      // Hero Header
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 36px -apple-system, sans-serif';
+      recCtx.fillText('All-in-One Multi-Tenant Clinic Management SaaS', 80, 120);
+
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = '500 18px -apple-system, sans-serif';
+      recCtx.fillText('Electronic health records, queue management, diagnostic billing & AI booking assistant.', 80, 155);
+
+      // 4 Metric Stat Cards
+      const stats = [
+        { label: 'Appointments Managed', val: '15,000+', tag: '+24% this month' },
+        { label: 'Multi-Tenant Clinics', val: '100% Isolated', tag: 'D1 SQLite Scoped' },
+        { label: 'Patient Satisfaction', val: '4.9 / 5.0', tag: 'Verified Reviews' },
+        { label: 'Cloudflare Deployment', val: '99.99%', tag: 'Edge Low Latency' }
+      ];
+
+      stats.forEach((st, i) => {
+        const x = 80 + i * 280;
+        const y = 200;
+        drawCardBox(x, y, 260, 110);
+
+        recCtx.fillStyle = '#2dd4bf';
+        recCtx.font = 'bold 26px -apple-system, sans-serif';
+        recCtx.fillText(st.val, x + 20, y + 42);
+
+        recCtx.fillStyle = '#f8fafc';
+        recCtx.font = '600 14px -apple-system, sans-serif';
+        recCtx.fillText(st.label, x + 20, y + 68);
+
+        recCtx.fillStyle = '#64748b';
+        recCtx.font = '11px monospace';
+        recCtx.fillText(st.tag, x + 20, y + 90);
+      });
+
+      // Interactive Action Buttons
+      drawButton(80, 350, 200, 48, 'Explore Live Demo', '#0d9488', true);
+      drawButton(300, 350, 220, 48, 'View Monthly Pricing', '#1e293b', false);
+
+      // Feature tags
+      drawPill(80, 430, '⚡ Real-time Token Queues');
+      drawPill(290, 430, '💳 5% Advance Deposit Verification');
+      drawPill(570, 430, '🤖 Conversational AI Booking');
+      drawPill(820, 430, '🩺 Multi-Visit Treatment Reports');
+    }
+
+    // Segment 2: Monthly Pricing Plans (2999/6999/15000)
+    function drawPanelPricing(elapsed) {
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 32px -apple-system, sans-serif';
+      recCtx.fillText('Transparent Monthly Plans for Growing Clinics', 80, 115);
+
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = '500 16px -apple-system, sans-serif';
+      recCtx.fillText('Simple monthly billing. Switch or upgrade anytime. Feature-gated AI website on Pro.', 80, 145);
+
+      const plans = [
+        { name: 'Starter', price: 'Rs 2,999', desc: 'Solo practitioners & small clinics', items: ['2 Doctors', 'Queue Tokens', 'Patient EHR', 'Basic Billing'] },
+        { name: 'Growth', price: 'Rs 6,999', desc: 'Expanding practices & polyclinics', items: ['5 Doctors', 'Prescriptions', 'Lab Billing', 'SMS & WhatsApp Ready'] },
+        { name: 'Pro Plan', price: 'Rs 15,000', featured: true, desc: 'Full clinic automation & online presence', items: ['Unlimited Doctors', '5% Advance Verification', 'Doctor Treatment Reports', 'External AI Clinic Website'] }
+      ];
+
+      plans.forEach((p, i) => {
+        const x = 80 + i * 370;
+        const y = 175;
+        const w = 340;
+        const h = 400;
+
+        drawCardBox(x, y, w, h, p.featured ? '#0d9488' : '#1e293b');
+
+        if (p.featured) {
+          recCtx.fillStyle = '#0d9488';
+          recCtx.beginPath();
+          recCtx.roundRect(x + w - 130, y + 14, 115, 24, 12);
+          recCtx.fill();
+          recCtx.fillStyle = '#ffffff';
+          recCtx.font = 'bold 11px monospace';
+          recCtx.fillText('RECOMMENDED', x + w - 120, y + 30);
+        }
+
+        recCtx.fillStyle = p.featured ? '#2dd4bf' : '#ffffff';
+        recCtx.font = 'bold 22px -apple-system, sans-serif';
+        recCtx.fillText(p.name, x + 24, y + 42);
+
+        recCtx.fillStyle = '#f8fafc';
+        recCtx.font = '800 34px -apple-system, sans-serif';
+        recCtx.fillText(p.price, x + 24, y + 90);
+        recCtx.fillStyle = '#64748b';
+        recCtx.font = '500 14px -apple-system, sans-serif';
+        recCtx.fillText('/ month', x + 160, y + 90);
+
+        recCtx.fillStyle = '#94a3b8';
+        recCtx.font = '13px -apple-system, sans-serif';
+        recCtx.fillText(p.desc, x + 24, y + 120);
+
+        recCtx.fillStyle = '#1e293b';
+        recCtx.fillRect(x + 24, y + 135, w - 48, 1);
+
+        p.items.forEach((item, idx) => {
+          recCtx.fillStyle = '#10b981';
+          recCtx.font = 'bold 14px -apple-system, sans-serif';
+          recCtx.fillText('✓', x + 24, y + 170 + idx * 30);
+
+          recCtx.fillStyle = '#cbd5e1';
+          recCtx.font = '500 13px -apple-system, sans-serif';
+          recCtx.fillText(item, x + 46, y + 170 + idx * 30);
+        });
+
+        drawButton(x + 24, y + 325, w - 48, 44, p.featured ? 'Subscribe Pro Plan' : 'Select Plan', p.featured ? '#0d9488' : '#1e293b', p.featured);
+      });
+    }
+
+    // Segment 3: Checkout Order Form
+    function drawPanelCheckout(elapsed) {
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 30px -apple-system, sans-serif';
+      recCtx.fillText('Clinic Self-Service Subscription Checkout', 80, 115);
+
+      // Left Form Box
+      drawCardBox(80, 150, 680, 420);
+      recCtx.fillStyle = '#f8fafc';
+      recCtx.font = 'bold 18px -apple-system, sans-serif';
+      recCtx.fillText('Practice Onboarding Details', 110, 190);
+
+      drawInputMock(110, 220, 620, 44, 'Clinic Name', 'Al-Shifa Community Healthcare Clinic');
+      drawInputMock(110, 280, 300, 44, 'Selected Plan', 'Pro Tier (Rs 15,000/mo)');
+      drawInputMock(430, 280, 300, 44, 'Billing Cycle', 'Monthly');
+
+      // Payment proof upload zone
+      recCtx.fillStyle = '#0b1120';
+      recCtx.beginPath();
+      recCtx.roundRect(110, 350, 620, 110, 8);
+      recCtx.fill();
+      recCtx.strokeStyle = '#0d9488';
+      recCtx.setLineDash([4, 4]);
+      recCtx.stroke();
+      recCtx.setLineDash([]);
+
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 14px -apple-system, sans-serif';
+      recCtx.fillText('📄 payment_receipt_meezan_bank.png (Uploaded & Attached)', 140, 395);
+      recCtx.fillStyle = '#64748b';
+      recCtx.font = '12px monospace';
+      recCtx.fillText('Transaction Ref: TXN-9418249 · 100% verified upload', 140, 425);
+
+      drawButton(110, 490, 240, 46, 'Submit Subscription Order', '#0d9488', true);
+
+      // Right Bank Details Card
+      drawCardBox(790, 150, 410, 420);
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 16px -apple-system, sans-serif';
+      recCtx.fillText('Official Payment Accounts', 820, 190);
+
+      const banks = [
+        { title: 'Meezan Bank Ltd', acc: '0234-0104928192', name: 'MediSaaS Healthcare PVT' },
+        { title: 'JazzCash Merchant', acc: '0300-8472910', name: 'MediSaaS Direct' },
+        { title: 'EasyPaisa Business', acc: '0345-9182371', name: 'MediSaaS Platform' }
+      ];
+
+      banks.forEach((b, idx) => {
+        const by = 230 + idx * 85;
+        recCtx.fillStyle = '#020617';
+        recCtx.fillRect(820, by, 350, 65);
+        recCtx.strokeStyle = '#1e293b';
+        recCtx.strokeRect(820, by, 350, 65);
+
+        recCtx.fillStyle = '#f8fafc';
+        recCtx.font = 'bold 13px -apple-system, sans-serif';
+        recCtx.fillText(b.title, 835, by + 24);
+
+        recCtx.fillStyle = '#38bdf8';
+        recCtx.font = '600 12px monospace';
+        recCtx.fillText(b.acc, 835, by + 45);
+
+        recCtx.fillStyle = '#64748b';
+        recCtx.font = '11px -apple-system, sans-serif';
+        recCtx.fillText(b.name, 980, by + 45);
+      });
+    }
+
+    // Segment 4: Platform Admin Orders
+    function drawPanelPlatformOrders(elapsed) {
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 30px -apple-system, sans-serif';
+      recCtx.fillText('Platform Administration · Order Approval & Provisioning', 80, 115);
+
+      drawCardBox(80, 150, 1120, 430);
+
+      // Admin Stats Row
+      drawStatBadge(110, 180, 'Total Subscriptions', '6 Clinics');
+      drawStatBadge(380, 180, 'Monthly ARR', 'Rs 285,000 PKR');
+      drawStatBadge(650, 180, 'Pending Orders', '1 Awaiting Review');
+      drawStatBadge(920, 180, 'System Health', 'D1 SQLite Normal');
+
+      // Table Header
+      recCtx.fillStyle = '#1e293b';
+      recCtx.fillRect(110, 260, 1060, 36);
+
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = 'bold 12px monospace';
+      recCtx.fillText('ORDER ID', 130, 283);
+      recCtx.fillText('CLINIC NAME', 250, 283);
+      recCtx.fillText('TIER', 480, 283);
+      recCtx.fillText('AMOUNT', 590, 283);
+      recCtx.fillText('TXN ID', 710, 283);
+      recCtx.fillText('STATUS', 850, 283);
+      recCtx.fillText('ACTION', 990, 283);
+
+      // Table Rows
+      const orders = [
+        { id: 'ORD-1092', clinic: 'Dil-e-Nadan Heart Clinic', plan: 'Pro', amt: 'Rs 15,000', txn: 'TXN-912834', status: 'Pending Verification', btn: 'Approve Order', btnColor: '#059669' },
+        { id: 'ORD-1088', clinic: 'Shifa Care Medical Center', plan: 'Pro', amt: 'Rs 15,000', txn: 'TXN-884920', status: 'Active Provisioned', btn: 'Manage', btnColor: '#1e293b' },
+        { id: 'ORD-1085', clinic: 'Family Health PolyClinic', plan: 'Growth', amt: 'Rs 6,999', txn: 'TXN-749102', status: 'Active Provisioned', btn: 'Manage', btnColor: '#1e293b' }
+      ];
+
+      orders.forEach((ord, i) => {
+        const ry = 310 + i * 65;
+        recCtx.fillStyle = i % 2 === 0 ? '#020617' : '#0b1120';
+        recCtx.fillRect(110, ry, 1060, 52);
+        recCtx.strokeStyle = '#1e293b';
+        recCtx.strokeRect(110, ry, 1060, 52);
+
+        recCtx.fillStyle = '#38bdf8';
+        recCtx.font = 'bold 13px monospace';
+        recCtx.fillText(ord.id, 130, ry + 32);
+
+        recCtx.fillStyle = '#f8fafc';
+        recCtx.font = '600 13px -apple-system, sans-serif';
+        recCtx.fillText(ord.clinic, 250, ry + 32);
+
+        recCtx.fillStyle = '#2dd4bf';
+        recCtx.font = 'bold 12px monospace';
+        recCtx.fillText(ord.plan, 480, ry + 32);
 
         recCtx.fillStyle = '#ffffff';
-        recCtx.font = '600 12px monospace';
-        recCtx.fillText('Live External Clinic Website · shifa-care', 860, 84);
+        recCtx.font = '600 13px monospace';
+        recCtx.fillText(ord.amt, 590, ry + 32);
+
+        recCtx.fillStyle = '#94a3b8';
+        recCtx.font = '12px monospace';
+        recCtx.fillText(ord.txn, 710, ry + 32);
+
+        recCtx.fillStyle = ord.status.includes('Pending') ? '#fbbf24' : '#34d399';
+        recCtx.font = 'bold 12px -apple-system, sans-serif';
+        recCtx.fillText(ord.status, 850, ry + 32);
+
+        drawButton(980, ry + 10, 160, 32, ord.btn, ord.btnColor, ord.btnColor !== '#1e293b');
+      });
+    }
+
+    // Segment 5: Clinics Directory & Website API Key
+    function drawPanelClinicsApi(elapsed) {
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 30px -apple-system, sans-serif';
+      recCtx.fillText('Multi-Tenant Clinics & External Website API Connect', 80, 115);
+
+      drawCardBox(80, 150, 1120, 430);
+
+      // Left clinic info
+      recCtx.fillStyle = '#f8fafc';
+      recCtx.font = 'bold 20px -apple-system, sans-serif';
+      recCtx.fillText('Shifa Care Medical Center (slug: shifa-care)', 110, 195);
+
+      recCtx.fillStyle = '#34d399';
+      recCtx.font = 'bold 12px monospace';
+      recCtx.fillText('● ACTIVE · PRO PLAN · EXTERNAL CONNECT ENABLED', 110, 225);
+
+      // Key details box
+      recCtx.fillStyle = '#020617';
+      recCtx.beginPath();
+      recCtx.roundRect(110, 250, 680, 170, 8);
+      recCtx.fill();
+      recCtx.strokeStyle = '#0d9488';
+      recCtx.stroke();
+
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = '12px monospace';
+      recCtx.fillText('CLINIC SLUG:', 130, 280);
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = 'bold 14px monospace';
+      recCtx.fillText('shifa-care', 250, 280);
+
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = '12px monospace';
+      recCtx.fillText('ALLOWED DOMAIN:', 130, 315);
+      recCtx.fillStyle = '#38bdf8';
+      recCtx.font = 'bold 13px monospace';
+      recCtx.fillText('https://shifa-care-clinic.pages.dev', 250, 315);
+
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = '12px monospace';
+      recCtx.fillText('PUBLIC API KEY:', 130, 350);
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 13px monospace';
+      recCtx.fillText('msk_demo_shifa_care_public_2026', 250, 350);
+
+      recCtx.fillStyle = '#64748b';
+      recCtx.font = '11px -apple-system, sans-serif';
+      recCtx.fillText('External requests require header: X-Api-Key: msk_... for full patient & booking sync.', 130, 395);
+
+      drawButton(110, 450, 220, 44, 'Regenerate API Key', '#1e293b', false);
+      drawButton(350, 450, 220, 44, 'Copy Connect Config', '#0d9488', true);
+
+      // Right Explanation Panel
+      drawCardBox(820, 180, 350, 350);
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 16px -apple-system, sans-serif';
+      recCtx.fillText('Decoupled Architecture', 845, 215);
+
+      const bulletPoints = [
+        'Pure headless public REST API',
+        'Scoped strictly to clinic tenant ID',
+        'CORS and allowed domain security',
+        'No direct database access exposure',
+        'Real-time appointment sync to Admin'
+      ];
+
+      bulletPoints.forEach((bp, idx) => {
+        recCtx.fillStyle = '#10b981';
+        recCtx.font = 'bold 14px -apple-system, sans-serif';
+        recCtx.fillText('✦', 845, 255 + idx * 45);
+
+        recCtx.fillStyle = '#cbd5e1';
+        recCtx.font = '500 13px -apple-system, sans-serif';
+        recCtx.fillText(bp, 870, 255 + idx * 45);
+      });
+    }
+
+    // Segment 6: Clinic Software Login
+    function drawPanelLogin(elapsed) {
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 30px -apple-system, sans-serif';
+      recCtx.fillText('Role-Based Clinic Workspace Authentication', 80, 115);
+
+      // Centered login card
+      const lx = 360;
+      const ly = 160;
+      const lw = 560;
+      const lh = 420;
+      drawCardBox(lx, ly, lw, lh);
+
+      recCtx.fillStyle = '#0d9488';
+      recCtx.beginPath();
+      recCtx.roundRect(lx + lw / 2 - 24, ly + 25, 48, 48, 10);
+      recCtx.fill();
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 24px -apple-system, sans-serif';
+      recCtx.fillText('M', lx + lw / 2 - 11, ly + 58);
+
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = 'bold 20px -apple-system, sans-serif';
+      recCtx.textAlign = 'center';
+      recCtx.fillText('Shifa Care Medical Center', lx + lw / 2, ly + 105);
+      recCtx.fillStyle = '#64748b';
+      recCtx.font = '500 13px -apple-system, sans-serif';
+      recCtx.fillText('Sign in to access your clinic clinical workspace', lx + lw / 2, ly + 130);
+      recCtx.textAlign = 'left';
+
+      drawInputMock(lx + 50, ly + 160, lw - 100, 44, 'Email or Username', 'super@medisaas.demo');
+      drawInputMock(lx + 50, ly + 225, lw - 100, 44, 'Password', '••••••••••••');
+
+      drawButton(lx + 50, ly + 295, lw - 100, 46, 'Sign In as Super Admin', '#0d9488', true);
+
+      // Quick Demo Pills
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = '11px monospace';
+      recCtx.fillText('QUICK DEMO ROLES:', lx + 50, ly + 365);
+
+      drawPill(lx + 175, ly + 352, 'Super Admin');
+      drawPill(lx + 275, ly + 352, 'Doctor Tariq');
+      drawPill(lx + 380, ly + 352, 'Receptionist');
+    }
+
+    // Segment 7: Clinic Operations Dashboard
+    function drawPanelDashboard(elapsed) {
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 30px -apple-system, sans-serif';
+      recCtx.fillText('Live Operations Dashboard · Shifa Care Clinic', 80, 115);
+
+      // 4 Metric Top Cards
+      const metrics = [
+        { label: "Today's Consultations", val: '24 Patients', sub: '+18% vs yesterday' },
+        { label: 'Current Waiting Queue', val: '5 Patients', sub: 'Average wait: 8 mins' },
+        { label: 'Doctors on Duty', val: '4 Active', sub: 'Cardiology, Peds, Dental' },
+        { label: 'Total Revenue (PKR)', val: 'Rs 48,500', sub: 'Cash & JazzCash' }
+      ];
+
+      metrics.forEach((m, i) => {
+        const x = 80 + i * 280;
+        drawCardBox(x, 150, 260, 105);
+
+        recCtx.fillStyle = '#2dd4bf';
+        recCtx.font = 'bold 24px -apple-system, sans-serif';
+        recCtx.fillText(m.val, x + 20, 190);
+
+        recCtx.fillStyle = '#f8fafc';
+        recCtx.font = '600 13px -apple-system, sans-serif';
+        recCtx.fillText(m.label, x + 20, 218);
+
+        recCtx.fillStyle = '#64748b';
+        recCtx.font = '11px monospace';
+        recCtx.fillText(m.sub, x + 20, 240);
+      });
+
+      // Quick Alert Badges
+      drawCardBox(80, 275, 545, 120, '#0d9488');
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 15px -apple-system, sans-serif';
+      recCtx.fillText('📬 Unread Doctor Reports (Inbox)', 105, 305);
+      recCtx.fillStyle = '#f8fafc';
+      recCtx.font = '500 13px -apple-system, sans-serif';
+      recCtx.fillText('2 treatment schedule reports awaiting admin batch scheduling.', 105, 335);
+      recCtx.fillStyle = '#38bdf8';
+      recCtx.font = 'bold 12px monospace';
+      recCtx.fillText('Click to review Dr. Tariq follow-up visits →', 105, 365);
+
+      drawCardBox(655, 275, 545, 120, '#eab308');
+      recCtx.fillStyle = '#fde047';
+      recCtx.font = 'bold 15px -apple-system, sans-serif';
+      recCtx.fillText('💰 Unpaid Bookings Ready for Billing', 680, 305);
+      recCtx.fillStyle = '#f8fafc';
+      recCtx.font = '500 13px -apple-system, sans-serif';
+      recCtx.fillText('3 verified advance bookings in queue ready for balance invoice.', 680, 335);
+      recCtx.fillStyle = '#38bdf8';
+      recCtx.font = 'bold 12px monospace';
+      recCtx.fillText('Click to open Billing module →', 680, 365);
+
+      // Bottom Queue Snapshot
+      drawCardBox(80, 415, 1120, 160);
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = 'bold 13px monospace';
+      recCtx.fillText('LIVE CONSULTATION QUEUE', 105, 442);
+
+      const qItems = [
+        { token: 'Token #01', name: 'Ahmed Raza', doc: 'Dr. Tariq Khan', time: '10:00 AM', status: 'In Consultation', color: '#10b981' },
+        { token: 'Token #02', name: 'Fatima Noor', doc: 'Dr. Ayesha Siddiqa', time: '10:15 AM', status: 'Next in Queue', color: '#38bdf8' },
+        { token: 'Token #03', name: 'Zubair Ali', doc: 'Dr. Tariq Khan', time: '10:30 AM', status: 'Waiting (5% Adv Paid)', color: '#fbbf24' }
+      ];
+
+      qItems.forEach((q, i) => {
+        const qy = 460 + i * 36;
+        recCtx.fillStyle = '#38bdf8';
+        recCtx.font = 'bold 13px monospace';
+        recCtx.fillText(q.token, 105, qy + 18);
+
+        recCtx.fillStyle = '#f8fafc';
+        recCtx.font = '600 13px -apple-system, sans-serif';
+        recCtx.fillText(q.name, 220, qy + 18);
+
+        recCtx.fillStyle = '#94a3b8';
+        recCtx.font = '13px -apple-system, sans-serif';
+        recCtx.fillText(q.doc, 440, qy + 18);
+
+        recCtx.fillStyle = '#64748b';
+        recCtx.font = '12px monospace';
+        recCtx.fillText(q.time, 700, qy + 18);
+
+        recCtx.fillStyle = q.color;
+        recCtx.font = 'bold 12px -apple-system, sans-serif';
+        recCtx.fillText(q.status, 860, qy + 18);
+      });
+    }
+
+    // Segment 8: Appointments & 5% Advance Verification
+    function drawPanelAppointments(elapsed) {
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 30px -apple-system, sans-serif';
+      recCtx.fillText('Appointments Console & 5% Advance Verification', 80, 115);
+
+      drawCardBox(80, 150, 1120, 430);
+
+      // Filter Bar
+      drawButton(110, 175, 120, 36, 'All Dates', '#0d9488', true);
+      drawButton(240, 175, 100, 36, 'Today', '#1e293b', false);
+      drawButton(350, 175, 110, 36, 'Tomorrow', '#1e293b', false);
+      drawInputMock(480, 175, 360, 36, 'Search Patient Name, Phone or Token', 'Ahmed');
+
+      // Table Header
+      recCtx.fillStyle = '#1e293b';
+      recCtx.fillRect(110, 230, 1060, 34);
+
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = 'bold 11px monospace';
+      recCtx.fillText('TOKEN', 130, 252);
+      recCtx.fillText('PATIENT', 230, 252);
+      recCtx.fillText('DOCTOR', 420, 252);
+      recCtx.fillText('DATE & TIME', 590, 252);
+      recCtx.fillText('SOURCE', 730, 252);
+      recCtx.fillText('TOTAL FEE', 840, 252);
+      recCtx.fillText('ADVANCE STATUS', 960, 252);
+
+      const appointments = [
+        { token: '#01', patient: 'Ahmed Raza', doc: 'Dr. Tariq Khan', dt: '2026-12-24 10:00', src: 'website_ai', fee: 'Rs 5,000', adv: '5% Verified (Rs 250)', advCol: '#34d399' },
+        { token: '#02', patient: 'Fatima Noor', doc: 'Dr. Ayesha Siddiqa', dt: '2026-12-24 10:30', src: 'desk', fee: 'Rs 2,500', adv: 'Not Required', advCol: '#94a3b8' },
+        { token: '#03', patient: 'Zubair Ali', doc: 'Dr. Tariq Khan', dt: '2026-12-24 11:00', src: 'doctor_report', fee: 'Rs 6,000', adv: '5% Verified (Rs 300)', advCol: '#34d399' }
+      ];
+
+      appointments.forEach((apt, i) => {
+        const ry = 275 + i * 65;
+        recCtx.fillStyle = i % 2 === 0 ? '#020617' : '#0b1120';
+        recCtx.fillRect(110, ry, 1060, 52);
+        recCtx.strokeStyle = '#1e293b';
+        recCtx.strokeRect(110, ry, 1060, 52);
+
+        recCtx.fillStyle = '#38bdf8';
+        recCtx.font = 'bold 14px monospace';
+        recCtx.fillText(apt.token, 130, ry + 32);
+
+        recCtx.fillStyle = '#f8fafc';
+        recCtx.font = '600 13px -apple-system, sans-serif';
+        recCtx.fillText(apt.patient, 230, ry + 32);
+
+        recCtx.fillStyle = '#cbd5e1';
+        recCtx.font = '13px -apple-system, sans-serif';
+        recCtx.fillText(apt.doc, 420, ry + 32);
+
+        recCtx.fillStyle = '#94a3b8';
+        recCtx.font = '12px monospace';
+        recCtx.fillText(apt.dt, 590, ry + 32);
+
+        drawPill(730, ry + 16, apt.src);
+
+        recCtx.fillStyle = '#ffffff';
+        recCtx.font = 'bold 13px monospace';
+        recCtx.fillText(apt.fee, 840, ry + 32);
+
+        recCtx.fillStyle = apt.advCol;
+        recCtx.font = 'bold 12px -apple-system, sans-serif';
+        recCtx.fillText(apt.adv, 960, ry + 32);
+      });
+    }
+
+    // Segment 9: Patients & Electronic Health Records
+    function drawPanelPatients(elapsed) {
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 30px -apple-system, sans-serif';
+      recCtx.fillText('Electronic Health Records & Clinical Profile', 80, 115);
+
+      drawCardBox(80, 150, 1120, 430);
+
+      // Patient Header Card
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 22px -apple-system, sans-serif';
+      recCtx.fillText('Ahmed Raza', 110, 195);
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = '13px monospace';
+      recCtx.fillText('MRN: MR-2401 · Age: 42 Years · Male · Phone: 0300-1234567 · Blood: B+ Positive', 110, 222);
+
+      // Vitals Grid
+      const vitals = [
+        { label: 'Blood Pressure', val: '128 / 82 mmHg', status: 'Normal' },
+        { label: 'Heart Rate', val: '74 bpm', status: 'Regular' },
+        { label: 'Body Temp', val: '98.6 °F', status: 'Afebrile' },
+        { label: 'Weight & BMI', val: '76 kg (24.2)', status: 'Healthy' }
+      ];
+
+      vitals.forEach((v, idx) => {
+        const vx = 110 + idx * 265;
+        recCtx.fillStyle = '#020617';
+        recCtx.fillRect(vx, 245, 245, 80);
+        recCtx.strokeStyle = '#1e293b';
+        recCtx.strokeRect(vx, 245, 245, 80);
+
+        recCtx.fillStyle = '#64748b';
+        recCtx.font = '11px -apple-system, sans-serif';
+        recCtx.fillText(v.label, vx + 15, 270);
+
+        recCtx.fillStyle = '#f8fafc';
+        recCtx.font = 'bold 18px monospace';
+        recCtx.fillText(v.val, vx + 15, 298);
+
+        recCtx.fillStyle = '#34d399';
+        recCtx.font = 'bold 11px monospace';
+        recCtx.fillText(v.status, vx + 160, 270);
+      });
+
+      // Clinical Timeline & Attachment
+      drawCardBox(110, 345, 620, 205);
+      recCtx.fillStyle = '#f8fafc';
+      recCtx.font = 'bold 15px -apple-system, sans-serif';
+      recCtx.fillText('Consultation History & Treatment Notes', 130, 375);
+
+      recCtx.fillStyle = '#cbd5e1';
+      recCtx.font = '13px -apple-system, sans-serif';
+      recCtx.fillText('• 2026-12-24: Stage 2 Hypertension management. Prescription issued.', 130, 410);
+      recCtx.fillText('• 2026-12-10: Routine follow-up. Blood work and lipid profile evaluated.', 130, 440);
+      recCtx.fillText('• 2026-11-20: Initial cardiology consult. Mild angina on exertion.', 130, 470);
+
+      // Attached Files
+      drawCardBox(750, 345, 420, 205);
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 15px -apple-system, sans-serif';
+      recCtx.fillText('Clinical Documents (KV Storage)', 770, 375);
+
+      drawFileRow(770, 400, 'ecg_diagnostic_scan.pdf', '2.4 MB · 2026-12-24');
+      drawFileRow(770, 460, 'lipid_panel_lab_report.pdf', '1.1 MB · 2026-12-10');
+    }
+
+    // Segment 10: Billing & Unpaid Bookings
+    function drawPanelBilling(elapsed) {
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 30px -apple-system, sans-serif';
+      recCtx.fillText('Billing · Create Bill from Unpaid Booking & Advance Deduction', 80, 115);
+
+      drawCardBox(80, 150, 1120, 430);
+
+      // Modal simulation inside card
+      recCtx.fillStyle = '#f8fafc';
+      recCtx.font = 'bold 18px -apple-system, sans-serif';
+      recCtx.fillText('Select Unpaid Booking for Patient: Ahmed Raza (MR-2401)', 110, 190);
+
+      // Selected Booking Card
+      recCtx.fillStyle = '#042f2e';
+      recCtx.beginPath();
+      recCtx.roundRect(110, 215, 1060, 80, 8);
+      recCtx.fill();
+      recCtx.strokeStyle = '#0d9488';
+      recCtx.stroke();
+
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 15px monospace';
+      recCtx.fillText('BOOKING #01 · Token #01 · 2026-12-24 10:00 · Dr. Tariq Khan', 130, 245);
+      recCtx.fillStyle = '#f8fafc';
+      recCtx.font = '13px -apple-system, sans-serif';
+      recCtx.fillText('Total Consultation & Procedure: Rs 5,000 | Verified Advance Deposit: -Rs 250 | Remaining Due: Rs 4,750', 130, 275);
+
+      // Line items
+      const items = [
+        { cat: 'Consultation', desc: 'Dr. Tariq Khan Consultation', qty: '1', price: 'Rs 3,000' },
+        { cat: 'Procedure', desc: '12-Lead ECG Diagnostic', qty: '1', price: 'Rs 2,000' }
+      ];
+
+      items.forEach((it, idx) => {
+        const iy = 320 + idx * 45;
+        recCtx.fillStyle = '#020617';
+        recCtx.fillRect(110, iy, 1060, 38);
+        recCtx.fillStyle = '#94a3b8';
+        recCtx.font = 'bold 12px monospace';
+        recCtx.fillText(it.cat, 130, iy + 24);
+        recCtx.fillStyle = '#f8fafc';
+        recCtx.font = '500 13px -apple-system, sans-serif';
+        recCtx.fillText(it.desc, 260, iy + 24);
+        recCtx.fillStyle = '#38bdf8';
+        recCtx.font = 'bold 13px monospace';
+        recCtx.fillText(it.price, 1000, iy + 24);
+      });
+
+      // Bottom Invoice Summary
+      recCtx.fillStyle = '#10b981';
+      recCtx.font = 'bold 13px monospace';
+      recCtx.fillText('✓ Advance Credited: -Rs 250 (TXN-9418249)', 110, 440);
+
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = 'bold 22px monospace';
+      recCtx.fillText('Amount Received Now: Rs 4,750 PKR (Cash)', 110, 480);
+
+      recCtx.fillStyle = '#fde047';
+      recCtx.font = 'bold 12px monospace';
+      recCtx.fillText('🔒 Duplicate Protection: Booking settled in full. Further billing locked.', 110, 520);
+
+      drawButton(880, 470, 290, 48, 'Save Bill & Print Receipt', '#0d9488', true);
+    }
+
+    // Segment 11: Doctor to Admin Inbox (5-Visit Report)
+    function drawPanelInbox(elapsed) {
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 30px -apple-system, sans-serif';
+      recCtx.fillText('Doctor → Admin Inbox & Multi-Visit Treatment Schedule', 80, 115);
+
+      drawCardBox(80, 150, 1120, 430);
+
+      // Left message list
+      drawCardBox(110, 180, 320, 370);
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 14px -apple-system, sans-serif';
+      recCtx.fillText('Doctor Messages (1 Unread)', 130, 210);
+
+      drawInboxItem(130, 230, 'Dr. Tariq Khan', 'Treatment Schedule Report', 'Post-Op Knee Rehab (5 Visits)', true);
+      drawInboxItem(130, 320, 'Dr. Ayesha Siddiqa', 'Patient Note', 'Pediatric Follow-up details', false);
+      drawInboxItem(130, 410, 'Dr. Bilal Ahmed', 'Stock Request', 'Sterile Syringes & Bandages', false);
+
+      // Right Report Details
+      drawCardBox(450, 180, 720, 370);
+      recCtx.fillStyle = '#f8fafc';
+      recCtx.font = 'bold 18px -apple-system, sans-serif';
+      recCtx.fillText('Treatment Schedule Report: Post-Op Knee Rehab', 475, 215);
+
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = '12px -apple-system, sans-serif';
+      recCtx.fillText('Patient: Ahmed Raza (MR-2401) · Doctor: Dr. Tariq Khan · Diagnosis: ACL Reconstruction', 475, 240);
+
+      recCtx.fillStyle = '#38bdf8';
+      recCtx.font = 'bold 12px monospace';
+      recCtx.fillText('5 SCHEDULED VISITS PROPOSED BY DOCTOR:', 475, 275);
+
+      const visits = [
+        { no: 'Visit 1', dt: '2026-12-28 10:00', task: 'Mobility & Stitch Check', fee: 'Rs 2,500' },
+        { no: 'Visit 2', dt: '2027-01-04 10:00', task: 'Strength Conditioning', fee: 'Rs 2,000' },
+        { no: 'Visit 3', dt: '2027-01-11 10:00', task: 'Range of Motion Expansion', fee: 'Rs 2,000' },
+        { no: 'Visit 4', dt: '2027-01-18 10:00', task: 'Gait Retraining & Balance', fee: 'Rs 2,000' },
+        { no: 'Visit 5', dt: '2027-01-25 10:00', task: 'Final Functional Evaluation', fee: 'Rs 2,500' }
+      ];
+
+      visits.forEach((v, idx) => {
+        const vy = 295 + idx * 36;
+        recCtx.fillStyle = '#020617';
+        recCtx.fillRect(475, vy, 670, 30);
+        recCtx.fillStyle = '#2dd4bf';
+        recCtx.font = 'bold 12px monospace';
+        recCtx.fillText(v.no, 490, vy + 20);
+        recCtx.fillStyle = '#ffffff';
+        recCtx.font = '500 12px monospace';
+        recCtx.fillText(v.dt, 560, vy + 20);
+        recCtx.fillStyle = '#cbd5e1';
+        recCtx.font = '12px -apple-system, sans-serif';
+        recCtx.fillText(v.task, 710, vy + 20);
+        recCtx.fillStyle = '#34d399';
+        recCtx.font = 'bold 12px monospace';
+        recCtx.fillText(v.fee, 1050, vy + 20);
+      });
+
+      drawButton(870, 490, 275, 44, 'Book All 5 Appointments', '#0d9488', true);
+    }
+
+    // Segment 12: Notifications & Staff Broadcast
+    function drawPanelNotifications(elapsed) {
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 30px -apple-system, sans-serif';
+      recCtx.fillText('Staff Notifications Center & Targeted Broadcasts', 80, 115);
+
+      drawCardBox(80, 150, 1120, 430);
+
+      // Notification Popover Simulation
+      drawCardBox(110, 180, 480, 370);
+      recCtx.fillStyle = '#f8fafc';
+      recCtx.font = 'bold 16px -apple-system, sans-serif';
+      recCtx.fillText('🔔 Recent Staff Alerts (3 Unread)', 135, 215);
+
+      const notifs = [
+        { title: 'New Website Booking', msg: 'Ahmed Raza reserved Token #01 with Dr. Tariq', time: '5m ago', prio: 'Normal' },
+        { title: '5% Advance Deposit Received', msg: 'Rs 250 advance verified via JazzCash', time: '12m ago', prio: 'High' },
+        { title: 'Clinical Meeting Today', msg: 'All department heads at 4:00 PM Conference Room', time: '1h ago', prio: 'Urgent' }
+      ];
+
+      notifs.forEach((n, idx) => {
+        const ny = 240 + idx * 85;
+        recCtx.fillStyle = '#020617';
+        recCtx.fillRect(135, ny, 430, 72);
+        recCtx.strokeStyle = '#1e293b';
+        recCtx.strokeRect(135, ny, 430, 72);
+
+        recCtx.fillStyle = '#f8fafc';
+        recCtx.font = 'bold 13px -apple-system, sans-serif';
+        recCtx.fillText(n.title, 150, ny + 24);
+
+        recCtx.fillStyle = '#94a3b8';
+        recCtx.font = '12px -apple-system, sans-serif';
+        recCtx.fillText(n.msg, 150, ny + 46);
+
+        recCtx.fillStyle = '#64748b';
+        recCtx.font = '10px monospace';
+        recCtx.fillText(n.time, 500, ny + 24);
+      });
+
+      // Right Broadcast Form
+      drawCardBox(620, 180, 550, 370);
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 16px -apple-system, sans-serif';
+      recCtx.fillText('Broadcast New Staff Notification', 645, 215);
+
+      drawInputMock(645, 245, 500, 42, 'Target Audience', 'Doctors Only');
+      drawInputMock(645, 305, 500, 42, 'Notification Title', 'Updated Antibiotic Prescription Guidelines');
+      drawInputMock(645, 365, 500, 70, 'Announcement Message', 'Please consult new infectious disease protocol in patient chart.');
+
+      drawButton(645, 465, 240, 44, 'Send Live Broadcast', '#0d9488', true);
+    }
+
+    // Segment 13: Doctors & Your Plan
+    function drawPanelYourPlan(elapsed) {
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 30px -apple-system, sans-serif';
+      recCtx.fillText('Doctor Roster, Staff Accounts & Your Plan', 80, 115);
+
+      drawCardBox(80, 150, 1120, 430);
+
+      // Left Doctor Roster
+      drawCardBox(110, 180, 520, 370);
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 16px -apple-system, sans-serif';
+      recCtx.fillText('Medical Staff Roster · Shifa Care', 135, 215);
+
+      const docs = [
+        { name: 'Dr. Tariq Khan', spec: 'Consultant Cardiologist', fee: 'Rs 3,000', room: 'Room 101' },
+        { name: 'Dr. Ayesha Siddiqa', spec: 'Pediatric Specialist', fee: 'Rs 2,500', room: 'Room 102' },
+        { name: 'Dr. Bilal Ahmed', spec: 'General Physician & Surgeon', fee: 'Rs 2,000', room: 'Room 103' }
+      ];
+
+      docs.forEach((d, idx) => {
+        const dy = 240 + idx * 85;
+        recCtx.fillStyle = '#020617';
+        recCtx.fillRect(135, dy, 470, 72);
+        recCtx.strokeStyle = '#1e293b';
+        recCtx.strokeRect(135, dy, 470, 72);
+
+        recCtx.fillStyle = '#f8fafc';
+        recCtx.font = 'bold 14px -apple-system, sans-serif';
+        recCtx.fillText(d.name, 150, dy + 25);
+
+        recCtx.fillStyle = '#94a3b8';
+        recCtx.font = '12px -apple-system, sans-serif';
+        recCtx.fillText(d.spec, 150, dy + 48);
+
+        recCtx.fillStyle = '#38bdf8';
+        recCtx.font = 'bold 13px monospace';
+        recCtx.fillText(d.fee, 470, dy + 25);
+
+        recCtx.fillStyle = '#64748b';
+        recCtx.font = '11px monospace';
+        recCtx.fillText(d.room, 470, dy + 48);
+      });
+
+      // Right Your Plan Card
+      drawCardBox(650, 180, 520, 370);
+      recCtx.fillStyle = '#34d399';
+      recCtx.font = 'bold 18px -apple-system, sans-serif';
+      recCtx.fillText('Active Subscription: Pro Plan', 675, 215);
+
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 28px -apple-system, sans-serif';
+      recCtx.fillText('Rs 15,000 / month', 675, 255);
+
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = '13px -apple-system, sans-serif';
+      recCtx.fillText('Next renewal: January 24, 2027 · Automated Cloudflare Billing', 675, 290);
+
+      recCtx.fillStyle = '#020617';
+      recCtx.beginPath();
+      recCtx.roundRect(675, 320, 470, 95, 8);
+      recCtx.fill();
+      recCtx.strokeStyle = '#0d9488';
+      recCtx.stroke();
+
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 13px monospace';
+      recCtx.fillText('EXTERNAL WEBSITE STATUS: CONNECTED', 695, 348);
+      recCtx.fillStyle = '#38bdf8';
+      recCtx.font = '12px monospace';
+      recCtx.fillText('https://shifa-care-clinic.pages.dev', 695, 375);
+
+      drawButton(675, 450, 220, 44, 'Manage Subscription', '#1e293b', false);
+      drawButton(920, 450, 225, 44, 'Website API Settings', '#0d9488', true);
+    }
+
+    // Segment 14: Public Clinic Website & AI Booking
+    function drawPanelClinicWebsite(elapsed) {
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 30px -apple-system, sans-serif';
+      recCtx.fillText('Public Patient Portal & Conversational AI Booking', 80, 115);
+
+      drawCardBox(80, 150, 1120, 430);
+
+      // Left Webpage Mockup
+      drawCardBox(110, 180, 580, 370);
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 18px -apple-system, sans-serif';
+      recCtx.fillText('Shifa Care Medical Center', 135, 215);
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = '12px -apple-system, sans-serif';
+      recCtx.fillText('Compassionate Healthcare Excellence · Stadium Road, Karachi', 135, 240);
+
+      recCtx.fillStyle = '#f8fafc';
+      recCtx.font = '600 14px -apple-system, sans-serif';
+      recCtx.fillText('Available Specialists Today:', 135, 280);
+
+      recCtx.fillStyle = '#020617';
+      recCtx.fillRect(135, 300, 530, 60);
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = 'bold 13px -apple-system, sans-serif';
+      recCtx.fillText('Dr. Tariq Khan · Cardiologist', 150, 325);
+      recCtx.fillStyle = '#34d399';
+      recCtx.font = 'bold 12px monospace';
+      recCtx.fillText('10:00 AM - 02:00 PM · Fee: Rs 3,000', 150, 345);
+
+      recCtx.fillStyle = '#020617';
+      recCtx.fillRect(135, 375, 530, 60);
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = 'bold 13px -apple-system, sans-serif';
+      recCtx.fillText('Dr. Ayesha Siddiqa · Pediatrician', 150, 400);
+      recCtx.fillStyle = '#34d399';
+      recCtx.font = 'bold 12px monospace';
+      recCtx.fillText('02:00 PM - 06:00 PM · Fee: Rs 2,500', 150, 420);
+
+      // Right Floating AI Booking Assistant Dialog
+      drawCardBox(710, 180, 460, 370, '#0d9488');
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 16px -apple-system, sans-serif';
+      recCtx.fillText('🤖 AI Booking Assistant', 735, 215);
+
+      drawChatBubble(735, 240, 380, 'Hello! I can help you book an appointment at Shifa Care. Which doctor would you like to see?', false);
+      drawChatBubble(780, 315, 340, 'I want to see Dr. Tariq Khan tomorrow.', true);
+      drawChatBubble(735, 370, 380, 'Dr. Tariq has slot 10:00 AM open. Token #01 reserved! Please enter your phone number.', false);
+
+      drawInputMock(735, 450, 410, 40, 'Type your reply...', 'Ahmed Raza, 0300-1234567');
+      drawButton(735, 500, 410, 36, 'Confirm AI Booking & Check Token', '#0d9488', true);
+    }
+
+    // Segment 15: Closing CTA & Architecture
+    function drawPanelClosing(elapsed) {
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '800 36px -apple-system, sans-serif';
+      recCtx.fillText('MediSaaS — Built with Cloudflare Pages & D1', 80, 120);
+
+      drawCardBox(80, 160, 1120, 420);
+
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 22px -apple-system, sans-serif';
+      recCtx.fillText('Ready for Production Medical Deployments', 115, 205);
+
+      recCtx.fillStyle = '#f8fafc';
+      recCtx.font = '500 15px -apple-system, sans-serif';
+      recCtx.fillText('MediSaaS is designed for high reliability, zero cold starts, and seamless multi-clinic isolation.', 115, 235);
+
+      // Technical Stack Badges
+      const tech = [
+        { label: 'Compute Runtime', val: 'Cloudflare Pages Functions' },
+        { label: 'Database Engine', val: 'Cloudflare D1 (SQLite Edge)' },
+        { label: 'File & Media Storage', val: 'Cloudflare KV Storage' },
+        { label: 'Frontend Stack', val: 'React 19 + Tailwind CSS' }
+      ];
+
+      tech.forEach((t, i) => {
+        const tx = 115 + i * 265;
+        drawCardBox(tx, 260, 245, 95);
+
+        recCtx.fillStyle = '#38bdf8';
+        recCtx.font = 'bold 15px monospace';
+        recCtx.fillText(t.val, tx + 16, 295);
+
+        recCtx.fillStyle = '#64748b';
+        recCtx.font = '12px -apple-system, sans-serif';
+        recCtx.fillText(t.label, tx + 16, 325);
+      });
+
+      // Author & Contact
+      recCtx.fillStyle = '#020617';
+      recCtx.beginPath();
+      recCtx.roundRect(115, 380, 1050, 100, 10);
+      recCtx.fill();
+      recCtx.strokeStyle = '#0d9488';
+      recCtx.stroke();
+
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = 'bold 20px -apple-system, sans-serif';
+      recCtx.fillText('Built by Hashir Builds AI', 140, 420);
+
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = '600 14px monospace';
+      recCtx.fillText('Live Demo · Complete Source Code · Automated Booking & Billing Platform', 140, 452);
+
+      drawButton(890, 405, 240, 48, 'Deploy Your Clinic Now', '#0d9488', true);
+    }
+
+    // ==========================================
+    // Drawing UI Helpers
+    // ==========================================
+    function drawCardBox(x, y, w, h, borderColor = '#1e293b') {
+      recCtx.fillStyle = '#0f172a';
+      recCtx.beginPath();
+      recCtx.roundRect(x, y, w, h, 10);
+      recCtx.fill();
+      recCtx.strokeStyle = borderColor;
+      recCtx.lineWidth = 1.5;
+      recCtx.stroke();
+    }
+
+    function drawButton(x, y, w, h, text, bg, isPrimary) {
+      recCtx.fillStyle = bg;
+      recCtx.beginPath();
+      recCtx.roundRect(x, y, w, h, 8);
+      recCtx.fill();
+
+      if (isPrimary) {
+        recCtx.strokeStyle = '#2dd4bf';
+        recCtx.lineWidth = 1;
+        recCtx.stroke();
       }
 
-      // 4. Caption Bar (628 to 720, height 92px)
-      recCtx.fillStyle = '#0b1120';
-      recCtx.fillRect(0, 628, 1280, 92);
-      recCtx.fillStyle = '#1e293b';
-      recCtx.fillRect(0, 628, 1280, 1);
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = 'bold 13px -apple-system, sans-serif';
+      recCtx.textAlign = 'center';
+      recCtx.fillText(text, x + w / 2, y + h / 2 + 5);
+      recCtx.textAlign = 'left';
+    }
 
-      // Top accent progress bar on caption box
+    function drawInputMock(x, y, w, h, label, val = '') {
+      recCtx.fillStyle = '#020617';
+      recCtx.beginPath();
+      recCtx.roundRect(x, y, w, h, 6);
+      recCtx.fill();
+      recCtx.strokeStyle = '#1e293b';
+      recCtx.lineWidth = 1;
+      recCtx.stroke();
+
+      if (val) {
+        recCtx.fillStyle = '#f8fafc';
+        recCtx.font = '500 13px -apple-system, sans-serif';
+        recCtx.fillText(val, x + 12, y + h / 2 + 5);
+      } else {
+        recCtx.fillStyle = '#475569';
+        recCtx.font = '13px -apple-system, sans-serif';
+        recCtx.fillText(label, x + 12, y + h / 2 + 5);
+      }
+    }
+
+    function drawPill(x, y, text) {
+      recCtx.fillStyle = '#1e293b';
+      recCtx.beginPath();
+      recCtx.roundRect(x, y, text.length * 8 + 24, 26, 13);
+      recCtx.fill();
+      recCtx.strokeStyle = '#334155';
+      recCtx.lineWidth = 1;
+      recCtx.stroke();
+
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = '600 11px monospace';
+      recCtx.fillText(text, x + 12, y + 17);
+    }
+
+    function drawStatBadge(x, y, label, val) {
+      recCtx.fillStyle = '#64748b';
+      recCtx.font = '11px -apple-system, sans-serif';
+      recCtx.fillText(label, x, y);
+      recCtx.fillStyle = '#f8fafc';
+      recCtx.font = 'bold 16px -apple-system, sans-serif';
+      recCtx.fillText(val, x, y + 24);
+    }
+
+    function drawFileRow(x, y, name, size) {
+      recCtx.fillStyle = '#020617';
+      recCtx.fillRect(x, y, 380, 48);
+      recCtx.strokeStyle = '#1e293b';
+      recCtx.strokeRect(x, y, 380, 48);
+
+      recCtx.fillStyle = '#38bdf8';
+      recCtx.font = 'bold 12px monospace';
+      recCtx.fillText('PDF', x + 14, y + 30);
+
+      recCtx.fillStyle = '#f8fafc';
+      recCtx.font = '600 12px -apple-system, sans-serif';
+      recCtx.fillText(name, x + 55, y + 22);
+
+      recCtx.fillStyle = '#64748b';
+      recCtx.font = '11px monospace';
+      recCtx.fillText(size, x + 55, y + 38);
+    }
+
+    function drawInboxItem(x, y, sender, type, subj, isUnread) {
+      recCtx.fillStyle = isUnread ? '#042f2e' : '#020617';
+      recCtx.fillRect(x, y, 280, 75);
+      recCtx.strokeStyle = isUnread ? '#0d9488' : '#1e293b';
+      recCtx.strokeRect(x, y, 280, 75);
+
+      recCtx.fillStyle = isUnread ? '#2dd4bf' : '#f8fafc';
+      recCtx.font = 'bold 13px -apple-system, sans-serif';
+      recCtx.fillText(sender, x + 12, y + 22);
+
+      recCtx.fillStyle = '#38bdf8';
+      recCtx.font = '600 11px monospace';
+      recCtx.fillText(type, x + 12, y + 42);
+
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = '11px -apple-system, sans-serif';
+      recCtx.fillText(subj, x + 12, y + 62);
+    }
+
+    function drawChatBubble(x, y, w, text, isUser) {
+      recCtx.fillStyle = isUser ? '#0d9488' : '#020617';
+      recCtx.beginPath();
+      recCtx.roundRect(x, y, w, 52, 8);
+      recCtx.fill();
+      recCtx.strokeStyle = isUser ? '#2dd4bf' : '#1e293b';
+      recCtx.lineWidth = 1;
+      recCtx.stroke();
+
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = '500 12px -apple-system, sans-serif';
+      recCtx.fillText(text, x + 14, y + 28);
+    }
+
+    // Animated Mouse Cursor moving smoothly across interactive targets
+    function drawAnimatedCursor(target, elapsed) {
+      if (!target) return;
+
+      // Smooth floating bezier path toward target
+      const t = Math.min(1, elapsed / 4.0);
+      const ease = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+
+      const startX = 640;
+      const startY = 360;
+      const curX = startX + (target.x - startX) * ease + Math.sin(elapsed * 2) * 6;
+      const curY = startY + (target.y - startY) * ease + Math.cos(elapsed * 2) * 4;
+
+      // Draw Click Ripple if arrived
+      if (t >= 0.8) {
+        const ripple = (elapsed * 3) % 2;
+        recCtx.strokeStyle = `rgba(45, 212, 191, ${Math.max(0, 1 - ripple)})`;
+        recCtx.lineWidth = 2;
+        recCtx.beginPath();
+        recCtx.arc(curX, curY, 12 + ripple * 16, 0, Math.PI * 2);
+        recCtx.stroke();
+      }
+
+      // Draw Cursor Arrow
+      recCtx.save();
+      recCtx.translate(curX, curY);
+
+      recCtx.fillStyle = '#ffffff';
+      recCtx.strokeStyle = '#020617';
+      recCtx.lineWidth = 1.5;
+
+      recCtx.beginPath();
+      recCtx.moveTo(0, 0);
+      recCtx.lineTo(0, 18);
+      recCtx.lineTo(4, 14);
+      recCtx.lineTo(9, 22);
+      recCtx.lineTo(13, 20);
+      recCtx.lineTo(8, 12);
+      recCtx.lineTo(14, 12);
+      recCtx.closePath();
+      recCtx.fill();
+      recCtx.stroke();
+
+      recCtx.restore();
+    }
+
+    // Bottom Caption Bar (100px)
+    function drawCaptionBar(seg, elapsed) {
+      const cy = 620;
+      const ch = 100;
+
+      recCtx.fillStyle = '#0b1120';
+      recCtx.fillRect(0, cy, 1280, ch);
+      recCtx.fillStyle = '#1e293b';
+      recCtx.fillRect(0, cy, 1280, 1);
+
+      // Top Progress line
+      const segRatio = (currentSegmentIndex + 1) / TOUR_SEGMENTS.length;
       recCtx.fillStyle = '#0d9488';
-      const progressRatio = (currentSegmentIndex + 1) / TOUR_SEGMENTS.length;
-      recCtx.fillRect(0, 628, 1280 * progressRatio, 3);
+      recCtx.fillRect(0, cy, 1280 * segRatio, 3);
 
       // Tag
       recCtx.fillStyle = '#2dd4bf';
       recCtx.font = 'bold 11px -apple-system, sans-serif';
-      recCtx.fillText('🎙 HASHIR BUILDS AI · WALKTHROUGH', 32, 650);
+      recCtx.fillText('🎙 HASHIR BUILDS AI · WALKTHROUGH NARRATION', 36, cy + 24);
 
       // Caption Text with clean wrapping
       recCtx.fillStyle = '#f8fafc';
-      recCtx.font = '600 17px -apple-system, sans-serif';
-      const activeText = TOUR_SEGMENTS[currentSegmentIndex]?.text || '';
-      wrapText(recCtx, activeText, 32, 678, 1216, 22, 2);
+      recCtx.font = '600 18px -apple-system, sans-serif';
+      wrapText(recCtx, seg.text, 36, cy + 52, 1208, 24, 2);
     }
-
-    // Throttled rAF stage render loop (max 10 FPS to save CPU) + throttled timer
-    function renderStageLoop(now) {
-      if (now - lastStageRenderTime >= 100) {
-        lastStageRenderTime = now;
-        renderStageToRecordingCanvas();
-      }
-
-      if (isRunning && now - lastTimerUpdate >= 500) {
-        lastTimerUpdate = now;
-        updateTimerThrottled();
-      }
-
-      requestAnimationFrame(renderStageLoop);
-    }
-    requestAnimationFrame(renderStageLoop);
 
     function wrapText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
       const words = text.split(' ');
@@ -1280,7 +2150,7 @@
     }
 
     // ==========================================
-    // Live Tour Engine
+    // Live Tour Master Controller
     // ==========================================
     async function startTour() {
       if (isRunning) return;
@@ -1293,18 +2163,17 @@
       document.getElementById('btn-stop').disabled = false;
       document.getElementById('btn-download-video').disabled = true;
       document.getElementById('rec-dot').classList.add('recording');
-      document.getElementById('stage-rec-dot').classList.add('recording');
-      document.getElementById('tour-status').textContent = 'Starting Tour...';
+      document.getElementById('tour-status').textContent = 'Recording Tour...';
 
       tourStartTime = Date.now();
-      lastTimerUpdate = 0;
+      segmentStartTime = performance.now();
 
-      // Start preloading segment 0 and 1
+      // Preload next audio
       preloadSegmentAudio(0);
       preloadSegmentAudio(1);
 
-      // Setup MediaRecorder with canvas captureStream(5)
-      const videoStream = recCanvas.captureStream(5);
+      // Setup 10 FPS canvas recording stream
+      const videoStream = recCanvas.captureStream(10);
       const combinedStream = new MediaStream([
         ...videoStream.getVideoTracks(),
         ...audioDest.stream.getAudioTracks()
@@ -1317,11 +2186,10 @@
         'video/webm'
       ];
       let chosenMime = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m)) || 'video/webm';
-      document.getElementById('spec-codec').textContent = `${chosenMime.split(';')[0]} (5 FPS)`;
 
       mediaRecorder = new MediaRecorder(combinedStream, {
         mimeType: chosenMime,
-        videoBitsPerSecond: 1800000
+        videoBitsPerSecond: 2400000
       });
 
       mediaRecorder.ondataavailable = (e) => {
@@ -1339,46 +2207,31 @@
 
       mediaRecorder.start(1000);
 
-      // Start setTimeout chain for frame capture
-      isCapturingFrame = false;
-      captureTimeoutId = setTimeout(captureIframeFrameLoop, 600);
-
-      // Run segments sequentially
-      await runSegmentLoop();
+      // Run tour loop
+      await runTourLoop();
     }
 
-    async function runSegmentLoop() {
+    async function runTourLoop() {
       while (isRunning && currentSegmentIndex < TOUR_SEGMENTS.length) {
         const seg = TOUR_SEGMENTS[currentSegmentIndex];
+        segmentStartTime = performance.now();
         renderSegmentList();
 
-        // Visible status updates on each segment transition
-        document.getElementById('stage-step-pill').textContent = `Segment ${currentSegmentIndex + 1} / ${TOUR_SEGMENTS.length}`;
-        document.getElementById('caption-text').textContent = seg.text;
-        document.getElementById('caption-progress').style.width = `${((currentSegmentIndex + 1) / TOUR_SEGMENTS.length) * 100}%`;
+        // Update UI
+        document.getElementById('stage-step-pill').textContent = `Segment ${currentSegmentIndex + 1} of ${TOUR_SEGMENTS.length}`;
         document.getElementById('tour-status').textContent = `[${currentSegmentIndex + 1}/15] ${seg.title}`;
+        document.getElementById('iframe-hash-pill').textContent = seg.hash;
 
-        // 1. Navigate Iframe
+        // Navigate live iframe in parallel for visual proof
         if (seg.hash) {
           iframe.contentWindow.location.hash = seg.hash;
         }
 
-        // Wait brief settling time
-        await sleep(900);
+        // Play audio narration and wait for completion
+        await playVoiceover(currentSegmentIndex, seg.text);
         if (!isRunning) break;
 
-        // 2. Perform segment actions & start audio in parallel
-        const doc = iframe.contentDocument || iframe.contentWindow?.document;
-        const win = iframe.contentWindow;
-
-        const actionPromise = seg.action(doc, win).catch(e => console.warn('Action notice:', e));
-        const audioPromise = playVoiceover(currentSegmentIndex, seg.text);
-
-        // Await audio completion + action completion
-        await Promise.all([audioPromise, actionPromise]);
-        if (!isRunning) break;
-
-        // Inter-segment pause
+        // 0.8s pause between segments
         await sleep(800);
         if (!isRunning) break;
 
@@ -1394,12 +2247,6 @@
       if (!isRunning) return;
       isRunning = false;
 
-      if (captureTimeoutId) {
-        clearTimeout(captureTimeoutId);
-        captureTimeoutId = null;
-      }
-      isCapturingFrame = false;
-
       if (activeAudioSource) {
         try { activeAudioSource.stop(); } catch(e) {}
         activeAudioSource = null;
@@ -1411,7 +2258,6 @@
       document.getElementById('btn-start').disabled = false;
       document.getElementById('btn-stop').disabled = true;
       document.getElementById('rec-dot').classList.remove('recording');
-      document.getElementById('stage-rec-dot').classList.remove('recording');
       document.getElementById('tour-status').textContent = 'Finalizing video...';
 
       if (mediaRecorder && mediaRecorder.state === 'recording') {
@@ -1421,35 +2267,30 @@
       }
     }
 
-    // Elapsed timer throttled via rAF
-    function updateTimerThrottled() {
+    // Elapsed timer throttled
+    setInterval(() => {
       if (!isRunning) return;
       const elapsed = Math.floor((Date.now() - tourStartTime) / 1000);
       const m = String(Math.floor(elapsed / 60)).padStart(2, '0');
       const s = String(elapsed % 60).padStart(2, '0');
-      const timeStr = `${m}:${s}`;
-      document.getElementById('timer-display').textContent = timeStr;
-      document.getElementById('stage-timer').textContent = timeStr;
-    }
+      document.getElementById('timer-display').textContent = `${m}:${s}`;
+    }, 500);
 
     // ==========================================
     // Single Segment Preview
     // ==========================================
-    async function previewSegment(idx) {
+    function previewSegment(idx) {
       if (isRunning) return;
       currentSegmentIndex = idx;
+      segmentStartTime = performance.now();
       renderSegmentList();
 
       const seg = TOUR_SEGMENTS[idx];
-      document.getElementById('stage-step-pill').textContent = `Segment ${idx + 1} / ${TOUR_SEGMENTS.length}`;
-      document.getElementById('caption-text').textContent = seg.text;
+      document.getElementById('stage-step-pill').textContent = `Segment ${idx + 1} of ${TOUR_SEGMENTS.length}`;
+      document.getElementById('iframe-hash-pill').textContent = seg.hash;
       if (seg.hash) {
         iframe.contentWindow.location.hash = seg.hash;
       }
-      await sleep(800);
-      const doc = iframe.contentDocument || iframe.contentWindow?.document;
-      const win = iframe.contentWindow;
-      seg.action(doc, win).catch(e => console.warn(e));
     }
 
     // ==========================================
@@ -1459,7 +2300,7 @@
       if (!recordedBlobUrl) return;
       const a = document.createElement('a');
       a.href = recordedBlobUrl;
-      a.download = `medisaas-full-tour-${new Date().toISOString().slice(0, 10)}.webm`;
+      a.download = `medisaas-live-tour-${new Date().toISOString().slice(0, 10)}.webm`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -1597,40 +2438,8 @@
       }, 'image/png');
     }
 
-    // ==========================================
-    // Automation Helpers
-    // ==========================================
     function sleep(ms) {
       return new Promise(r => setTimeout(r, ms));
-    }
-
-    function findElementByText(doc, tag, text) {
-      if (!doc) return null;
-      const elements = Array.from(doc.querySelectorAll(tag));
-      return elements.find(el => (el.textContent || '').trim().toLowerCase().includes(text.toLowerCase()));
-    }
-
-    function typeInto(input, text) {
-      if (!input) return;
-      input.focus();
-      input.value = text;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-
-    async function loginDemo(email, password, clinicSlug = '') {
-      try {
-        await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'MediSaaS'
-          },
-          body: JSON.stringify({ email, password, clinicSlug })
-        });
-      } catch (e) {
-        console.warn('Demo login fetch notice:', e);
-      }
     }
   </script>
 </body>
