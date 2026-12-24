@@ -1,8 +1,8 @@
 import { PagesFunction } from '../_types';
 import {
   cleanStr,
-  computePlanPrice,
   errorJson,
+  getPlanPriceFromDb,
   json,
   makeId,
   sanitizeFilename,
@@ -79,7 +79,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
   const id = makeId('req');
   const randomDigits = Math.floor(1000 + (crypto.getRandomValues(new Uint16Array(1))[0] % 9000));
   const referenceNo = `REQ-${new Date().getFullYear()}-${randomDigits}`;
-  const amountPkr = computePlanPrice(plan, billingCycle);
+  const amountPkr = await getPlanPriceFromDb(env, plan, billingCycle);
 
   await env.DB.prepare(
     `INSERT INTO subscription_requests (

@@ -1,20 +1,20 @@
-import { BillingCycle, PlanTier, UserRole } from './types';
+import { BillingCycle, PlanConfig, PlanTier, UserRole } from './types';
 
-export interface PlanSpec {
-  tier: PlanTier;
-  monthlyPkr: number;
-  doctorLimit: string;
-  tagline: string;
-  popular?: boolean;
-  features: string[];
-}
+export type PlanSpec = PlanConfig;
 
-export const PLAN_CATALOG: PlanSpec[] = [
+export const PLAN_CATALOG: PlanConfig[] = [
   {
+    id: 'Starter',
     tier: 'Starter',
-    monthlyPkr: 2999,
+    name: 'Starter',
+    monthlyPkr: 4999,
+    yearlyPkr: null,
     doctorLimit: '1 Doctor',
+    staffLimit: 'Up to 3 Staff',
     tagline: 'Essential digital desk for solo practitioners and small clinics.',
+    popular: false,
+    active: true,
+    sortOrder: 1,
     features: [
       '1 Doctor profile & schedule',
       'Patient records & visit history',
@@ -24,11 +24,17 @@ export const PLAN_CATALOG: PlanSpec[] = [
     ],
   },
   {
+    id: 'Growth',
     tier: 'Growth',
-    monthlyPkr: 5999,
+    name: 'Growth',
+    monthlyPkr: 9999,
+    yearlyPkr: null,
     doctorLimit: 'Up to 5 Doctors',
+    staffLimit: 'Up to 15 Staff',
     tagline: 'Complete clinic operations with files, reports, and staff roles.',
     popular: true,
+    active: true,
+    sortOrder: 2,
     features: [
       'Up to 5 Doctors with live queues',
       'Everything in Starter',
@@ -39,10 +45,17 @@ export const PLAN_CATALOG: PlanSpec[] = [
     ],
   },
   {
+    id: 'Pro',
     tier: 'Pro',
-    monthlyPkr: 9999,
+    name: 'Pro',
+    monthlyPkr: 19999,
+    yearlyPkr: null,
     doctorLimit: 'Unlimited Doctors',
+    staffLimit: 'Unlimited Staff',
     tagline: 'Multi-branch ready platform for busy medical centers.',
+    popular: false,
+    active: true,
+    sortOrder: 3,
     features: [
       'Unlimited doctors & staff accounts',
       'Everything in Growth',
@@ -53,9 +66,17 @@ export const PLAN_CATALOG: PlanSpec[] = [
   },
 ];
 
-export function computePlanPrice(plan: PlanTier, cycle: BillingCycle): number {
-  const spec = PLAN_CATALOG.find((p) => p.tier === plan) || PLAN_CATALOG[1];
-  return cycle === 'yearly' ? spec.monthlyPkr * 10 : spec.monthlyPkr;
+export function computePlanPrice(
+  plan: PlanTier,
+  cycle: BillingCycle,
+  plans?: PlanConfig[]
+): number {
+  const list = plans && plans.length > 0 ? plans : PLAN_CATALOG;
+  const spec = list.find((p) => p.id === plan || p.tier === plan) || PLAN_CATALOG[1];
+  if (cycle === 'yearly') {
+    return spec.yearlyPkr && spec.yearlyPkr > 0 ? spec.yearlyPkr : spec.monthlyPkr * 10;
+  }
+  return spec.monthlyPkr;
 }
 
 export function normalizeClinicStatus(raw: string | undefined | null): 'active' | 'hold' | 'banned' | 'removed' {

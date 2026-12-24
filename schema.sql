@@ -97,6 +97,21 @@ CREATE TABLE IF NOT EXISTS subscription_requests (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS plans (
+  id TEXT PRIMARY KEY CHECK (id IN ('Starter', 'Growth', 'Pro')),
+  name TEXT NOT NULL,
+  monthly_pkr INTEGER NOT NULL,
+  yearly_pkr INTEGER, -- NULL = auto 10x monthly (2 months free)
+  tagline TEXT NOT NULL DEFAULT '',
+  doctor_limit TEXT NOT NULL DEFAULT '1 Doctor',
+  staff_limit TEXT NOT NULL DEFAULT 'Up to 3 Staff',
+  features_json TEXT NOT NULL DEFAULT '[]',
+  popular INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS doctors (
   id TEXT PRIMARY KEY,
   clinic_id TEXT NOT NULL,
@@ -334,6 +349,31 @@ INSERT OR IGNORE INTO users (id, clinic_id, name, username, email, password_hash
 ('usr_doctor', 'clinic_demo_1', 'Dr. Tariq Khan', 'dr.tariq', 'doctor@medisaas.demo', 'pbkdf2$100000$551b79546a8ed04ac8e63317b5a80982$38e1b32e1e20e09f6650fe2cf73739ef3235213c49d7dff39b9945fbef23a189', 'doctor', 'doc_1', 0, 1, 1),
 ('usr_reception', 'clinic_demo_1', 'Amna Rasheed', 'amna.desk', 'reception@medisaas.demo', 'pbkdf2$100000$2fd43dc32d235d9bfddac9ef677ae266$0a129d03860fa3885a8fd5be8d261449da7dbfcb2648898887a1ba755dea5c39', 'receptionist', NULL, 0, 0, 1);
 
+INSERT OR IGNORE INTO plans (
+  id, name, monthly_pkr, yearly_pkr, tagline, doctor_limit, staff_limit, features_json, popular, active, sort_order
+) VALUES
+(
+  'Starter', 'Starter', 4999, NULL,
+  'Essential digital desk for solo practitioners and small clinics.',
+  '1 Doctor', 'Up to 3 Staff',
+  '["1 Doctor profile & schedule","Patient records & visit history","Token queue & appointments","PKR billing & printable receipts","WhatsApp-ready clinic support"]',
+  0, 1, 1
+),
+(
+  'Growth', 'Growth', 9999, NULL,
+  'Complete clinic operations with files, reports, and staff roles.',
+  'Up to 5 Doctors', 'Up to 15 Staff',
+  '["Up to 5 Doctors with live queues","Everything in Starter","Digital prescriptions & vitals","Patient lab & scan file uploads","Monthly revenue & doctor reports","Staff roles & admin permissions"]',
+  1, 1, 2
+),
+(
+  'Pro', 'Pro', 19999, NULL,
+  'Multi-branch ready platform for busy medical centers.',
+  'Unlimited Doctors', 'Unlimited Staff',
+  '["Unlimited doctors & staff accounts","Everything in Growth","Multi-branch ready architecture","Custom clinic branding & guidance video","Priority onboarding & phone support"]',
+  0, 1, 3
+);
+
 INSERT OR IGNORE INTO subscription_requests (
   id, reference_no, clinic_name, owner_name, email, phone, city, plan, billing_cycle,
   amount_pkr, payment_method, transaction_id, notes, status, reviewed_by, reviewed_at, created_clinic_id, created_at
@@ -341,22 +381,22 @@ INSERT OR IGNORE INTO subscription_requests (
 (
   'req_demo_1', 'REQ-2026-1001', 'Rehman Heart & Medical Clinic', 'Dr. Salman Rehman',
   'salman@rehmanclinic.pk', '0300-7744112', 'Rawalpindi', 'Growth', 'yearly',
-  59990, 'Bank Transfer', 'HBL-88492014', 'Paid yearly Growth plan via HBL online transfer. Please activate ASAP.', 'Pending', NULL, NULL, NULL, datetime('now')
+  99990, 'Bank Transfer', 'HBL-88492014', 'Paid yearly Growth plan via HBL online transfer. Please activate ASAP.', 'Pending', NULL, NULL, NULL, datetime('now')
 ),
 (
   'req_demo_2', 'REQ-2026-1002', 'City Care Poly Clinic', 'Faisal Mahmood',
   'faisal@citycare.pk', '0321-5519820', 'Faisalabad', 'Pro', 'monthly',
-  9999, 'JazzCash', 'JC-29104488', 'JazzCash transfer completed from 0301-5519820.', 'Pending', NULL, NULL, NULL, datetime('now', '-1 days')
+  19999, 'JazzCash', 'JC-29104488', 'JazzCash transfer completed from 0301-5519820.', 'Pending', NULL, NULL, NULL, datetime('now', '-1 days')
 ),
 (
   'req_demo_3', 'REQ-2026-1000', 'Al-Noor Family Clinic', 'Dr. Adeel Siddiqui',
   'adeel@alnoor.demo', '021-34561122', 'Karachi', 'Starter', 'monthly',
-  2999, 'EasyPaisa', 'EP-66120983', 'Approved & provisioned Starter portal.', 'Approved', 'Platform Admin', datetime('now', '-24 days'), 'clinic_demo_2', datetime('now', '-25 days')
+  4999, 'EasyPaisa', 'EP-66120983', 'Approved & provisioned Starter portal.', 'Approved', 'Platform Admin', datetime('now', '-24 days'), 'clinic_demo_2', datetime('now', '-25 days')
 ),
 (
   'req_demo_4', 'REQ-2026-0999', 'Indus Valley Health', 'Tariq Mahmood',
   'tariq@indusvalley.pk', '0333-4499110', 'Multan', 'Growth', 'monthly',
-  5999, 'Bank Transfer', 'MEZ-00019283', 'Payment slip amount did not match Growth plan.', 'Rejected', 'Platform Admin', datetime('now', '-12 days'), NULL, datetime('now', '-13 days')
+  9999, 'Bank Transfer', 'MEZ-00019283', 'Payment slip amount did not match Growth plan.', 'Rejected', 'Platform Admin', datetime('now', '-12 days'), NULL, datetime('now', '-13 days')
 );
 
 INSERT OR IGNORE INTO staff (id, clinic_id, name, email, phone, role, shift, joined_date, active, doctor_id) VALUES

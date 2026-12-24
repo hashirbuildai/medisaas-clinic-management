@@ -24,9 +24,11 @@ import {
   SubscriptionRequest,
   ClientClinic,
   ClinicStatus,
+  PlanConfig,
 } from './types';
 import { createSeedData } from './seed';
 import {
+  PLAN_CATALOG,
   computeExpiryDate,
   computePlanPrice,
   generateId,
@@ -220,6 +222,7 @@ interface StoreContextValue {
     clinicId: string,
     newTempPassword: string
   ) => Promise<{ ok: boolean; credentials?: IssuedCredentials; error?: string }>;
+  updatePlans: (plans: PlanConfig[]) => Promise<{ ok: boolean; error?: string }>;
   // Settings
   updateSettings: (updates: Partial<ClinicSettings>) => void;
   resetDemoData: () => void;
@@ -273,6 +276,10 @@ function loadInitialState(): ClinicDataState {
                 patientsCount: c.patientsCount ?? 0,
               }))
             : seed.clientClinics,
+          plans:
+            Array.isArray(parsed.plans) && parsed.plans.length > 0
+              ? parsed.plans
+              : PLAN_CATALOG.map((p) => ({ ...p, features: [...p.features] })),
           settings: normalizeSettings(parsed.settings, seed.settings),
           currentUser: parsed.currentUser
             ? { ...parsed.currentUser, role: normalizeRole(parsed.currentUser.role) }
@@ -321,9 +328,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const loadPlatformData = useCallback(async () => {
     if (dataMode !== 'api') return;
-    const [reqRes, clinicsRes] = await Promise.all([
+    const [reqRes, clinicsRes, plansRes] = await Promise.all([
       apiRequest<{ requests: SubscriptionRequest[] }>('/api/platform/requests'),
       apiRequest<{ clinics: ClientClinic[] }>('/api/platform/clinics'),
+      apiRequest<{ plans: PlanConfig[] }>('/api/plans?includeInactive=1'),
     ]);
     setState((prev) => ({
       ...prev,
@@ -331,15 +339,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         reqRes.ok && reqRes.data?.requests ? reqRes.data.requests : prev.subscriptionRequests,
       clientClinics:
         clinicsRes.ok && clinicsRes.data?.clinics ? clinicsRes.data.clinics : prev.clientClinics,
+      plans: plansRes.ok && plansRes.data?.plans?.length ? plansRes.data.plans : prev.plans,
     }));
   }, [dataMode]);
 
   const hydrateFromApi = useCallback(async (user: AuthUser) => {
     const normalizedUser: AuthUser = { ...user, role: normalizeRole(user.role) };
     if (normalizedUser.role === 'platform_admin') {
-      const [reqRes, clinicsRes] = await Promise.all([
+      const [reqRes, clinicsRes, plansRes] = await Promise.all([
         apiRequest<{ requests: SubscriptionRequest[] }>('/api/platform/requests'),
         apiRequest<{ clinics: ClientClinic[] }>('/api/platform/clinics'),
+        apiRequest<{ plans: PlanConfig[] }>('/api/plans?includeInactive=1'),
       ]);
       setState((prev) => ({
         ...prev,
@@ -348,6 +358,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           reqRes.ok && reqRes.data?.requests ? reqRes.data.requests : prev.subscriptionRequests,
         clientClinics:
           clinicsRes.ok && clinicsRes.data?.clinics ? clinicsRes.data.clinics : prev.clientClinics,
+        plans: plansRes.ok && plansRes.data?.plans?.length ? plansRes.data.plans : prev.plans,
       }));
       return;
     }
@@ -388,15 +399,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }));
   }, []);
 
-  // Probe Cloudflare Pages Functions /api/auth/me once on boot
+  // Probe Cloudflare Pages Functions /api/auth/me + public /api/plans once on boot
   useEffect(() => {
     let active = true;
-    apiRequest<{ user: AuthUser }>('/api/auth/me').then((res) => {
+    Promise.all([
+      apiRequest<{ user: AuthUser }>('/api/auth/me'),
+      apiRequest<{ plans: PlanConfig[] }>('/api/plans'),
+    ]).then(([authRes, plansRes]) => {
       if (!active) return;
-      if (res.available) {
+      if (plansRes.ok && plansRes.data?.plans?.length) {
+        setState((prev) => ({ ...prev, plans: plansRes.data!.plans }));
+      }
+      if (authRes.available) {
         setDataMode('api');
-        if (res.ok && res.data?.user) {
-          void hydrateFromApi(res.data.user);
+        if (authRes.ok && authRes.data?.user) {
+          void hydrateFromApi(authRes.data.user);
         }
       } else {
         setDataMode('demo');
@@ -1414,7 +1431,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         city: input.city.trim(),
         plan: input.plan,
         billingCycle: input.billingCycle,
-        amountPkr: computePlanPrice(input.plan, input.billingCycle),
+        amountPkr: computePlanPrice(input.plan, input.billingCycle, state.plans),
         paymentMethod: input.paymentMethod,
         transactionId: input.transactionId.trim(),
         screenshotName,
@@ -1432,7 +1449,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       showToast(`Request ${referenceNo} submitted (demo mode)`);
       return { ok: true, request: record };
     },
-    [dataMode, state.subscriptionRequests.length, showToast]
+    [dataMode, state.subscriptionRequests.length, state.plans, showToast]
   );
 
   const resolveScreenshotUrl = useCallback(
@@ -1858,6 +1875,45 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [state.clientClinics, dataMode, showToast]
   );
 
+  const updatePlans = useCallback(
+    async (plans: PlanConfig[]): Promise<{ ok: boolean; error?: string }> => {
+      const normalized = plans.map((p, idx) => ({
+        ...p,
+        monthlyPkr: Math.max(1, Math.round(Number(p.monthlyPkr) || 1)),
+        yearlyPkr:
+          p.yearlyPkr !== null && p.yearlyPkr !== undefined && Number(p.yearlyPkr) > 0
+            ? Math.round(Number(p.yearlyPkr))
+            : null,
+        sortOrder: p.sortOrder || idx + 1,
+        features: p.features.map((f) => f.trim()).filter(Boolean),
+      }));
+
+      if (dataMode === 'api') {
+        const res = await apiRequest<{ ok: boolean; plans?: PlanConfig[] }>('/api/plans', {
+          method: 'PUT',
+          body: JSON.stringify({ plans: normalized }),
+        });
+        if (!res.ok) {
+          return { ok: false, error: res.error || 'Could not save plans.' };
+        }
+        setState((prev) => ({
+          ...prev,
+          plans: res.data?.plans?.length ? res.data.plans : normalized,
+        }));
+        showToast('Plans & pricing saved to database');
+        return { ok: true };
+      }
+
+      setState((prev) => ({
+        ...prev,
+        plans: normalized,
+      }));
+      showToast('Plans & pricing updated (demo mode)');
+      return { ok: true };
+    },
+    [dataMode, showToast]
+  );
+
   const updateSettings = useCallback(
     (updates: Partial<ClinicSettings>) => {
       setState((prev) => {
@@ -1935,6 +1991,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         deleteClientClinic,
         toggleClinicStatus,
         resetClinicSuperAdminPassword,
+        updatePlans,
         updateSettings,
         resetDemoData,
       }}

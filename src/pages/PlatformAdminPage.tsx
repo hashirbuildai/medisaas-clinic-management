@@ -26,11 +26,16 @@ import {
   CheckCircle2,
   Video,
   Link2,
+  Tags,
+  Star,
+  RotateCcw,
+  Save,
 } from 'lucide-react';
 import { useStore, IssuedCredentials } from '../store';
 import {
   BillingCycle,
   ClientClinic,
+  PlanConfig,
   PlanTier,
   SubscriptionRequest,
   SubscriptionRequestStatus,
@@ -51,7 +56,7 @@ import { FormField, Modal, btnDanger, btnPrimary, btnSecondary, inputClass } fro
 
 const BRAND_COLORS = ['#0F766E', '#0369A1', '#1D4ED8', '#0F172A', '#047857', '#7C3AED'];
 
-type PlatformTab = 'orders' | 'clinics' | 'create';
+type PlatformTab = 'orders' | 'clinics' | 'create' | 'plans';
 type ClinicFilter = 'default' | 'active' | 'hold' | 'banned' | 'removed';
 
 function getWhatsAppUrl(phone: string, text: string): string {
@@ -59,9 +64,9 @@ function getWhatsAppUrl(phone: string, text: string): string {
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }
 
-function getMonthlyEquivalent(plan: PlanTier): number {
-  const spec = PLAN_CATALOG.find((p) => p.tier === plan);
-  return spec ? spec.monthlyPkr : 5999;
+function getMonthlyEquivalent(plan: PlanTier, plans: PlanConfig[]): number {
+  const spec = plans.find((p) => p.id === plan || p.tier === plan) || PLAN_CATALOG.find((p) => p.tier === plan);
+  return spec ? spec.monthlyPkr : 9999;
 }
 
 export const PlatformAdminPage: React.FC = () => {
@@ -80,6 +85,7 @@ export const PlatformAdminPage: React.FC = () => {
     setClinicStatus,
     deleteClientClinic,
     resetClinicSuperAdminPassword,
+    updatePlans,
     showToast,
   } = useStore();
 
@@ -167,6 +173,17 @@ export const PlatformAdminPage: React.FC = () => {
   // Ready-to-send credentials modal (for Approve & Password Reset)
   const [issuedModal, setIssuedModal] = useState<IssuedCredentials | null>(null);
 
+  // Editable Plans & Pricing draft state
+  const [planDrafts, setPlanDrafts] = useState<PlanConfig[]>(() =>
+    state.plans.map((p) => ({ ...p, features: [...p.features] }))
+  );
+  const [plansSaving, setPlansSaving] = useState(false);
+  const [plansError, setPlansError] = useState('');
+
+  useEffect(() => {
+    setPlanDrafts(state.plans.map((p) => ({ ...p, features: [...p.features] })));
+  }, [state.plans]);
+
   useEffect(() => {
     if (isPlatformAdmin && dataMode === 'api') {
       void loadPlatformData();
@@ -192,7 +209,7 @@ export const PlatformAdminPage: React.FC = () => {
       return s === 'hold' || s === 'banned';
     }).length;
     const monthlyRevenue = activeClinics.reduce(
-      (sum, c) => sum + getMonthlyEquivalent(c.plan),
+      (sum, c) => sum + getMonthlyEquivalent(c.plan, state.plans),
       0
     );
 
@@ -205,7 +222,7 @@ export const PlatformAdminPage: React.FC = () => {
       holdOrBannedCount,
       monthlyRevenue,
     };
-  }, [state.subscriptionRequests, state.clientClinics]);
+  }, [state.subscriptionRequests, state.clientClinics, state.plans]);
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
@@ -725,6 +742,20 @@ export const PlatformAdminPage: React.FC = () => {
               >
                 <Plus className="w-4 h-4 shrink-0" />
                 Create New Super Admin / Clinic
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlanDrafts(state.plans.map((p) => ({ ...p, features: [...p.features] })));
+                  setPlansError('');
+                  setTab('plans');
+                }}
+                className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px] ${
+                  tab === 'plans' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Tags className="w-4 h-4 shrink-0" />
+                Plans & Pricing
               </button>
             </div>
           </div>
@@ -1431,6 +1462,215 @@ export const PlatformAdminPage: React.FC = () => {
                 </div>
               </form>
             )}
+          </section>
+        )}
+
+        {/* TAB 4: PLANS & PRICING */}
+        {tab === 'plans' && (
+          <section className="space-y-5">
+            <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <h2 className="font-display text-lg sm:text-xl font-extrabold text-slate-900">
+                  Editable Plans & Pricing
+                </h2>
+                <p className="text-sm text-slate-600 mt-0.5">
+                  Changes update the public sales website (<strong>#/</strong>, <strong>#/pricing</strong>) and checkout (<strong>#/checkout</strong>) immediately. Existing purchase orders keep their original recorded PKR amount.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlanDrafts(PLAN_CATALOG.map((p) => ({ ...p, features: [...p.features] })));
+                    setPlansError('');
+                  }}
+                  className={btnSecondary}
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  Reset Defaults
+                </button>
+                <button
+                  type="button"
+                  disabled={plansSaving}
+                  onClick={async () => {
+                    setPlansError('');
+                    for (const p of planDrafts) {
+                      if (!p.name.trim()) {
+                        setPlansError(`Plan name cannot be empty (${p.id}).`);
+                        return;
+                      }
+                      if (!Number.isFinite(p.monthlyPkr) || p.monthlyPkr < 1) {
+                        setPlansError(`Monthly price for ${p.name} must be a positive PKR amount.`);
+                        return;
+                      }
+                    }
+                    setPlansSaving(true);
+                    const res = await updatePlans(planDrafts);
+                    setPlansSaving(false);
+                    if (!res.ok) {
+                      setPlansError(res.error || 'Failed to save plan settings.');
+                    }
+                  }}
+                  className={btnPrimary}
+                >
+                  <Save className="w-4 h-4" />
+                  {plansSaving ? 'Saving...' : 'Save All Plans'}
+                </button>
+              </div>
+            </div>
+
+            {plansError && (
+              <div className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-700">
+                {plansError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              {planDrafts.map((plan, idx) => {
+                const effectiveYearly =
+                  plan.yearlyPkr && plan.yearlyPkr > 0 ? plan.yearlyPkr : plan.monthlyPkr * 10;
+                const updateField = (patch: Partial<PlanConfig>) => {
+                  setPlanDrafts((prev) =>
+                    prev.map((item, i) => (i === idx ? { ...item, ...patch } : item))
+                  );
+                };
+
+                return (
+                  <div
+                    key={plan.id}
+                    className={`bg-white rounded-2xl border p-5 space-y-4 ${
+                      plan.popular
+                        ? 'border-teal-600 ring-2 ring-teal-600/15'
+                        : 'border-slate-200'
+                    } ${!plan.active ? 'opacity-70' : ''}`}
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                      <span className="font-mono text-xs font-bold uppercase text-slate-500">
+                        Tier: {plan.id}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPlanDrafts((prev) =>
+                              prev.map((item, i) => ({ ...item, popular: i === idx }))
+                            )
+                          }
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer border ${
+                            plan.popular
+                              ? 'bg-teal-700 text-white border-teal-700'
+                              : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Star className="w-3 h-3" />
+                          {plan.popular ? 'Most Popular' : 'Set Popular'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs bg-slate-50 rounded-lg px-3 py-2 border border-slate-100">
+                      <span className="font-semibold text-slate-700">Visibility on Sales Site</span>
+                      <label className="inline-flex items-center gap-2 cursor-pointer font-bold">
+                        <input
+                          type="checkbox"
+                          checked={plan.active}
+                          onChange={(e) => updateField({ active: e.target.checked })}
+                          className="w-4 h-4 accent-teal-700"
+                        />
+                        <span className={plan.active ? 'text-emerald-700' : 'text-rose-700'}>
+                          {plan.active ? 'Active' : 'Inactive'}
+                        </span>
+                      </label>
+                    </div>
+
+                    <FormField label="Plan display name" required>
+                      <input
+                        type="text"
+                        value={plan.name}
+                        onChange={(e) => updateField({ name: e.target.value })}
+                        className={inputClass}
+                      />
+                    </FormField>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <FormField label="Monthly price (PKR)" required>
+                        <input
+                          type="number"
+                          min={1}
+                          value={plan.monthlyPkr}
+                          onChange={(e) =>
+                            updateField({ monthlyPkr: Math.max(0, Number(e.target.value) || 0) })
+                          }
+                          className={`${inputClass} font-mono`}
+                        />
+                      </FormField>
+                      <FormField label="Yearly PKR (blank = 10×)">
+                        <input
+                          type="number"
+                          min={0}
+                          value={plan.yearlyPkr ?? ''}
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            updateField({
+                              yearlyPkr: raw === '' ? null : Math.max(0, Number(raw) || 0),
+                            });
+                          }}
+                          placeholder={`Auto: ${plan.monthlyPkr * 10}`}
+                          className={`${inputClass} font-mono`}
+                        />
+                      </FormField>
+                    </div>
+
+                    <div className="rounded-lg bg-teal-50/70 border border-teal-200/70 px-3 py-2 text-xs text-teal-900">
+                      Preview: <strong className="font-mono">{formatPKR(plan.monthlyPkr)}/mo</strong> ·{' '}
+                      <strong className="font-mono">{formatPKR(effectiveYearly)}/yr</strong>{' '}
+                      {!plan.yearlyPkr ? '(auto 2 months free)' : '(custom yearly)'}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <FormField label="Doctor limit">
+                        <input
+                          type="text"
+                          value={plan.doctorLimit}
+                          onChange={(e) => updateField({ doctorLimit: e.target.value })}
+                          placeholder="e.g. Up to 5 Doctors"
+                          className={inputClass}
+                        />
+                      </FormField>
+                      <FormField label="Staff limit">
+                        <input
+                          type="text"
+                          value={plan.staffLimit}
+                          onChange={(e) => updateField({ staffLimit: e.target.value })}
+                          placeholder="e.g. Up to 15 Staff"
+                          className={inputClass}
+                        />
+                      </FormField>
+                    </div>
+
+                    <FormField label="Short tagline">
+                      <input
+                        type="text"
+                        value={plan.tagline}
+                        onChange={(e) => updateField({ tagline: e.target.value })}
+                        className={inputClass}
+                      />
+                    </FormField>
+
+                    <FormField label="Features (one per line)">
+                      <textarea
+                        rows={5}
+                        value={plan.features.join('\n')}
+                        onChange={(e) =>
+                          updateField({ features: e.target.value.split('\n') })
+                        }
+                        className={`${inputClass} min-h-[120px] leading-relaxed`}
+                      />
+                    </FormField>
+                  </div>
+                );
+              })}
+            </div>
           </section>
         )}
       </main>

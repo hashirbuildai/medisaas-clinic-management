@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { Check, Minus, ArrowRight, MessageCircle } from 'lucide-react';
 import { SalesLayout } from '../components/SalesLayout';
 import { BillingCycle } from '../types';
-import { PLAN_CATALOG, computePlanPrice, formatPKR } from '../utils';
+import { computePlanPrice, formatPKR } from '../utils';
+import { useStore } from '../store';
 import { navigate } from '../router';
 
 const COMPARISON = [
@@ -21,7 +22,12 @@ const COMPARISON = [
 ];
 
 export const PricingPage: React.FC = () => {
+  const { state } = useStore();
   const [cycle, setCycle] = useState<BillingCycle>('yearly');
+  const activePlans = state.plans.filter((p) => p.active);
+  const starterPlan = state.plans.find((p) => p.id === 'Starter');
+  const growthPlan = state.plans.find((p) => p.id === 'Growth');
+  const proPlan = state.plans.find((p) => p.id === 'Pro');
 
   const renderCell = (val: boolean | string) => {
     if (typeof val === 'string') {
@@ -69,12 +75,12 @@ export const PricingPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid md:grid-cols-3 gap-6 mt-12">
-            {PLAN_CATALOG.map((plan) => {
-              const price = computePlanPrice(plan.tier, cycle);
+          <div className={`grid gap-6 mt-12 ${activePlans.length === 1 ? 'max-w-md mx-auto' : activePlans.length === 2 ? 'md:grid-cols-2 max-w-4xl mx-auto' : 'md:grid-cols-3'}`}>
+            {activePlans.map((plan) => {
+              const price = computePlanPrice(plan.id, cycle, state.plans);
               return (
                 <div
-                  key={plan.tier}
+                  key={plan.id}
                   className={`rounded-2xl p-6 sm:p-7 bg-white flex flex-col border ${
                     plan.popular
                       ? 'border-teal-600 ring-2 ring-teal-600/20 shadow-xl'
@@ -82,7 +88,7 @@ export const PricingPage: React.FC = () => {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="font-display text-2xl font-extrabold text-slate-900">{plan.tier}</h2>
+                    <h2 className="font-display text-2xl font-extrabold text-slate-900">{plan.name}</h2>
                     {plan.popular && (
                       <span className="px-2.5 py-1 rounded-md bg-teal-700 text-white text-[11px] font-bold uppercase">
                         Most Popular
@@ -99,8 +105,8 @@ export const PricingPage: React.FC = () => {
                       </span>
                     </div>
                     <div className="text-xs font-semibold text-teal-700 mt-1.5">
-                      {plan.doctorLimit}
-                      {cycle === 'yearly' ? ` · Equivalent to ${formatPKR(Math.round(price / 12))}/mo` : ''}
+                      {plan.doctorLimit} · {plan.staffLimit}
+                      {cycle === 'yearly' ? ` · ~${formatPKR(Math.round(price / 12))}/mo` : ''}
                     </div>
                   </div>
 
@@ -115,14 +121,14 @@ export const PricingPage: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => navigate(`/checkout?plan=${plan.tier}&cycle=${cycle}`)}
+                    onClick={() => navigate(`/checkout?plan=${plan.id}&cycle=${cycle}`)}
                     className={`w-full inline-flex items-center justify-center gap-2 py-3.5 rounded-lg font-semibold text-sm cursor-pointer min-h-[48px] transition-colors ${
                       plan.popular
                         ? 'bg-teal-700 hover:bg-teal-800 text-white'
                         : 'bg-slate-900 hover:bg-slate-800 text-white'
                     }`}
                   >
-                    Request {plan.tier} Plan
+                    Request {plan.name} Plan
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -143,13 +149,25 @@ export const PricingPage: React.FC = () => {
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700 uppercase">
                   <th className="py-3.5 px-4">Feature</th>
-                  <th className="py-3.5 px-4 text-center">Starter</th>
-                  <th className="py-3.5 px-4 text-center bg-teal-50/70 text-teal-900">Growth</th>
-                  <th className="py-3.5 px-4 text-center">Pro</th>
+                  <th className="py-3.5 px-4 text-center">{starterPlan?.name || 'Starter'}</th>
+                  <th className="py-3.5 px-4 text-center bg-teal-50/70 text-teal-900">{growthPlan?.name || 'Growth'}</th>
+                  <th className="py-3.5 px-4 text-center">{proPlan?.name || 'Pro'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {COMPARISON.map((row) => (
+                <tr className="hover:bg-slate-50/50">
+                  <td className="py-3 px-4 font-medium text-slate-800">Doctors allowed</td>
+                  <td className="py-3 px-4 text-center">{renderCell(starterPlan?.doctorLimit || '1 Doctor')}</td>
+                  <td className="py-3 px-4 text-center bg-teal-50/30">{renderCell(growthPlan?.doctorLimit || 'Up to 5 Doctors')}</td>
+                  <td className="py-3 px-4 text-center">{renderCell(proPlan?.doctorLimit || 'Unlimited Doctors')}</td>
+                </tr>
+                <tr className="hover:bg-slate-50/50">
+                  <td className="py-3 px-4 font-medium text-slate-800">Staff accounts</td>
+                  <td className="py-3 px-4 text-center">{renderCell(starterPlan?.staffLimit || 'Up to 3 Staff')}</td>
+                  <td className="py-3 px-4 text-center bg-teal-50/30">{renderCell(growthPlan?.staffLimit || 'Up to 15 Staff')}</td>
+                  <td className="py-3 px-4 text-center">{renderCell(proPlan?.staffLimit || 'Unlimited Staff')}</td>
+                </tr>
+                {COMPARISON.slice(1).map((row) => (
                   <tr key={row.label} className="hover:bg-slate-50/50">
                     <td className="py-3 px-4 font-medium text-slate-800">{row.label}</td>
                     <td className="py-3 px-4 text-center">{renderCell(row.starter)}</td>

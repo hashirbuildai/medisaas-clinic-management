@@ -298,9 +298,108 @@ export function safeHeaderFilename(raw: string): string {
   return raw.replace(/[/\\"'\r\n]/g, '_').slice(0, 120) || 'document';
 }
 
+export interface DbPlanDto {
+  id: 'Starter' | 'Growth' | 'Pro';
+  tier: 'Starter' | 'Growth' | 'Pro';
+  name: string;
+  monthlyPkr: number;
+  yearlyPkr: number | null;
+  tagline: string;
+  doctorLimit: string;
+  staffLimit: string;
+  features: string[];
+  popular: boolean;
+  active: boolean;
+  sortOrder: number;
+}
+
+export const DEFAULT_PLANS: DbPlanDto[] = [
+  {
+    id: 'Starter',
+    tier: 'Starter',
+    name: 'Starter',
+    monthlyPkr: 4999,
+    yearlyPkr: null,
+    tagline: 'Essential digital desk for solo practitioners and small clinics.',
+    doctorLimit: '1 Doctor',
+    staffLimit: 'Up to 3 Staff',
+    features: [
+      '1 Doctor profile & schedule',
+      'Patient records & visit history',
+      'Token queue & appointments',
+      'PKR billing & printable receipts',
+      'WhatsApp-ready clinic support',
+    ],
+    popular: false,
+    active: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'Growth',
+    tier: 'Growth',
+    name: 'Growth',
+    monthlyPkr: 9999,
+    yearlyPkr: null,
+    tagline: 'Complete clinic operations with files, reports, and staff roles.',
+    doctorLimit: 'Up to 5 Doctors',
+    staffLimit: 'Up to 15 Staff',
+    features: [
+      'Up to 5 Doctors with live queues',
+      'Everything in Starter',
+      'Digital prescriptions & vitals',
+      'Patient lab & scan file uploads',
+      'Monthly revenue & doctor reports',
+      'Staff roles & admin permissions',
+    ],
+    popular: true,
+    active: true,
+    sortOrder: 2,
+  },
+  {
+    id: 'Pro',
+    tier: 'Pro',
+    name: 'Pro',
+    monthlyPkr: 19999,
+    yearlyPkr: null,
+    tagline: 'Multi-branch ready platform for busy medical centers.',
+    doctorLimit: 'Unlimited Doctors',
+    staffLimit: 'Unlimited Staff',
+    features: [
+      'Unlimited doctors & staff accounts',
+      'Everything in Growth',
+      'Multi-branch ready architecture',
+      'Custom clinic branding & guidance video',
+      'Priority onboarding & phone support',
+    ],
+    popular: false,
+    active: true,
+    sortOrder: 3,
+  },
+];
+
 export function computePlanPrice(plan: string, cycle: string): number {
-  const monthly = plan === 'Starter' ? 2999 : plan === 'Pro' ? 9999 : 5999;
+  const monthly = plan === 'Starter' ? 4999 : plan === 'Pro' ? 19999 : 9999;
   return cycle === 'yearly' ? monthly * 10 : monthly;
+}
+
+export async function getPlanPriceFromDb(env: Env, plan: string, cycle: string): Promise<number> {
+  try {
+    const row = await env.DB.prepare(
+      'SELECT monthly_pkr, yearly_pkr FROM plans WHERE id = ? LIMIT 1'
+    )
+      .bind(plan)
+      .first<{ monthly_pkr: number; yearly_pkr: number | null }>();
+    if (row && Number.isFinite(Number(row.monthly_pkr)) && Number(row.monthly_pkr) > 0) {
+      if (cycle === 'yearly') {
+        const customYearly = row.yearly_pkr !== null ? Number(row.yearly_pkr) : 0;
+        return customYearly > 0 ? Math.round(customYearly) : Math.round(Number(row.monthly_pkr) * 10);
+      }
+      return Math.round(Number(row.monthly_pkr));
+    }
+  } catch {
+    // Fall back to defaults if plans table is not yet migrated
+  }
+  return computePlanPrice(plan, cycle);
 }
 
 export async function storeBinary(

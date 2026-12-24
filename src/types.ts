@@ -8,6 +8,21 @@ export type UserRole =
 
 export type PlanTier = 'Starter' | 'Growth' | 'Pro';
 
+export interface PlanConfig {
+  id: PlanTier;
+  tier: PlanTier;
+  name: string;
+  monthlyPkr: number;
+  yearlyPkr: number | null; // null = auto 10x monthly (2 months free)
+  doctorLimit: string;
+  staffLimit: string;
+  tagline: string;
+  popular: boolean;
+  active: boolean;
+  sortOrder: number;
+  features: string[];
+}
+
 export type BillingCycle = 'monthly' | 'yearly';
 
 export type Gender = 'Male' | 'Female' | 'Other';
@@ -283,5 +298,6 @@ export interface ClinicDataState {
   accounts: RegisteredAccount[];
   subscriptionRequests: SubscriptionRequest[];
   clientClinics: ClientClinic[];
+  plans: PlanConfig[];
   currentUser: AuthUser | null;
 }

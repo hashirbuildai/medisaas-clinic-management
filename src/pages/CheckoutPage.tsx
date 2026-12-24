@@ -12,7 +12,7 @@ import {
 import { SalesLayout } from '../components/SalesLayout';
 import { useStore } from '../store';
 import { BillingCycle, ManualPaymentMethod, PlanTier, SubscriptionRequest } from '../types';
-import { PLAN_CATALOG, computePlanPrice, formatPKR } from '../utils';
+import { computePlanPrice, formatPKR } from '../utils';
 import { FormField, btnPrimary, btnSecondary, inputClass } from '../components/UI';
 import { navigate } from '../router';
 
@@ -44,11 +44,13 @@ export const CheckoutPage: React.FC<{
   initialPlan?: string;
   initialCycle?: string;
 }> = ({ initialPlan, initialCycle }) => {
-  const { submitSubscriptionRequest, showToast, dataMode } = useStore();
+  const { state, submitSubscriptionRequest, showToast, dataMode } = useStore();
+  const activePlans = state.plans.filter((p) => p.active);
+  const selectablePlans = activePlans.length > 0 ? activePlans : state.plans;
   const safePlan: PlanTier =
     initialPlan === 'Starter' || initialPlan === 'Pro' || initialPlan === 'Growth'
       ? initialPlan
-      : 'Growth';
+      : selectablePlans[0]?.id || 'Growth';
   const safeCycle: BillingCycle = initialCycle === 'monthly' ? 'monthly' : 'yearly';
 
   const [plan, setPlan] = useState<PlanTier>(safePlan);
@@ -67,7 +69,8 @@ export const CheckoutPage: React.FC<{
   const [submittedRequest, setSubmittedRequest] = useState<SubscriptionRequest | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const amountPkr = computePlanPrice(plan, billingCycle);
+  const selectedPlanObj = state.plans.find((p) => p.id === plan);
+  const amountPkr = computePlanPrice(plan, billingCycle, state.plans);
   const payInfo = PAYMENT_DETAILS[paymentMethod];
 
   const handleCopyAccount = async () => {
@@ -296,9 +299,9 @@ export const CheckoutPage: React.FC<{
                       onChange={(e) => setPlan(e.target.value as PlanTier)}
                       className={inputClass}
                     >
-                      {PLAN_CATALOG.map((p) => (
-                        <option key={p.tier} value={p.tier}>
-                          {p.tier} — {p.doctorLimit}
+                      {selectablePlans.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} — {p.doctorLimit} ({formatPKR(computePlanPrice(p.id, billingCycle, state.plans))}/{billingCycle === 'yearly' ? 'yr' : 'mo'})
                         </option>
                       ))}
                     </select>
@@ -443,7 +446,7 @@ export const CheckoutPage: React.FC<{
               <div className="space-y-2.5 text-sm border-y border-slate-100 py-4">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Selected Plan</span>
-                  <span className="font-bold text-slate-900">{plan}</span>
+                  <span className="font-bold text-slate-900">{selectedPlanObj?.name || plan}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Billing Cycle</span>

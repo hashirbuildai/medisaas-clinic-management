@@ -18,7 +18,7 @@ When the `/api` backend is not reachable (for example, during local static previ
 | **Receptionist** | `reception@medisaas.demo` | `demo123` | Dashboard, patients, appointments, doctors, billing |
 
 ### Two-Section Routes
-- **Sales Website (Public)**: `#/` (landing page), `#/pricing` (PKR plans & yearly 2-months-free toggle), `#/checkout` (manual Bank / JazzCash / EasyPaisa + screenshot upload), `#/platform-admin` (admin verification console).
+- **Sales Website (Public)**: `#/` (landing page), `#/pricing` (editable PKR plans: Starter Rs 4,999/mo, Growth Rs 9,999/mo, Pro Rs 19,999/mo; yearly = 10× monthly / 2 months free), `#/checkout` (manual Bank / JazzCash / EasyPaisa + screenshot upload), `#/platform-admin` (orders, clinics, provisioning & **Plans & Pricing** editor).
 - **Clinic Software**: `#/login`, `#/change-credentials`, `#/guidance`, `#/dashboard`, `#/patients`, `#/patient/:id`, `#/appointments`, `#/doctors`, `#/billing`, `#/staff`, `#/reports`, `#/settings`.
 
 ---
@@ -107,11 +107,13 @@ All endpoints enforce `httpOnly` cookie session auth (stored in KV), parameteriz
 - `GET /api/auth/me` — Return active authenticated user (incl. onboarding flags)
 - `POST /api/auth/change-credentials` — Forced first-login username & strong password update
 - `POST /api/auth/guidance-seen` — Mark guidance video watched/skipped per user
-- `POST /api/subscription-requests` — Public manual payment request with screenshot upload (KV/R2)
+- `GET /api/plans` — Public live plan pricing & features catalog (`?includeInactive=1` requires `platform_admin`)
+- `PUT /api/plans` — Update plan names, monthly/yearly PKR prices, limits, features, popular & active flags (`platform_admin` only; existing orders keep their original amount)
+- `POST /api/subscription-requests` — Public manual payment request with screenshot upload (KV/R2); uses live plan pricing from D1
 - `GET /api/platform/requests` — List subscription requests (`platform_admin` only)
-- `GET /api/platform/requests/:id/screenshot` — View payment proof screenshot (`platform_admin` only)
+- `GET /api/platform/requests/:id/screenshot` — View/download payment proof screenshot (`?download=1`, `platform_admin` only)
 - `POST /api/platform/requests/:id/approve` & `/reject` — Provision clinic tenant + `super_admin` (`platform_admin` only)
-- `GET / POST /api/platform/clinics` & `PATCH /api/platform/clinics/:id` — List, create, suspend/reactivate, reset Super Admin password (`platform_admin` only)
+- `GET / POST /api/platform/clinics`, `PATCH / DELETE /api/platform/clinics/:id` — List, create, edit, hold/ban/reactivate, soft-remove, reset Super Admin password (`platform_admin` only)
 - `GET / PUT / POST /api/guidance` & `GET /api/guidance/video` — Get, set URL, or upload/stream guidance video (KV/R2)
 - `GET / POST /api/patients` & `GET / PUT / DELETE /api/patients/:id`
 - `GET / POST /api/doctors` & `PATCH / DELETE /api/doctors/:id`

@@ -17,7 +17,8 @@ import {
 import { SalesLayout } from '../components/SalesLayout';
 import { CLINIC_AUTH_IMAGE, DOCTOR_AVATARS } from '../seed';
 import { navigate } from '../router';
-import { PLAN_CATALOG, computePlanPrice, formatPKR } from '../utils';
+import { computePlanPrice, formatPKR } from '../utils';
+import { useStore } from '../store';
 import { BillingCycle } from '../types';
 
 const FEATURES = [
@@ -110,8 +111,14 @@ const FAQS = [
 ];
 
 export const LandingPage: React.FC = () => {
+  const { state } = useStore();
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('yearly');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const activePlans = state.plans.filter((p) => p.active);
+  const lowestMonthly =
+    activePlans.length > 0
+      ? Math.min(...activePlans.map((p) => p.monthlyPkr))
+      : 4999;
 
   return (
     <SalesLayout activePath="/">
@@ -153,7 +160,9 @@ export const LandingPage: React.FC = () => {
             </div>
             <div className="grid grid-cols-3 gap-4 sm:gap-8 pt-6 border-t border-white/10 max-w-lg text-sm">
               <div>
-                <div className="font-mono text-2xl font-bold text-white">Rs 2,999</div>
+                <div className="font-mono text-2xl font-bold text-white">
+                  Rs {lowestMonthly.toLocaleString('en-PK')}
+                </div>
                 <div className="text-slate-400 text-xs mt-0.5">Starting monthly</div>
               </div>
               <div>
@@ -335,12 +344,13 @@ export const LandingPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid md:grid-cols-3 gap-6">
-            {PLAN_CATALOG.map((plan) => {
-              const price = computePlanPrice(plan.tier, billingCycle);
+          <div className={`grid gap-6 ${activePlans.length === 1 ? 'max-w-md mx-auto' : activePlans.length === 2 ? 'md:grid-cols-2 max-w-4xl mx-auto' : 'md:grid-cols-3'}`}>
+            {activePlans.map((plan) => {
+              const price = computePlanPrice(plan.id, billingCycle, state.plans);
+              const yearlySavings = Math.max(0, plan.monthlyPkr * 12 - computePlanPrice(plan.id, 'yearly', state.plans));
               return (
                 <div
-                  key={plan.tier}
+                  key={plan.id}
                   className={`rounded-2xl p-6 flex flex-col border ${
                     plan.popular
                       ? 'border-teal-600 ring-2 ring-teal-600/20 bg-white shadow-lg'
@@ -348,7 +358,7 @@ export const LandingPage: React.FC = () => {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-xl font-extrabold text-slate-900">{plan.tier}</h3>
+                    <h3 className="font-display text-xl font-extrabold text-slate-900">{plan.name}</h3>
                     {plan.popular && (
                       <span className="px-2.5 py-1 rounded-md bg-teal-700 text-white text-[11px] font-bold uppercase tracking-wide">
                         Most Popular
@@ -365,8 +375,10 @@ export const LandingPage: React.FC = () => {
                       </span>
                     </div>
                     <div className="text-xs font-semibold text-teal-700 mt-1">
-                      {plan.doctorLimit}
-                      {billingCycle === 'yearly' ? ` · Save ${formatPKR(plan.monthlyPkr * 2)}` : ''}
+                      {plan.doctorLimit} · {plan.staffLimit}
+                      {billingCycle === 'yearly' && yearlySavings > 0
+                        ? ` · Save ${formatPKR(yearlySavings)}`
+                        : ''}
                     </div>
                   </div>
 
@@ -381,14 +393,14 @@ export const LandingPage: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => navigate(`/checkout?plan=${plan.tier}&cycle=${billingCycle}`)}
+                    onClick={() => navigate(`/checkout?plan=${plan.id}&cycle=${billingCycle}`)}
                     className={`w-full py-3 rounded-lg font-semibold text-sm transition-colors cursor-pointer min-h-[46px] ${
                       plan.popular
                         ? 'bg-teal-700 hover:bg-teal-800 text-white'
                         : 'bg-slate-900 hover:bg-slate-800 text-white'
                     }`}
                   >
-                    Select {plan.tier}
+                    Select {plan.name}
                   </button>
                 </div>
               );

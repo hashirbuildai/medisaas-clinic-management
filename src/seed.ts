@@ -1,5 +1,5 @@
 import { ClinicDataState, Bill, Appointment, PatientFile } from './types';
-import { offsetDateISO, todayISO } from './utils';
+import { PLAN_CATALOG, offsetDateISO, todayISO } from './utils';
 
 function makeDemoDocSvg(title: string, subtitle: string, lines: string[], accent: string): string {
   const escaped = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -1137,7 +1137,7 @@ export function createSeedData(): ClinicDataState {
       city: 'Rawalpindi',
       plan: 'Growth' as const,
       billingCycle: 'yearly' as const,
-      amountPkr: 59990,
+      amountPkr: 99990,
       paymentMethod: 'Bank Transfer' as const,
       transactionId: 'HBL-88492014',
       screenshotName: 'hbl-transfer-receipt-demo.png',
@@ -1149,7 +1149,7 @@ export function createSeedData(): ClinicDataState {
         [
           'From Account:    Dr. Salman Rehman (HBL ****4821)',
           'To Account:      MediSaaS Technologies PK',
-          'Amount Paid:     PKR 59,990 (Growth Yearly — 2 Months Free)',
+          'Amount Paid:     PKR 99,990 (Growth Yearly — 2 Months Free)',
           'Transaction ID:  HBL-88492014',
           'Status:          Completed (Pending Admin Verification)',
         ],
@@ -1170,7 +1170,7 @@ export function createSeedData(): ClinicDataState {
       city: 'Faisalabad',
       plan: 'Pro' as const,
       billingCycle: 'monthly' as const,
-      amountPkr: 9999,
+      amountPkr: 19999,
       paymentMethod: 'JazzCash' as const,
       transactionId: 'JC-29104488',
       screenshotName: 'jazzcash-slip-demo.png',
@@ -1182,7 +1182,7 @@ export function createSeedData(): ClinicDataState {
         [
           'Sender Number:   0321-5519820 (Faisal Mahmood)',
           'Receiver:        MediSaaS Billing Desk',
-          'Amount Paid:     PKR 9,999 (Pro Monthly)',
+          'Amount Paid:     PKR 19,999 (Pro Monthly)',
           'Transaction ID:  JC-29104488',
           'Status:          Sent (Pending Admin Verification)',
         ],
@@ -1203,7 +1203,7 @@ export function createSeedData(): ClinicDataState {
       city: 'Karachi',
       plan: 'Starter' as const,
       billingCycle: 'monthly' as const,
-      amountPkr: 2999,
+      amountPkr: 4999,
       paymentMethod: 'EasyPaisa' as const,
       transactionId: 'EP-66120983',
       screenshotName: 'easypaisa-receipt-demo.png',
@@ -1215,7 +1215,7 @@ export function createSeedData(): ClinicDataState {
         [
           'Sender Number:   0345-1122009 (Dr. Adeel Siddiqui)',
           'Receiver:        MediSaaS Billing',
-          'Amount Paid:     PKR 2,999 (Starter Monthly)',
+          'Amount Paid:     PKR 4,999 (Starter Monthly)',
           'Transaction ID:  EP-66120983',
           'Status:          Verified & Approved',
         ],
@@ -1239,7 +1239,7 @@ export function createSeedData(): ClinicDataState {
       city: 'Multan',
       plan: 'Growth' as const,
       billingCycle: 'monthly' as const,
-      amountPkr: 5999,
+      amountPkr: 9999,
       paymentMethod: 'Bank Transfer' as const,
       transactionId: 'MEZ-00019283',
       screenshotName: 'meezan-mismatch-demo.png',
@@ -1250,7 +1250,7 @@ export function createSeedData(): ClinicDataState {
         'Demo Payment Screenshot · REQ-2026-0999',
         [
           'Sender:          Tariq Mahmood',
-          'Amount Sent:     PKR 3,500 (Mismatch — Growth is 5,999)',
+          'Amount Sent:     PKR 5,000 (Mismatch — Growth is 9,999)',
           'Transaction ID:  MEZ-00019283',
           'Status:          Rejected (Please re-upload full receipt)',
         ],
@@ -1434,6 +1434,7 @@ export function createSeedData(): ClinicDataState {
     accounts,
     subscriptionRequests,
     clientClinics,
+    plans: PLAN_CATALOG.map((p) => ({ ...p, features: [...p.features] })),
     currentUser: null,
   };
 }
