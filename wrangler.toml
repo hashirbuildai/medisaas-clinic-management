@@ -4,9 +4,9 @@ pages_build_output_dir = "dist"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "medis-saas-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_name = "medisaas-db"
+database_id = "2c53f3fb-fc0a-4776-b469-38d0f18ce47f"
 
 [[kv_namespaces]]
 binding = "SESSIONS"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+id = "2d9d9903be8d4d218dabca2a4c587a7e"
