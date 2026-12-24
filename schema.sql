@@ -219,6 +219,10 @@ CREATE TABLE IF NOT EXISTS appointments (
   advance_verified_by TEXT,
   advance_verified_at TEXT,
   advance_reject_reason TEXT NOT NULL DEFAULT '',
+  billing_status TEXT NOT NULL DEFAULT 'unpaid',
+  paid_total REAL NOT NULL DEFAULT 0,
+  report_id TEXT,
+  updated_at TEXT,
   created_at TEXT NOT NULL,
   FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
   FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
@@ -326,6 +330,65 @@ CREATE TABLE IF NOT EXISTS files (
   FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS inbox_messages (
+  id TEXT PRIMARY KEY,
+  clinic_id TEXT NOT NULL,
+  sender_user_id TEXT NOT NULL,
+  sender_name TEXT NOT NULL,
+  sender_role TEXT NOT NULL,
+  doctor_id TEXT,
+  doctor_name TEXT NOT NULL DEFAULT '',
+  message_type TEXT NOT NULL DEFAULT 'General Message',
+  patient_id TEXT,
+  patient_name TEXT NOT NULL DEFAULT '',
+  patient_mrn TEXT NOT NULL DEFAULT '',
+  subject TEXT NOT NULL,
+  message TEXT NOT NULL,
+  priority TEXT NOT NULL DEFAULT 'Normal',
+  status TEXT NOT NULL DEFAULT 'New',
+  diagnosis TEXT NOT NULL DEFAULT '',
+  treatment_plan TEXT NOT NULL DEFAULT '',
+  visits_json TEXT NOT NULL DEFAULT '[]',
+  booked_appointment_ids_json TEXT NOT NULL DEFAULT '[]',
+  attachment_key TEXT NOT NULL DEFAULT '',
+  attachment_name TEXT NOT NULL DEFAULT '',
+  attachment_type TEXT NOT NULL DEFAULT '',
+  admin_reply TEXT NOT NULL DEFAULT '',
+  replied_by TEXT,
+  replied_at TEXT,
+  read_by_admin INTEGER NOT NULL DEFAULT 0,
+  read_by_doctor INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  clinic_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'general',
+  priority TEXT NOT NULL DEFAULT 'Normal',
+  link TEXT NOT NULL DEFAULT '',
+  audience_type TEXT NOT NULL DEFAULT 'all_staff',
+  target_user_id TEXT,
+  target_role TEXT,
+  created_by_user_id TEXT,
+  created_by_name TEXT NOT NULL DEFAULT 'System',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS notification_reads (
+  notification_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  clinic_id TEXT NOT NULL,
+  read_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (notification_id, user_id),
+  FOREIGN KEY (notification_id) REFERENCES notifications(id) ON DELETE CASCADE
+);
+
 -- Indexes for fast multi-tenant clinic lookups
 CREATE INDEX IF NOT EXISTS idx_clinics_status ON clinics(status);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_clinics_slug ON clinics(slug);
@@ -342,9 +405,15 @@ CREATE INDEX IF NOT EXISTS idx_appointments_doctor_date ON appointments(clinic_i
 CREATE INDEX IF NOT EXISTS idx_prescriptions_patient ON prescriptions(clinic_id, patient_id);
 CREATE INDEX IF NOT EXISTS idx_vitals_patient ON vitals(clinic_id, patient_id);
 CREATE INDEX IF NOT EXISTS idx_bills_clinic_date ON bills(clinic_id, date);
+CREATE INDEX IF NOT EXISTS idx_bills_appointment ON bills(clinic_id, appointment_id);
 CREATE INDEX IF NOT EXISTS idx_bill_items_bill ON bill_items(clinic_id, bill_id);
 CREATE INDEX IF NOT EXISTS idx_staff_clinic ON staff(clinic_id);
 CREATE INDEX IF NOT EXISTS idx_files_patient ON files(clinic_id, patient_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_clinic_status ON inbox_messages(clinic_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_inbox_clinic_doctor ON inbox_messages(clinic_id, doctor_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_clinic_patient ON inbox_messages(clinic_id, patient_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_clinic_created ON notifications(clinic_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_notification_reads_user ON notification_reads(user_id, clinic_id);
 
 -- ==========================================================
 -- Platform Tenant + Demo Clinic Seed
@@ -527,6 +596,8 @@ INSERT OR IGNORE INTO appointments (
 ('apt_adv_pending', 'clinic_demo_1', 'pat_2', 'Ayesha Siddiqui', 'doc_3', 'Dr. Usman Farooq', date('now'), '16:00', 'Executive Cardiac Echo & Full Checkup', 2, 'Waiting', 'website_ai', '[{"id":"srv_7","name":"Executive Cardiac Echo & Full Checkup","pricePkr":6500}]', 10000, 1, 500, 'advance_pending_verification', 'Bank Transfer', 'HBL-77441122', 'demo:apt_adv_pending', 'hbl-advance-500.svg', 'image/svg+xml', NULL, NULL, '', date('now')),
 ('apt_adv_verified', 'clinic_demo_1', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', date('now'), '11:00', 'Executive Cardiac Echo & Full Checkup', 4, 'Waiting', 'website', '[{"id":"srv_7","name":"Executive Cardiac Echo & Full Checkup","pricePkr":6500}]', 8500, 1, 425, 'advance_verified', 'JazzCash', 'JC-55889911', 'demo:apt_adv_verified', 'jazzcash-advance-425.svg', 'image/svg+xml', 'Amna Rasheed', date('now'), '', date('now'));
 
+UPDATE appointments SET billing_status = 'partial', paid_total = 425 WHERE id = 'apt_adv_verified';
+
 INSERT OR IGNORE INTO prescriptions (id, clinic_id, patient_id, doctor_id, doctor_name, date, diagnosis, notes, items_json) VALUES
 ('rx_1', 'clinic_demo_1', 'pat_1', 'doc_1', 'Dr. Tariq Khan', date('now'), 'Type 2 Diabetes Mellitus', 'Repeat HbA1c in 3 months.', '[{"medicine":"Tab. Glucophage 500mg","dosage":"1-0-1","duration":"30 days","instructions":"After meals"}]'),
 ('rx_2', 'clinic_demo_1', 'pat_3', 'doc_2', 'Dr. Hira Khan', date('now'), 'Mild Pediatric Asthma', 'Avoid cold drinks and dust.', '[{"medicine":"Ventolin Inhaler 100mcg","dosage":"2 puffs SOS","duration":"As needed","instructions":"Use with spacer"}]');
@@ -551,3 +622,41 @@ INSERT OR IGNORE INTO files (id, clinic_id, patient_id, category, title, file_na
 ('file_demo_1', 'clinic_demo_1', 'pat_1', 'Lab Report', 'HbA1c & Fasting Glucose Report (Demo)', 'hba1c-report-demo.pdf', 'application/pdf', 248320, 'kv:clinics/clinic_demo_1/patients/pat_1/demo-hba1c-report.pdf', 'Dr. Tariq Khan', date('now')),
 ('file_demo_2', 'clinic_demo_1', 'pat_1', 'Prescription', 'Signed OPD Prescription (Demo)', 'prescription-demo.png', 'image/png', 184320, 'kv:clinics/clinic_demo_1/patients/pat_1/demo-prescription.png', 'Dr. Tariq Khan', date('now', '-6 days')),
 ('file_demo_3', 'clinic_demo_1', 'pat_1', 'X-Ray-Scan', 'Chest X-Ray PA View (Demo)', 'chest-xray-demo.jpg', 'image/jpeg', 612400, 'kv:clinics/clinic_demo_1/patients/pat_1/demo-chest-xray.jpg', 'Rabia Bano', date('now', '-18 days'));
+
+INSERT OR IGNORE INTO inbox_messages (
+  id, clinic_id, sender_user_id, sender_name, sender_role, doctor_id, doctor_name, message_type,
+  patient_id, patient_name, patient_mrn, subject, message, priority, status, diagnosis, treatment_plan,
+  visits_json, booked_appointment_ids_json, read_by_admin, read_by_doctor, created_at, updated_at
+) VALUES (
+  'rpt_demo_1', 'clinic_demo_1', 'usr_doctor', 'Dr. Tariq Khan', 'doctor', 'doc_1', 'Dr. Tariq Khan',
+  'Treatment Schedule Report', 'pat_1', 'Muhammad Bilal Ahmed', 'MR-2401',
+  '12-Week Diabetes & BP Monitoring Schedule (Demo)',
+  'Please schedule these 5 structured follow-up visits for Muhammad Bilal Ahmed and collect HbA1c prior to Visit 3.',
+  'High', 'New',
+  'Type 2 Diabetes Mellitus & Stage 1 Hypertension (Demo)',
+  '12-week titration of Metformin 500mg BD with fortnightly BP/glucose review and 6-week HbA1c repeat.',
+  json_array(
+    json_object('id','v1','date',date('now','+7 days'),'time','09:30','reason','Week 1 Fasting Sugar & BP Check','feeEstimate',2000,'notes','Bring home glucometer log','skipped',json('false')),
+    json_object('id','v2','date',date('now','+14 days'),'time','10:00','reason','Week 2 Medication Tolerance Review','feeEstimate',2000,'notes','Review renal & BP chart','skipped',json('false')),
+    json_object('id','v3','date',date('now','+28 days'),'time','10:30','reason','Month 1 Lipid & HbA1c Lab Review','feeEstimate',3200,'notes','Fasting blood sample at 08:30','skipped',json('false')),
+    json_object('id','v4','date',date('now','+42 days'),'time','09:45','reason','Week 6 Dose Adjustment Visit','feeEstimate',2000,'notes','Check foot sensation & eye screen','skipped',json('false')),
+    json_object('id','v5','date',date('now','+60 days'),'time','11:00','reason','Week 8 Quarterly Progress Assessment','feeEstimate',2000,'notes','Full summary update','skipped',json('false'))
+  ),
+  '[]', 0, 1, datetime('now'), datetime('now')
+);
+
+INSERT OR IGNORE INTO notifications (
+  id, clinic_id, title, message, type, priority, link, audience_type, target_user_id, target_role, created_by_user_id, created_by_name, created_at
+) VALUES
+(
+  'notif_demo_1', 'clinic_demo_1',
+  'New Treatment Schedule Report (Demo)',
+  'Dr. Tariq Khan submitted a 5-visit follow-up plan for Muhammad Bilal Ahmed (MR-2401).',
+  'doctor_report', 'High', '/inbox', 'admins', NULL, NULL, 'usr_doctor', 'Dr. Tariq Khan', datetime('now')
+),
+(
+  'notif_demo_2', 'clinic_demo_1',
+  'Advance Payment Pending Verification (Demo)',
+  'Ayesha Siddiqui uploaded Rs 500 Bank Transfer proof (HBL-77441122) for Token #2.',
+  'advance_pending', 'Normal', '/appointments', 'all_staff', NULL, NULL, 'system', 'MediSaaS Booking', datetime('now', '-15 minutes')
+);

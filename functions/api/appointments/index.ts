@@ -35,6 +35,9 @@ function mapAppointmentRow(r: Record<string, unknown>) {
     advanceVerifiedBy: r.advanceVerifiedBy ? String(r.advanceVerifiedBy) : undefined,
     advanceVerifiedAt: r.advanceVerifiedAt ? String(r.advanceVerifiedAt) : undefined,
     advanceRejectReason: String(r.advanceRejectReason || ''),
+    billingStatus: String(r.billingStatus || 'unpaid'),
+    paidTotal: Number(r.paidTotal || 0),
+    reportId: r.reportId ? String(r.reportId) : undefined,
     createdAt: String(r.createdAt || ''),
   };
 }
@@ -64,6 +67,9 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
                 a.advance_verified_by AS advanceVerifiedBy,
                 a.advance_verified_at AS advanceVerifiedAt,
                 COALESCE(a.advance_reject_reason, '') AS advanceRejectReason,
+                COALESCE(a.billing_status, 'unpaid') AS billingStatus,
+                COALESCE(a.paid_total, 0) AS paidTotal,
+                a.report_id AS reportId,
                 a.created_at AS createdAt`;
 
   const { results } = isDoctorScoped
@@ -172,6 +178,8 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         advanceRequired: false,
         advanceAmount: 0,
         paymentStatus: 'none',
+        billingStatus: 'unpaid',
+        paidTotal: 0,
         createdAt: today,
       },
     },

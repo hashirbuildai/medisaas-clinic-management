@@ -19,6 +19,10 @@ interface BillRow {
   status: string;
   payment_method: string;
   notes: string;
+  booking_token?: number | null;
+  booking_date?: string | null;
+  booking_time?: string | null;
+  booking_reason?: string | null;
 }
 
 interface BillItemRow {
@@ -42,20 +46,30 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
 
   const { results: billRows } = isDoctorScoped
     ? await env.DB.prepare(
-        `SELECT id, receipt_no, patient_id, patient_name, doctor_id, doctor_name, date,
-                discount, tax_percent, tax_amount, total_amount, paid_amount,
-                appointment_id, COALESCE(advance_paid, 0) AS advance_paid,
-                status, payment_method, notes
-         FROM bills WHERE clinic_id = ? AND doctor_id = ? ORDER BY date DESC, rowid DESC`
+        `SELECT b.id, b.receipt_no, b.patient_id, b.patient_name, b.doctor_id, b.doctor_name, b.date,
+                b.discount, b.tax_percent, b.tax_amount, b.total_amount, b.paid_amount,
+                b.appointment_id, COALESCE(b.advance_paid, 0) AS advance_paid,
+                b.status, b.payment_method, b.notes,
+                a.token_number AS booking_token, a.date AS booking_date,
+                a.time AS booking_time, a.reason AS booking_reason
+         FROM bills b
+         LEFT JOIN appointments a ON a.id = b.appointment_id AND a.clinic_id = b.clinic_id
+         WHERE b.clinic_id = ? AND b.doctor_id = ?
+         ORDER BY b.date DESC, b.rowid DESC`
       )
         .bind(clinicId, doctorId)
         .all<BillRow>()
     : await env.DB.prepare(
-        `SELECT id, receipt_no, patient_id, patient_name, doctor_id, doctor_name, date,
-                discount, tax_percent, tax_amount, total_amount, paid_amount,
-                appointment_id, COALESCE(advance_paid, 0) AS advance_paid,
-                status, payment_method, notes
-         FROM bills WHERE clinic_id = ? ORDER BY date DESC, rowid DESC`
+        `SELECT b.id, b.receipt_no, b.patient_id, b.patient_name, b.doctor_id, b.doctor_name, b.date,
+                b.discount, b.tax_percent, b.tax_amount, b.total_amount, b.paid_amount,
+                b.appointment_id, COALESCE(b.advance_paid, 0) AS advance_paid,
+                b.status, b.payment_method, b.notes,
+                a.token_number AS booking_token, a.date AS booking_date,
+                a.time AS booking_time, a.reason AS booking_reason
+         FROM bills b
+         LEFT JOIN appointments a ON a.id = b.appointment_id AND a.clinic_id = b.clinic_id
+         WHERE b.clinic_id = ?
+         ORDER BY b.date DESC, b.rowid DESC`
       )
         .bind(clinicId)
         .all<BillRow>();
@@ -98,6 +112,10 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
     paidAmount: Number(b.paid_amount),
     appointmentId: b.appointment_id || undefined,
     advancePaid: Number(b.advance_paid || 0),
+    bookingToken: b.booking_token ? Number(b.booking_token) : undefined,
+    bookingDate: b.booking_date || undefined,
+    bookingTime: b.booking_time || undefined,
+    bookingReason: b.booking_reason || undefined,
     status: b.status,
     paymentMethod: b.payment_method,
     notes: b.notes || '',
@@ -129,9 +147,11 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
   const date = cleanStr(body.date, 20) || todayISO();
   const discount = Math.max(0, Number(body.discount) || 0);
   const taxPercent = Math.max(0, Math.min(50, Number(body.taxPercent) || 0));
-  const rawPaid = Math.max(0, Number(body.paidAmount) || 0);
   const appointmentId = cleanStr(body.appointmentId, 80) || null;
-  const advancePaid = Math.max(0, Number(body.advancePaid) || 0);
+  const requestedAdvancePaid = Math.max(0, Number(body.advancePaid) || 0);
+  const hasAmountReceivedNow = body.amountReceivedNow !== undefined && body.amountReceivedNow !== null;
+  const amountReceivedNow = hasAmountReceivedNow ? Math.max(0, Number(body.amountReceivedNow) || 0) : null;
+  const rawPaid = Math.max(0, Number(body.paidAmount) || 0);
   const paymentMethod = ALLOWED_METHODS.has(String(body.paymentMethod))
     ? String(body.paymentMethod)
     : 'Cash';
@@ -164,12 +184,99 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
     .first<{ id: string; name: string }>();
   if (!doctor) return errorJson('Doctor not found.', 404);
 
+  let verifiedAdvance = requestedAdvancePaid;
+  let bookingMeta: {
+    tokenNumber: number;
+    date: string;
+    time: string;
+    reason: string;
+  } | null = null;
+
+  if (appointmentId) {
+    const apt = await env.DB.prepare(
+      `SELECT id, patient_id, doctor_id, date, time, reason, token_number, status,
+              COALESCE(payment_status, 'none') AS payment_status,
+              COALESCE(advance_amount, 0) AS advance_amount,
+              COALESCE(billing_status, 'unpaid') AS billing_status
+       FROM appointments
+       WHERE id = ? AND clinic_id = ? LIMIT 1`
+    )
+      .bind(appointmentId, clinicId)
+      .first<{
+        id: string;
+        patient_id: string;
+        doctor_id: string;
+        date: string;
+        time: string;
+        reason: string;
+        token_number: number;
+        status: string;
+        payment_status: string;
+        advance_amount: number;
+        billing_status: string;
+      }>();
+
+    if (!apt) {
+      return errorJson('Linked appointment was not found.', 404);
+    }
+    if (apt.patient_id !== patient.id) {
+      return errorJson('Selected booking does not belong to this patient.', 400);
+    }
+    if (apt.status === 'Cancelled') {
+      return errorJson('Cannot create a bill for a cancelled appointment.', 400);
+    }
+    if (apt.billing_status === 'paid') {
+      return errorJson('This booking is already fully paid. Duplicate full billing is blocked.', 409);
+    }
+
+    const existingBill = await env.DB.prepare(
+      `SELECT id, receipt_no, status FROM bills WHERE clinic_id = ? AND appointment_id = ? LIMIT 1`
+    )
+      .bind(clinicId, appointmentId)
+      .first<{ id: string; receipt_no: string; status: string }>();
+
+    if (existingBill) {
+      if (existingBill.status === 'Paid') {
+        return json(
+          {
+            error: `Receipt ${existingBill.receipt_no} has already settled this booking in full.`,
+            existingBillId: existingBill.id,
+          },
+          409
+        );
+      }
+      return json(
+        {
+          error: `An open bill (${existingBill.receipt_no}) already exists for this booking. Record a balance payment on that bill instead.`,
+          existingBillId: existingBill.id,
+        },
+        409
+      );
+    }
+
+    if (apt.payment_status === 'advance_verified') {
+      verifiedAdvance = Math.max(0, Number(apt.advance_amount || 0));
+    }
+
+    bookingMeta = {
+      tokenNumber: Number(apt.token_number || 0),
+      date: apt.date,
+      time: apt.time,
+      reason: apt.reason,
+    };
+  }
+
   const subtotal = cleanItems.reduce((s, item) => s + item.qty * item.unitPrice, 0);
   const afterDiscount = Math.max(0, subtotal - discount);
   const taxAmount = Math.round((afterDiscount * taxPercent) / 100);
   const totalAmount = afterDiscount + taxAmount;
-  const paidAmount = Math.min(totalAmount, rawPaid);
+  const advancePaid = Math.min(totalAmount, verifiedAdvance);
+  const paidAmount =
+    amountReceivedNow !== null
+      ? Math.min(totalAmount, advancePaid + amountReceivedNow)
+      : Math.min(totalAmount, Math.max(advancePaid, rawPaid));
   const status = paidAmount >= totalAmount ? 'Paid' : paidAmount > 0 ? 'Partial' : 'Pending';
+  const billingStatus = status === 'Paid' ? 'paid' : paidAmount > 0 ? 'partial' : 'unpaid';
 
   const countRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM bills WHERE clinic_id = ?')
     .bind(clinicId)
@@ -209,6 +316,19 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
     ),
   ];
 
+  if (appointmentId) {
+    statements.push(
+      env.DB.prepare(
+        `UPDATE appointments
+         SET billing_status = ?,
+             paid_total = ?,
+             bill_total = ?,
+             updated_at = datetime('now')
+         WHERE id = ? AND clinic_id = ?`
+      ).bind(billingStatus, paidAmount, totalAmount, appointmentId, clinicId)
+    );
+  }
+
   await env.DB.batch(statements);
 
   return json(
@@ -229,10 +349,16 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         paidAmount,
         appointmentId: appointmentId || undefined,
         advancePaid,
+        bookingToken: bookingMeta?.tokenNumber,
+        bookingDate: bookingMeta?.date,
+        bookingTime: bookingMeta?.time,
+        bookingReason: bookingMeta?.reason,
         status,
         paymentMethod,
         notes,
       },
+      appointmentBillingStatus: appointmentId ? billingStatus : undefined,
+      appointmentPaidTotal: appointmentId ? paidAmount : undefined,
     },
     201
   );

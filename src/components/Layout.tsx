@@ -17,11 +17,16 @@ import {
   Plus,
   PlayCircle,
   CreditCard,
+  Inbox,
+  Bell,
+  Send,
+  CheckCheck,
 } from 'lucide-react';
 import { useStore } from '../store';
-import { canAccessRoute, formatRoleLabel } from '../utils';
+import { canAccessRoute, formatRoleLabel, formatShortDate, isClinicAdminRole } from '../utils';
 import { navigate, softwarePath } from '../router';
-import { Avatar } from './UI';
+import { NotificationAudience, NotificationPriority } from '../types';
+import { Avatar, FormField, Modal, btnPrimary, btnSecondary, inputClass } from './UI';
 
 interface NavItem {
   label: string;
@@ -35,12 +40,32 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Dashboard', shortLabel: 'Home', path: '/dashboard', icon: LayoutDashboard, mobilePrimary: true },
   { label: 'Patients', shortLabel: 'Patients', path: '/patients', icon: Users, mobilePrimary: true },
   { label: 'Appointments', shortLabel: 'Queue', path: '/appointments', icon: CalendarClock, mobilePrimary: true },
+  { label: 'Inbox', shortLabel: 'Inbox', path: '/inbox', icon: Inbox },
   { label: 'Doctors & Schedule', shortLabel: 'Doctors', path: '/doctors', icon: Stethoscope },
   { label: 'Billing', shortLabel: 'Billing', path: '/billing', icon: Receipt, mobilePrimary: true },
   { label: 'Admins & Users', shortLabel: 'Users', path: '/staff', icon: UserCog },
   { label: 'Reports', shortLabel: 'Reports', path: '/reports', icon: BarChart3 },
   { label: 'Your Plan', shortLabel: 'Plan', path: '/your-plan', icon: CreditCard },
   { label: 'Settings', shortLabel: 'Settings', path: '/settings', icon: Settings },
+];
+
+const AUDIENCE_OPTIONS: Array<{ value: NotificationAudience; label: string }> = [
+  { value: 'all_staff', label: 'All Clinic Staff' },
+  { value: 'doctors', label: 'All Doctors' },
+  { value: 'admins', label: 'Admins & Super Admin' },
+  { value: 'receptionists', label: 'Receptionists' },
+  { value: 'front_desk', label: 'Front Desk (Admins + Receptionists)' },
+  { value: 'specific_user', label: 'Specific Staff Member' },
+];
+
+const PRIORITY_OPTIONS: NotificationPriority[] = ['Normal', 'High', 'Urgent'];
+
+const LINK_OPTIONS = [
+  { value: '', label: 'None (Information only)' },
+  { value: '/inbox', label: 'Clinic Inbox / Send to Admin' },
+  { value: '/appointments', label: 'Appointments & Token Queue' },
+  { value: '/billing', label: 'Billing & Receipts' },
+  { value: '/dashboard', label: 'Clinic Dashboard' },
 ];
 
 export const BrandMark: React.FC<{
@@ -78,21 +103,55 @@ export const AppLayout: React.FC<{
   onOpenGuidance?: () => void;
   children: React.ReactNode;
 }> = ({ currentPath, clinicSlug, onOpenGuidance, children }) => {
-  const { state, dataMode, logout } = useStore();
+  const {
+    state,
+    dataMode,
+    logout,
+    inboxUnreadCount,
+    notificationUnreadCount,
+    visibleNotifications,
+    notificationRecipients,
+    markNotificationRead,
+    markAllNotificationsRead,
+    sendBroadcastNotification,
+  } = useStore();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
 
+  // Notification Bell popover & Broadcast Modal
+  const [notifOpen, setNotifOpen] = useState(false);
+  const notifRef = useRef<HTMLDivElement>(null);
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [bTitle, setBTitle] = useState('');
+  const [bMessage, setBMessage] = useState('');
+  const [bAudience, setBAudience] = useState<NotificationAudience>('all_staff');
+  const [bTargetUserId, setBTargetUserId] = useState('');
+  const [bPriority, setBPriority] = useState<NotificationPriority>('Normal');
+  const [bLink, setBLink] = useState('');
+  const [bError, setBError] = useState('');
+  const [bSending, setBSending] = useState(false);
+
   const user = state.currentUser;
   const role = user?.role || 'receptionist';
+  const canBroadcast = isClinicAdminRole(role);
   const isDemo = dataMode !== 'api';
   const brandColor = state.settings.primaryColor || '#0F766E';
   const activeSlug = clinicSlug || user?.clinicSlug || state.settings.slug || '';
 
   const visibleNav = useMemo(
-    () => NAV_ITEMS.filter((item) => canAccessRoute(role, item.path)),
+    () =>
+      NAV_ITEMS.filter((item) => canAccessRoute(role, item.path)).map((item) =>
+        item.path === '/inbox'
+          ? {
+              ...item,
+              label: role === 'doctor' ? 'Send to Admin' : 'Inbox',
+              shortLabel: role === 'doctor' ? 'Send' : 'Inbox',
+            }
+          : item
+      ),
     [role]
   );
 
@@ -106,9 +165,22 @@ export const AppLayout: React.FC<{
       if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
         setSearchFocused(false);
       }
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNotifOpen(false);
+        setSearchFocused(false);
+      }
     };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKey);
+    };
   }, []);
 
   const searchResults = useMemo(() => {
@@ -170,6 +242,49 @@ export const AppLayout: React.FC<{
     else navigate(softwarePath(activeSlug, '/guidance'));
   };
 
+  const openBroadcastModal = () => {
+    setNotifOpen(false);
+    setBTitle('');
+    setBMessage('');
+    setBAudience('all_staff');
+    setBTargetUserId(notificationRecipients[0]?.id || '');
+    setBPriority('Normal');
+    setBLink('');
+    setBError('');
+    setBroadcastOpen(true);
+  };
+
+  const handleBroadcastSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBError('');
+    if (!bTitle.trim() || !bMessage.trim()) {
+      setBError('Title and message are required.');
+      return;
+    }
+    if (bAudience === 'specific_user' && !bTargetUserId) {
+      setBError('Select a specific staff member.');
+      return;
+    }
+    setBSending(true);
+    try {
+      const res = await sendBroadcastNotification({
+        title: bTitle.trim(),
+        message: bMessage.trim(),
+        audience: bAudience,
+        targetUserId: bAudience === 'specific_user' ? bTargetUserId : undefined,
+        priority: bPriority,
+        link: bLink || undefined,
+      });
+      if (!res.ok) {
+        setBError(res.error || 'Could not send notification.');
+        return;
+      }
+      setBroadcastOpen(false);
+    } finally {
+      setBSending(false);
+    }
+  };
+
   return (
     <div className="min-h-screen flex bg-[#F4F7F9] text-slate-900">
       {/* Desktop Sidebar */}
@@ -223,6 +338,7 @@ export const AppLayout: React.FC<{
           {visibleNav.map((item) => {
             const Icon = item.icon;
             const active = isActive(item.path);
+            const showInboxBadge = item.path === '/inbox' && inboxUnreadCount > 0;
             return (
               <button
                 key={item.path}
@@ -230,7 +346,7 @@ export const AppLayout: React.FC<{
                 onClick={() => handleNavClick(item.path)}
                 title={collapsed ? item.label : undefined}
                 style={active ? { backgroundColor: `${brandColor}33` } : undefined}
-                className={`w-full flex items-center gap-3 rounded-lg text-sm font-medium transition-colors min-h-[42px] cursor-pointer whitespace-nowrap ${
+                className={`relative w-full flex items-center gap-3 rounded-lg text-sm font-medium transition-colors min-h-[42px] cursor-pointer whitespace-nowrap ${
                   collapsed ? 'justify-center px-2' : 'px-3.5'
                 } ${
                   active
@@ -239,7 +355,16 @@ export const AppLayout: React.FC<{
                 }`}
               >
                 <Icon className="w-[18px] h-[18px] shrink-0" />
-                {!collapsed && <span className="truncate">{item.label}</span>}
+                {!collapsed && <span className="truncate flex-1 text-left">{item.label}</span>}
+                {showInboxBadge && (
+                  <span
+                    className={`inline-flex items-center justify-center rounded-full bg-teal-500 text-white font-mono text-[11px] font-bold tabular-nums ${
+                      collapsed ? 'absolute top-1.5 right-2 min-w-[16px] h-4 px-1 text-[10px]' : 'min-w-[20px] h-5 px-1.5'
+                    }`}
+                  >
+                    {inboxUnreadCount > 99 ? '99+' : inboxUnreadCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -316,6 +441,7 @@ export const AppLayout: React.FC<{
               {visibleNav.map((item) => {
                 const Icon = item.icon;
                 const active = isActive(item.path);
+                const showInboxBadge = item.path === '/inbox' && inboxUnreadCount > 0;
                 return (
                   <button
                     key={item.path}
@@ -327,7 +453,12 @@ export const AppLayout: React.FC<{
                     }`}
                   >
                     <Icon className="w-5 h-5 shrink-0" />
-                    <span>{item.label}</span>
+                    <span className="flex-1 text-left">{item.label}</span>
+                    {showInboxBadge && (
+                      <span className="inline-flex items-center justify-center rounded-full bg-teal-500 text-white font-mono text-[11px] font-bold tabular-nums min-w-[20px] h-5 px-1.5">
+                        {inboxUnreadCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -463,6 +594,133 @@ export const AppLayout: React.FC<{
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 text-sm shrink-0">
+            {/* Notification Bell & Dropdown */}
+            <div className="relative" ref={notifRef}>
+              <button
+                type="button"
+                onClick={() => setNotifOpen((prev) => !prev)}
+                aria-label="Notifications"
+                aria-expanded={notifOpen}
+                className="relative inline-flex items-center justify-center p-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer min-h-[40px] min-w-[40px]"
+              >
+                <Bell className="w-4 h-4" />
+                {notificationUnreadCount > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white font-mono text-[10px] font-bold tabular-nums flex items-center justify-center border border-white">
+                    {notificationUnreadCount > 99 ? '99+' : notificationUnreadCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Clinic notifications"
+                  className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-full sm:mt-2 sm:w-96 bg-white border border-slate-200 rounded-xl shadow-xl z-50 overflow-hidden"
+                >
+                  <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-100 bg-slate-50/70">
+                    <div>
+                      <div className="text-sm font-bold text-slate-900">Notifications</div>
+                      <div className="text-[11px] text-slate-500 tabular-nums">
+                        {notificationUnreadCount} unread
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {notificationUnreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void markAllNotificationsRead()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold text-teal-700 hover:bg-teal-50 cursor-pointer"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5" />
+                          Mark all read
+                        </button>
+                      )}
+                      {canBroadcast && (
+                        <button
+                          type="button"
+                          onClick={openBroadcastModal}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 cursor-pointer"
+                        >
+                          <Send className="w-3 h-3" />
+                          Send
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+                    {visibleNotifications.length === 0 ? (
+                      <div className="px-4 py-8 text-center text-sm text-slate-500">
+                        No notifications yet.
+                      </div>
+                    ) : (
+                      visibleNotifications.slice(0, 20).map((n) => (
+                        <div
+                          key={n.id}
+                          className={`px-4 py-3 transition-colors ${
+                            !n.read ? 'bg-teal-50/40' : 'bg-white'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void markNotificationRead(n.id);
+                                if (n.link) {
+                                  setNotifOpen(false);
+                                  navigate(softwarePath(activeSlug, n.link));
+                                }
+                              }}
+                              className="text-left min-w-0 flex-1 cursor-pointer"
+                            >
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {!n.read && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-2 h-2 rounded-full bg-teal-600 shrink-0"
+                                  />
+                                )}
+                                <span className="text-xs font-bold text-slate-900">
+                                  {n.title}
+                                </span>
+                                {n.priority !== 'Normal' && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                      n.priority === 'Urgent'
+                                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                                    }`}
+                                  >
+                                    {n.priority}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-600 mt-1 line-clamp-2">
+                                {n.message}
+                              </p>
+                              <div className="text-[11px] text-slate-400 mt-1">
+                                {n.senderName ? `${n.senderName} · ` : ''}
+                                {formatShortDate(n.createdAt)}
+                              </div>
+                            </button>
+                            {!n.read && (
+                              <button
+                                type="button"
+                                onClick={() => void markNotificationRead(n.id)}
+                                className="text-[11px] font-semibold text-teal-700 hover:underline shrink-0 cursor-pointer py-1"
+                              >
+                                Mark read
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Permanent Guidance Video button — always visible for all roles */}
             <button
               type="button"
@@ -504,6 +762,118 @@ export const AppLayout: React.FC<{
           {children}
         </main>
       </div>
+
+      {/* Admin Broadcast Notification Modal */}
+      {canBroadcast && (
+        <Modal
+          open={broadcastOpen}
+          onClose={() => setBroadcastOpen(false)}
+          title="Send Staff Notification"
+          subtitle="Broadcast an instant alert to clinic teams, doctors, or a specific staff member."
+          size="md"
+        >
+          <form onSubmit={(e) => void handleBroadcastSubmit(e)} className="space-y-4">
+            {bError && (
+              <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">
+                {bError}
+              </div>
+            )}
+
+            <FormField label="Title" required>
+              <input
+                type="text"
+                value={bTitle}
+                onChange={(e) => setBTitle(e.target.value)}
+                placeholder="e.g. Morning Queue & Lab Timing Update"
+                className={inputClass}
+              />
+            </FormField>
+
+            <div className="grid sm:grid-cols-2 gap-4">
+              <FormField label="Audience" required>
+                <select
+                  value={bAudience}
+                  onChange={(e) => setBAudience(e.target.value as NotificationAudience)}
+                  className={inputClass}
+                >
+                  {AUDIENCE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
+              <FormField label="Priority" required>
+                <select
+                  value={bPriority}
+                  onChange={(e) => setBPriority(e.target.value as NotificationPriority)}
+                  className={inputClass}
+                >
+                  {PRIORITY_OPTIONS.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
+            </div>
+
+            {bAudience === 'specific_user' && (
+              <FormField label="Select Staff Member" required>
+                <select
+                  value={bTargetUserId}
+                  onChange={(e) => setBTargetUserId(e.target.value)}
+                  className={inputClass}
+                >
+                  {notificationRecipients.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} ({formatRoleLabel(r.role)})
+                    </option>
+                  ))}
+                </select>
+              </FormField>
+            )}
+
+            <FormField label="Message" required>
+              <textarea
+                rows={3}
+                value={bMessage}
+                onChange={(e) => setBMessage(e.target.value)}
+                placeholder="Write clear instructions or clinic announcement..."
+                className={inputClass}
+              />
+            </FormField>
+
+            <FormField label="Destination Link (Optional)">
+              <select
+                value={bLink}
+                onChange={(e) => setBLink(e.target.value)}
+                className={inputClass}
+              >
+                {LINK_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setBroadcastOpen(false)}
+                className={btnSecondary}
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={bSending} className={btnPrimary}>
+                <Send className="w-4 h-4" />
+                {bSending ? 'Sending...' : 'Send Notification'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
 
       {/* Mobile Bottom Navigation */}
       <nav

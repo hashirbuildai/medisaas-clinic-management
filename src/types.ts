@@ -148,7 +148,7 @@ export interface ClinicReview {
   isDemo?: boolean;
 }
 
-export type AppointmentSource = 'desk' | 'website' | 'website_ai';
+export type AppointmentSource = 'desk' | 'website' | 'website_ai' | 'doctor_report';
 
 export interface ClientClinic {
   id: string;
@@ -324,6 +324,9 @@ export interface Appointment {
   advanceVerifiedBy?: string;
   advanceVerifiedAt?: string;
   advanceRejectReason?: string;
+  billingStatus?: 'unpaid' | 'partial' | 'paid';
+  paidTotal?: number;
+  reportId?: string;
   createdAt: string;
 }
 
@@ -351,9 +354,47 @@ export interface Bill {
   paidAmount: number;
   appointmentId?: string;
   advancePaid?: number;
+  bookingToken?: number;
+  bookingDate?: string;
+  bookingTime?: string;
+  bookingReason?: string;
   status: BillStatus;
   paymentMethod: PaymentMethod;
   notes?: string;
+}
+
+export interface UnpaidBooking {
+  appointmentId: string;
+  patientId: string;
+  patientName: string;
+  patientMrn?: string;
+  patientPhone?: string;
+  doctorId: string;
+  doctorName: string;
+  date: string;
+  time: string;
+  reason: string;
+  tokenNumber: number;
+  status: AppointmentStatus;
+  source?: AppointmentSource;
+  paymentStatus: AppointmentPaymentStatus;
+  billingStatus: 'unpaid' | 'partial' | 'paid';
+  totalFee: number;
+  advancePaid: number;
+  paidSoFar: number;
+  remainingDue: number;
+  existingBill?: {
+    id: string;
+    receiptNo: string;
+    totalAmount: number;
+    paidAmount: number;
+    advancePaid: number;
+    discount: number;
+    status: BillStatus;
+    paymentMethod: PaymentMethod;
+    date?: string;
+  } | null;
+  suggestedItems: Omit<BillLineItem, 'id'>[];
 }
 
 export interface StaffMember {
@@ -406,6 +447,100 @@ export interface PatientFile {
   demoDataUrl?: string;
 }
 
+export type InboxMessageType =
+  | 'Treatment Schedule Report'
+  | 'Patient Note'
+  | 'Leave Request'
+  | 'Stock/Equipment Request'
+  | 'General Message';
+
+export type InboxPriority = 'Low' | 'Normal' | 'High' | 'Urgent';
+
+export type InboxStatus = 'New' | 'Replied' | 'Partially Booked' | 'Booked' | 'Done';
+
+export interface TreatmentVisitItem {
+  id: string;
+  date: string;
+  time: string;
+  reason: string;
+  feeEstimate?: number;
+  notes?: string;
+  bookedAppointmentId?: string;
+  bookedToken?: number;
+  bookedDate?: string;
+  bookedTime?: string;
+  skipped?: boolean;
+}
+
+export interface InboxMessage {
+  id: string;
+  clinicId?: string;
+  senderUserId?: string;
+  senderName: string;
+  doctorId?: string;
+  doctorName?: string;
+  messageType: InboxMessageType;
+  patientId?: string;
+  patientName?: string;
+  patientMrn?: string;
+  patientPhone?: string;
+  subject: string;
+  message: string;
+  priority: InboxPriority;
+  diagnosis?: string;
+  treatmentPlan?: string;
+  visits: TreatmentVisitItem[];
+  hasAttachment?: boolean;
+  attachmentName?: string;
+  attachmentType?: string;
+  attachmentSize?: number;
+  attachmentDataUrl?: string;
+  status: InboxStatus;
+  adminRead?: boolean;
+  doctorRead?: boolean;
+  adminReply?: string;
+  repliedBy?: string;
+  repliedAt?: string;
+  createdAt: string;
+  updatedAt?: string;
+  isDemo?: boolean;
+}
+
+export type NotificationAudience =
+  | 'all_staff'
+  | 'doctors'
+  | 'admins'
+  | 'receptionists'
+  | 'front_desk'
+  | 'specific_user';
+
+export type NotificationPriority = 'Normal' | 'High' | 'Urgent';
+
+export interface ClinicNotification {
+  id: string;
+  clinicId?: string;
+  senderUserId?: string;
+  senderName?: string;
+  title: string;
+  message: string;
+  category: string;
+  audience: NotificationAudience;
+  targetUserId?: string;
+  priority: NotificationPriority;
+  link?: string;
+  read: boolean;
+  readAt?: string;
+  createdAt: string;
+  isDemo?: boolean;
+}
+
+export interface NotificationRecipient {
+  id: string;
+  name: string;
+  role: UserRole;
+  doctorId?: string;
+}
+
 export interface ClinicDataState {
   settings: ClinicSettings;
   patients: Patient[];
@@ -416,6 +551,8 @@ export interface ClinicDataState {
   bills: Bill[];
   staff: StaffMember[];
   files: PatientFile[];
+  inboxMessages: InboxMessage[];
+  notifications: ClinicNotification[];
   accounts: RegisteredAccount[];
   subscriptionRequests: SubscriptionRequest[];
   clientClinics: ClientClinic[];

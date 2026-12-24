@@ -11,9 +11,10 @@ import {
   Eye,
   Download,
   Wallet,
+  ReceiptText,
 } from 'lucide-react';
 import { useStore } from '../store';
-import { navigate } from '../router';
+import { navigate, softwarePath } from '../router';
 import { Appointment, AppointmentPaymentStatus, AppointmentSource, AppointmentStatus } from '../types';
 import { formatPKR, formatPKTTime, formatShortDate, normalizePhoneDigits, todayISO } from '../utils';
 import {
@@ -47,6 +48,13 @@ const PAYMENT_FILTERS: Array<{ value: PaymentFilter; label: string }> = [
 ];
 
 function SourceBadge({ source }: { source?: AppointmentSource }) {
+  if (source === 'doctor_report') {
+    return (
+      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200/80 text-[10px] font-semibold whitespace-nowrap">
+        Doctor Report
+      </span>
+    );
+  }
   if (source !== 'website_ai' && source !== 'website') return null;
   return (
     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200/80 text-[10px] font-semibold whitespace-nowrap">
@@ -54,6 +62,25 @@ function SourceBadge({ source }: { source?: AppointmentSource }) {
       {source === 'website_ai' ? 'Website / AI' : 'Website'}
     </span>
   );
+}
+
+function BillingChip({ apt }: { apt: Appointment }) {
+  if (apt.status === 'Cancelled') return null;
+  if (apt.billingStatus === 'paid') {
+    return (
+      <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold whitespace-nowrap">
+        Billed · Paid
+      </span>
+    );
+  }
+  if (apt.billingStatus === 'partial') {
+    return (
+      <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold whitespace-nowrap">
+        Partial Bill
+      </span>
+    );
+  }
+  return null;
 }
 
 function AdvanceBadge({ apt }: { apt: Appointment }) {
@@ -97,6 +124,8 @@ export const AppointmentsPage: React.FC = () => {
   const role = state.currentUser?.role;
   const isDoctor = role === 'doctor' && Boolean(state.currentUser?.doctorId);
   const canVerifyAdvance = role === 'super_admin' || role === 'admin' || role === 'receptionist';
+  const canBill = role === 'super_admin' || role === 'admin' || role === 'receptionist';
+  const activeSlug = state.currentUser?.clinicSlug || state.settings.slug || '';
 
   const [doctorFilter, setDoctorFilter] = useState(
     isDoctor ? state.currentUser!.doctorId! : 'All'
@@ -510,12 +539,13 @@ export const AppointmentsPage: React.FC = () => {
                         <div className="flex items-center gap-2 flex-wrap">
                           <button
                             type="button"
-                            onClick={() => navigate(`/patient/${apt.patientId}`)}
+                            onClick={() => navigate(softwarePath(activeSlug, `/patient/${apt.patientId}`))}
                             className="text-base font-bold text-slate-900 truncate block text-left"
                           >
                             {apt.patientName}
                           </button>
                           <SourceBadge source={apt.source} />
+                          <BillingChip apt={apt} />
                         </div>
                         <div className="text-xs text-slate-500 mt-0.5 truncate tabular-nums">
                           {apt.doctorName} · {formatShortDate(apt.date)} · {apt.time}
@@ -584,6 +614,23 @@ export const AppointmentsPage: React.FC = () => {
                     </div>
                   )}
                   <div className="flex flex-wrap gap-2">
+                    {canBill && apt.status !== 'Cancelled' && apt.billingStatus !== 'paid' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigate(
+                            softwarePath(
+                              activeSlug,
+                              `/billing?patientId=${encodeURIComponent(apt.patientId)}&appointmentId=${encodeURIComponent(apt.id)}`
+                            )
+                          )
+                        }
+                        className={`${btnSecondary} w-full`}
+                      >
+                        <ReceiptText className="w-4 h-4" />
+                        {apt.billingStatus === 'partial' ? 'Collect Balance' : 'Create Bill'}
+                      </button>
+                    )}
                     {apt.status === 'Waiting' && (
                       <>
                         <button
@@ -653,12 +700,13 @@ export const AppointmentsPage: React.FC = () => {
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => navigate(`/patient/${apt.patientId}`)}
+                              onClick={() => navigate(softwarePath(activeSlug, `/patient/${apt.patientId}`))}
                               className="font-semibold text-slate-900 hover:text-teal-700 cursor-pointer"
                             >
                               {apt.patientName}
                             </button>
                             <SourceBadge source={apt.source} />
+                            <BillingChip apt={apt} />
                           </div>
                           <div className="text-[11px] text-slate-500 truncate max-w-[200px]">
                             {mrn ? <span className="font-mono">{mrn} · </span> : null}
@@ -696,6 +744,23 @@ export const AppointmentsPage: React.FC = () => {
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
+                            {canBill && apt.status !== 'Cancelled' && apt.billingStatus !== 'paid' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  navigate(
+                                    softwarePath(
+                                      activeSlug,
+                                      `/billing?patientId=${encodeURIComponent(apt.patientId)}&appointmentId=${encodeURIComponent(apt.id)}`
+                                    )
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md bg-white text-teal-800 hover:bg-teal-50 border border-teal-200 cursor-pointer"
+                              >
+                                <ReceiptText className="w-3.5 h-3.5" />
+                                {apt.billingStatus === 'partial' ? 'Balance' : 'Create Bill'}
+                              </button>
+                            )}
                             {canVerifyAdvance &&
                               apt.advanceRequired &&
                               (apt.paymentStatus === 'advance_pending_verification' ||

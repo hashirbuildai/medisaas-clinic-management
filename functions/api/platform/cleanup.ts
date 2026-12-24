@@ -31,6 +31,8 @@ const SEED_BILL_IDS = ['bill_1', 'bill_2', 'bill_3', 'bill_adv_1'];
 const SEED_BILL_ITEM_IDS = ['bi_1', 'bi_2', 'bi_3', 'bi_4', 'bi_5', 'bi_6', 'bi_adv_1', 'bi_adv_2'];
 const SEED_FILE_IDS = ['file_demo_1', 'file_demo_2', 'file_demo_3'];
 const SEED_ORDER_IDS = ['req_demo_1', 'req_demo_2', 'req_demo_3', 'req_demo_4'];
+const SEED_INBOX_IDS = ['rpt_demo_1'];
+const SEED_NOTIFICATION_IDS = ['notif_demo_1', 'notif_demo_2'];
 
 function inList(ids: string[]): string {
   return ids.map((id) => `'${id.replace(/'/g, "''")}'`).join(',');
@@ -47,8 +49,8 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
   }
 
   try {
-    // 1. Collect binary keys for non-seed demo files, advance screenshots, and test orders
-    const [extraFilesRes, extraAptShotsRes, extraOrdersRes] = await Promise.all([
+    // 1. Collect binary keys for non-seed demo files, advance screenshots, inbox attachments, and test orders
+    const [extraFilesRes, extraAptShotsRes, extraOrdersRes, extraInboxShotsRes] = await Promise.all([
       env.DB.prepare(
         `SELECT r2_key FROM files WHERE clinic_id = ? AND id NOT IN (${inList(SEED_FILE_IDS)})`
       )
@@ -69,6 +71,13 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       )
         .bind(DEMO_CLINIC_ID, DEMO_CLINIC_ID)
         .all<{ screenshot_key: string }>(),
+      env.DB.prepare(
+        `SELECT attachment_key FROM inbox_messages
+         WHERE clinic_id = ? AND id NOT IN (${inList(SEED_INBOX_IDS)})
+           AND attachment_key != ''`
+      )
+        .bind(DEMO_CLINIC_ID)
+        .all<{ attachment_key: string }>(),
     ]);
 
     const keysToDelete: string[] = [];
@@ -83,6 +92,11 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
     for (const r of extraOrdersRes.results || []) {
       if (r.screenshot_key && !r.screenshot_key.startsWith('demo:')) {
         keysToDelete.push(r.screenshot_key);
+      }
+    }
+    for (const r of extraInboxShotsRes.results || []) {
+      if (r.attachment_key && !r.attachment_key.startsWith('demo:')) {
+        keysToDelete.push(r.attachment_key);
       }
     }
 
@@ -102,6 +116,13 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       env.DB.prepare('DELETE FROM vitals WHERE clinic_id = ?').bind(DEMO_CLINIC_ID),
       env.DB.prepare(
         `DELETE FROM files WHERE clinic_id = ? AND id NOT IN (${inList(SEED_FILE_IDS)})`
+      ).bind(DEMO_CLINIC_ID),
+      env.DB.prepare('DELETE FROM notification_reads WHERE clinic_id = ?').bind(DEMO_CLINIC_ID),
+      env.DB.prepare(
+        `DELETE FROM notifications WHERE clinic_id = ? AND id NOT IN (${inList(SEED_NOTIFICATION_IDS)})`
+      ).bind(DEMO_CLINIC_ID),
+      env.DB.prepare(
+        `DELETE FROM inbox_messages WHERE clinic_id = ? AND id NOT IN (${inList(SEED_INBOX_IDS)})`
       ).bind(DEMO_CLINIC_ID),
       env.DB.prepare(
         `DELETE FROM appointments WHERE clinic_id = ? AND id NOT IN (${inList(SEED_APPOINTMENT_IDS)})`
@@ -145,13 +166,16 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       prescriptions: Number(results[2]?.meta?.changes || 0),
       vitals: Number(results[3]?.meta?.changes || 0),
       files: Number(results[4]?.meta?.changes || 0),
-      appointments: Number(results[5]?.meta?.changes || 0),
-      patients: Number(results[6]?.meta?.changes || 0),
-      doctors: Number(results[7]?.meta?.changes || 0),
-      services: Number(results[8]?.meta?.changes || 0),
-      staff: Number(results[9]?.meta?.changes || 0),
-      users: Number(results[10]?.meta?.changes || 0),
-      orders: Number(results[11]?.meta?.changes || 0),
+      notificationReads: Number(results[5]?.meta?.changes || 0),
+      notifications: Number(results[6]?.meta?.changes || 0),
+      inboxMessages: Number(results[7]?.meta?.changes || 0),
+      appointments: Number(results[8]?.meta?.changes || 0),
+      patients: Number(results[9]?.meta?.changes || 0),
+      doctors: Number(results[10]?.meta?.changes || 0),
+      services: Number(results[11]?.meta?.changes || 0),
+      staff: Number(results[12]?.meta?.changes || 0),
+      users: Number(results[13]?.meta?.changes || 0),
+      orders: Number(results[14]?.meta?.changes || 0),
       blobsRemoved: keysToDelete.length,
     };
 

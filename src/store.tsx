@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import {
   ClinicDataState,
   Patient,
@@ -12,6 +12,7 @@ import {
   Bill,
   BillLineItem,
   BillStatus,
+  UnpaidBooking,
   PaymentMethod,
   ManualPaymentMethod,
   StaffMember,
@@ -23,6 +24,15 @@ import {
   AuthUser,
   FileCategory,
   PatientFile,
+  InboxMessageType,
+  InboxPriority,
+  InboxStatus,
+  TreatmentVisitItem,
+  InboxMessage,
+  NotificationAudience,
+  NotificationPriority,
+  ClinicNotification,
+  NotificationRecipient,
   SubscriptionRequest,
   ClientClinic,
   ClinicStatus,
@@ -209,12 +219,55 @@ export interface AddDoctorWithLoginInput extends Omit<Doctor, 'id'> {
   tempPassword?: string;
 }
 
+export interface SendInboxMessageInput {
+  messageType: InboxMessageType;
+  patientId?: string;
+  doctorId?: string;
+  subject: string;
+  message: string;
+  priority: InboxPriority;
+  diagnosis?: string;
+  treatmentPlan?: string;
+  visits?: Array<{
+    id?: string;
+    date: string;
+    time: string;
+    reason: string;
+    feeEstimate?: number;
+    notes?: string;
+  }>;
+  attachmentFile?: File | null;
+}
+
+export interface BookVisitSelectionInput {
+  id: string;
+  date: string;
+  time: string;
+  reason?: string;
+  feeEstimate?: number;
+  book: boolean;
+  skip?: boolean;
+}
+
+export interface SendNotificationInput {
+  title: string;
+  message: string;
+  audience: NotificationAudience;
+  targetUserId?: string;
+  priority: NotificationPriority;
+  link?: string;
+}
+
 interface StoreContextValue {
   state: ClinicDataState;
   dataMode: DataMode;
   lastSyncedAt: Date | null;
   clinicUsers: ClinicUser[];
   clinicPlanRequests: SubscriptionRequest[];
+  inboxUnreadCount: number;
+  notificationUnreadCount: number;
+  visibleNotifications: ClinicNotification[];
+  notificationRecipients: NotificationRecipient[];
   toasts: ToastMessage[];
   showToast: (message: string, type?: ToastMessage['type']) => void;
   dismissToast: (id: string) => void;
@@ -273,6 +326,7 @@ interface StoreContextValue {
   ) => Promise<{ ok: boolean; error?: string }>;
   toggleDoctorAvailability: (id: string) => void;
   // Billing
+  fetchUnpaidBookings: (patientId?: string, appointmentId?: string) => Promise<UnpaidBooking[]>;
   createBill: (input: {
     patientId: string;
     doctorId: string;
@@ -281,10 +335,45 @@ interface StoreContextValue {
     discount: number;
     taxPercent?: number;
     paidAmount: number;
+    amountReceivedNow?: number;
+    appointmentId?: string;
+    advancePaid?: number;
     paymentMethod: PaymentMethod;
     notes?: string;
-  }) => Bill | null;
-  markBillPaid: (id: string, method?: PaymentMethod) => void;
+  }) => Promise<{ ok: boolean; bill?: Bill; error?: string; existingBillId?: string }>;
+  payBillBalance: (
+    billId: string,
+    payload: {
+      amountReceived?: number;
+      additionalItems?: Omit<BillLineItem, 'id'>[];
+      discount?: number;
+      paymentMethod?: PaymentMethod;
+      notes?: string;
+    }
+  ) => Promise<{ ok: boolean; bill?: Bill; error?: string }>;
+  markBillPaid: (id: string, method?: PaymentMethod) => Promise<void>;
+  // Doctor-Admin Inbox & Notifications
+  refreshInbox: () => Promise<void>;
+  sendInboxMessage: (
+    input: SendInboxMessageInput
+  ) => Promise<{ ok: boolean; message?: InboxMessage; error?: string }>;
+  replyInboxMessage: (
+    id: string,
+    adminReply: string,
+    status?: InboxStatus
+  ) => Promise<{ ok: boolean; message?: InboxMessage; error?: string }>;
+  markInboxRead: (id: string) => Promise<void>;
+  bookInboxVisits: (
+    id: string,
+    visits: BookVisitSelectionInput[]
+  ) => Promise<{ ok: boolean; createdCount?: number; message?: InboxMessage; error?: string }>;
+  resolveInboxAttachmentUrl: (msg: InboxMessage, download?: boolean) => Promise<string | null>;
+  refreshNotifications: () => Promise<void>;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+  sendBroadcastNotification: (
+    input: SendNotificationInput
+  ) => Promise<{ ok: boolean; error?: string }>;
   // Staff & Users
   addStaff: (
     member: Omit<StaffMember, 'id'> & { password?: string }
@@ -488,6 +577,12 @@ function loadInitialState(): ClinicDataState {
           ...parsed,
           doctors: mergedDoctors,
           files: Array.isArray(parsed.files) ? parsed.files : seed.files,
+          inboxMessages: Array.isArray(parsed.inboxMessages)
+            ? parsed.inboxMessages
+            : seed.inboxMessages,
+          notifications: Array.isArray(parsed.notifications)
+            ? parsed.notifications
+            : seed.notifications,
           staff: Array.isArray(parsed.staff)
             ? parsed.staff.map((s) => ({ ...s, role: normalizeRole(s.role) }))
             : seed.staff,
@@ -511,6 +606,78 @@ function loadInitialState(): ClinicDataState {
   return seed;
 }
 
+function mapApiInboxMessage(raw: Record<string, unknown>): InboxMessage {
+  return {
+    id: String(raw.id || ''),
+    clinicId: raw.clinicId ? String(raw.clinicId) : undefined,
+    senderUserId: raw.senderUserId ? String(raw.senderUserId) : undefined,
+    senderName: String(raw.senderName || 'Doctor'),
+    doctorId: raw.doctorId ? String(raw.doctorId) : undefined,
+    doctorName: raw.doctorName ? String(raw.doctorName) : String(raw.senderName || 'Doctor'),
+    messageType: (raw.messageType as InboxMessageType) || 'General Message',
+    patientId: raw.patientId ? String(raw.patientId) : undefined,
+    patientName: raw.patientName ? String(raw.patientName) : '',
+    patientMrn: raw.patientMrn ? String(raw.patientMrn) : '',
+    patientPhone: raw.patientPhone ? String(raw.patientPhone) : undefined,
+    subject: String(raw.subject || ''),
+    message: String(raw.message || ''),
+    priority: (raw.priority as InboxPriority) || 'Normal',
+    diagnosis: raw.diagnosis ? String(raw.diagnosis) : '',
+    treatmentPlan: raw.treatmentPlan ? String(raw.treatmentPlan) : '',
+    visits: Array.isArray(raw.visits) ? (raw.visits as TreatmentVisitItem[]) : [],
+    hasAttachment: Boolean(raw.hasAttachment),
+    attachmentName: raw.attachmentName ? String(raw.attachmentName) : '',
+    attachmentType: raw.attachmentType ? String(raw.attachmentType) : '',
+    status: (raw.status as InboxStatus) || 'New',
+    adminRead: raw.readByAdmin !== undefined ? Boolean(raw.readByAdmin) : Boolean(raw.adminRead),
+    doctorRead: raw.readByDoctor !== undefined ? Boolean(raw.readByDoctor) : Boolean(raw.doctorRead ?? true),
+    adminReply: raw.adminReply ? String(raw.adminReply) : '',
+    repliedBy: raw.repliedBy ? String(raw.repliedBy) : undefined,
+    repliedAt: raw.repliedAt ? String(raw.repliedAt) : undefined,
+    createdAt: String(raw.createdAt || new Date().toISOString()),
+    updatedAt: raw.updatedAt ? String(raw.updatedAt) : undefined,
+  };
+}
+
+function mapApiNotification(raw: Record<string, unknown>): ClinicNotification {
+  return {
+    id: String(raw.id || ''),
+    clinicId: raw.clinicId ? String(raw.clinicId) : undefined,
+    senderUserId: raw.senderUserId ? String(raw.senderUserId) : undefined,
+    senderName: String(raw.createdByName || raw.senderName || 'System'),
+    title: String(raw.title || ''),
+    message: String(raw.message || ''),
+    category: String(raw.type || raw.category || 'general'),
+    audience: (raw.audienceType || raw.audience || 'all_staff') as NotificationAudience,
+    targetUserId: raw.targetUserId ? String(raw.targetUserId) : undefined,
+    priority: (raw.priority as NotificationPriority) || 'Normal',
+    link: raw.link ? String(raw.link) : '',
+    read: raw.isRead !== undefined ? Boolean(raw.isRead) : Boolean(raw.read),
+    createdAt: String(raw.createdAt || new Date().toISOString()),
+  };
+}
+
+function isDemoNotificationVisible(n: ClinicNotification, user: AuthUser | null): boolean {
+  if (!user || user.role === 'platform_admin') return false;
+  const r = normalizeRole(user.role);
+  switch (n.audience) {
+    case 'all_staff':
+      return true;
+    case 'admins':
+      return r === 'super_admin' || r === 'admin';
+    case 'front_desk':
+      return r === 'super_admin' || r === 'admin' || r === 'receptionist';
+    case 'doctors':
+      return r === 'doctor';
+    case 'receptionists':
+      return r === 'receptionist';
+    case 'specific_user':
+      return n.targetUserId === user.id;
+    default:
+      return true;
+  }
+}
+
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<ClinicDataState>(loadInitialState);
   const [dataMode, setDataMode] = useState<DataMode>('demo');
@@ -518,6 +685,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(new Date());
   const [clinicUsers, setClinicUsers] = useState<ClinicUser[]>([]);
   const [clinicPlanRequests, setClinicPlanRequests] = useState<SubscriptionRequest[]>([]);
+  const [apiInboxUnread, setApiInboxUnread] = useState<number>(0);
+  const [notificationRecipients, setNotificationRecipients] = useState<NotificationRecipient[]>([]);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const notifBootstrappedRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (dataMode === 'demo') {
@@ -585,20 +756,61 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const seed = createSeedData();
-    const [settingsRes, patientsRes, doctorsRes, aptsRes, rxRes, vitalsRes, billsRes, filesRes, staffRes] =
-      await Promise.all([
-        apiRequest<{ settings: ClinicSettings }>('/api/settings'),
-        apiRequest<{ patients: Patient[] }>('/api/patients'),
-        apiRequest<{ doctors: Doctor[] }>('/api/doctors'),
-        apiRequest<{ appointments: Appointment[] }>('/api/appointments'),
-        apiRequest<{ prescriptions: Prescription[] }>('/api/prescriptions'),
-        apiRequest<{ vitals: VitalRecord[] }>('/api/vitals'),
-        apiRequest<{ bills: Bill[] }>('/api/bills'),
-        apiRequest<{ files: PatientFile[] }>('/api/files'),
-        isClinicAdminRole(normalizedUser.role)
-          ? apiRequest<{ staff: StaffMember[] }>('/api/staff')
-          : Promise.resolve({ available: true, ok: false, status: 403, data: undefined }),
-      ]);
+    const canViewInbox =
+      normalizedUser.role === 'super_admin' ||
+      normalizedUser.role === 'admin' ||
+      normalizedUser.role === 'receptionist' ||
+      normalizedUser.role === 'doctor';
+    const [
+      settingsRes,
+      patientsRes,
+      doctorsRes,
+      aptsRes,
+      rxRes,
+      vitalsRes,
+      billsRes,
+      filesRes,
+      staffRes,
+      inboxRes,
+      notifRes,
+    ] = await Promise.all([
+      apiRequest<{ settings: ClinicSettings }>('/api/settings'),
+      apiRequest<{ patients: Patient[] }>('/api/patients'),
+      apiRequest<{ doctors: Doctor[] }>('/api/doctors'),
+      apiRequest<{ appointments: Appointment[] }>('/api/appointments'),
+      apiRequest<{ prescriptions: Prescription[] }>('/api/prescriptions'),
+      apiRequest<{ vitals: VitalRecord[] }>('/api/vitals'),
+      apiRequest<{ bills: Bill[] }>('/api/bills'),
+      apiRequest<{ files: PatientFile[] }>('/api/files'),
+      isClinicAdminRole(normalizedUser.role)
+        ? apiRequest<{ staff: StaffMember[] }>('/api/staff')
+        : Promise.resolve({ available: true, ok: false, status: 403, data: undefined }),
+      canViewInbox
+        ? apiRequest<{ messages: Record<string, unknown>[]; unreadCount: number }>('/api/inbox')
+        : Promise.resolve({ available: true, ok: false, status: 403, data: undefined }),
+      apiRequest<{
+        notifications: Record<string, unknown>[];
+        unreadCount: number;
+        recipients?: NotificationRecipient[];
+      }>('/api/notifications'),
+    ]);
+
+    const mappedNotifications =
+      notifRes.ok && notifRes.data?.notifications
+        ? notifRes.data.notifications.map(mapApiNotification)
+        : null;
+    if (mappedNotifications) {
+      seenNotifIdsRef.current = new Set(mappedNotifications.map((n) => n.id));
+      notifBootstrappedRef.current = true;
+    }
+    if (inboxRes.ok && inboxRes.data) {
+      setApiInboxUnread(Number(inboxRes.data.unreadCount || 0));
+    }
+    if (notifRes.ok && notifRes.data?.recipients) {
+      setNotificationRecipients(
+        notifRes.data.recipients.map((r) => ({ ...r, role: normalizeRole(r.role) }))
+      );
+    }
 
     setState((prev) => ({
       ...prev,
@@ -613,6 +825,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       vitals: vitalsRes.ok && vitalsRes.data?.vitals ? vitalsRes.data.vitals : prev.vitals,
       bills: billsRes.ok && billsRes.data?.bills ? billsRes.data.bills : prev.bills,
       files: filesRes.ok && filesRes.data?.files ? filesRes.data.files : prev.files,
+      inboxMessages:
+        inboxRes.ok && inboxRes.data?.messages
+          ? inboxRes.data.messages.map(mapApiInboxMessage)
+          : prev.inboxMessages,
+      notifications: mappedNotifications || prev.notifications,
       staff:
         staffRes.ok && staffRes.data?.staff
           ? staffRes.data.staff.map((s) => ({ ...s, role: normalizeRole(s.role) }))
@@ -1459,8 +1676,114 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [state.doctors, dataMode, showToast]
   );
 
+  const fetchUnpaidBookings = useCallback(
+    async (patientId?: string, appointmentId?: string): Promise<UnpaidBooking[]> => {
+      if (dataMode === 'api') {
+        const params = new URLSearchParams();
+        if (patientId) params.set('patientId', patientId);
+        if (appointmentId) params.set('appointmentId', appointmentId);
+        const q = params.toString();
+        const res = await apiRequest<{ bookings: UnpaidBooking[] }>(
+          `/api/bills/unpaid-bookings${q ? `?${q}` : ''}`
+        );
+        return res.ok && Array.isArray(res.data?.bookings) ? res.data.bookings : [];
+      }
+
+      const isDoctor = state.currentUser?.role === 'doctor' && Boolean(state.currentUser?.doctorId);
+      const list: UnpaidBooking[] = [];
+      for (const a of state.appointments) {
+        if (a.status === 'Cancelled' || a.billingStatus === 'paid') continue;
+        if (isDoctor && a.doctorId !== state.currentUser?.doctorId) continue;
+        if (patientId && a.patientId !== patientId) continue;
+        if (appointmentId && a.id !== appointmentId) continue;
+
+        const linkedBills = state.bills.filter((b) => b.appointmentId === a.id);
+        if (linkedBills.some((b) => b.status === 'Paid')) continue;
+
+        const openBill =
+          linkedBills.find((b) => b.status === 'Partial' || b.status === 'Pending') || null;
+        const doc = state.doctors.find((d) => d.id === a.doctorId);
+        const pat = state.patients.find((p) => p.id === a.patientId);
+        const services = a.services || [];
+        const servicesTotal = services.reduce((s, item) => s + Math.max(0, Number(item.pricePkr || 0)), 0);
+        const rawAptTotal =
+          Number(a.billTotal || 0) > 0
+            ? Number(a.billTotal)
+            : Math.max(0, Number(doc?.fee || 0)) + servicesTotal;
+        const totalFee = openBill ? Math.max(0, Number(openBill.totalAmount || 0)) : rawAptTotal;
+        const verifiedAdvance =
+          a.paymentStatus === 'advance_verified' ? Math.max(0, Number(a.advanceAmount || 0)) : 0;
+        const advancePaid = openBill
+          ? Math.max(verifiedAdvance, Number(openBill.advancePaid || 0))
+          : verifiedAdvance;
+        const paidSoFar = openBill
+          ? Math.max(advancePaid, Number(openBill.paidAmount || 0))
+          : Math.max(advancePaid, Number(a.paidTotal || 0));
+        const remainingDue = Math.max(0, totalFee - paidSoFar);
+        if (remainingDue <= 0) continue;
+
+        const consultFee = Math.max(0, rawAptTotal - servicesTotal);
+        const suggestedItems: Omit<BillLineItem, 'id'>[] = [];
+        if (consultFee > 0 || services.length === 0) {
+          suggestedItems.push({
+            category: 'Consultation',
+            description: `${a.doctorName} Consultation`,
+            qty: 1,
+            unitPrice: consultFee > 0 ? consultFee : rawAptTotal,
+          });
+        }
+        for (const s of services) {
+          suggestedItems.push({
+            category: 'Procedure',
+            description: s.name,
+            qty: 1,
+            unitPrice: Math.max(0, Number(s.pricePkr || 0)),
+          });
+        }
+
+        list.push({
+          appointmentId: a.id,
+          patientId: a.patientId,
+          patientName: a.patientName || pat?.name || '',
+          patientMrn: a.patientMrn || pat?.mrn || '',
+          patientPhone: a.patientPhone || pat?.phone || '',
+          doctorId: a.doctorId,
+          doctorName: a.doctorName,
+          date: a.date,
+          time: a.time,
+          reason: a.reason,
+          tokenNumber: Number(a.tokenNumber || 0),
+          status: a.status,
+          source: a.source,
+          paymentStatus: a.paymentStatus || 'none',
+          billingStatus: openBill ? (paidSoFar > 0 ? 'partial' : 'unpaid') : a.billingStatus || 'unpaid',
+          totalFee,
+          advancePaid,
+          paidSoFar,
+          remainingDue,
+          existingBill: openBill
+            ? {
+                id: openBill.id,
+                receiptNo: openBill.receiptNo,
+                totalAmount: Number(openBill.totalAmount),
+                paidAmount: Number(openBill.paidAmount),
+                advancePaid: Number(openBill.advancePaid || 0),
+                discount: Number(openBill.discount || 0),
+                status: openBill.status,
+                paymentMethod: openBill.paymentMethod,
+                date: openBill.date,
+              }
+            : null,
+          suggestedItems,
+        });
+      }
+      return list.sort((x, y) => y.date.localeCompare(x.date) || x.tokenNumber - y.tokenNumber);
+    },
+    [dataMode, state.appointments, state.bills, state.doctors, state.patients, state.currentUser]
+  );
+
   const createBill = useCallback(
-    (input: {
+    async (input: {
       patientId: string;
       doctorId: string;
       date: string;
@@ -1468,12 +1791,76 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       discount: number;
       taxPercent?: number;
       paidAmount: number;
+      amountReceivedNow?: number;
+      appointmentId?: string;
+      advancePaid?: number;
       paymentMethod: PaymentMethod;
       notes?: string;
-    }) => {
+    }): Promise<{ ok: boolean; bill?: Bill; error?: string; existingBillId?: string }> => {
       const patient = state.patients.find((p) => p.id === input.patientId);
       const doctor = state.doctors.find((d) => d.id === input.doctorId);
-      if (!patient || !doctor || input.items.length === 0) return null;
+      if (!patient || !doctor || input.items.length === 0) {
+        return { ok: false, error: 'Patient, doctor, and at least one line item are required.' };
+      }
+
+      const taxPct = Math.max(0, input.taxPercent ?? state.settings.taxPercent ?? 0);
+
+      if (dataMode === 'api') {
+        const res = await apiRequest<{
+          bill?: Bill;
+          appointmentBillingStatus?: 'unpaid' | 'partial' | 'paid';
+          appointmentPaidTotal?: number;
+          existingBillId?: string;
+        }>('/api/bills', {
+          method: 'POST',
+          body: JSON.stringify({ ...input, taxPercent: taxPct }),
+        });
+        if (!res.ok || !res.data?.bill) {
+          const err = res.error || 'Could not create bill.';
+          showToast(err, 'error');
+          return { ok: false, error: err, existingBillId: res.data?.existingBillId };
+        }
+        const saved = res.data.bill;
+        setState((prev) => ({
+          ...prev,
+          bills: [saved, ...prev.bills],
+          appointments: input.appointmentId
+            ? prev.appointments.map((a) =>
+                a.id === input.appointmentId
+                  ? {
+                      ...a,
+                      billingStatus: res.data!.appointmentBillingStatus || a.billingStatus,
+                      paidTotal: res.data!.appointmentPaidTotal ?? saved.paidAmount,
+                      billTotal: saved.totalAmount,
+                    }
+                  : a
+              )
+            : prev.appointments,
+        }));
+        showToast(`Receipt ${saved.receiptNo} created (${saved.status})`);
+        return { ok: true, bill: saved };
+      }
+
+      // Demo mode duplicate check
+      let linkedApt: Appointment | undefined;
+      if (input.appointmentId) {
+        linkedApt = state.appointments.find((a) => a.id === input.appointmentId);
+        if (!linkedApt) return { ok: false, error: 'Linked appointment was not found.' };
+        if (linkedApt.status === 'Cancelled') {
+          return { ok: false, error: 'Cannot create a bill for a cancelled appointment.' };
+        }
+        if (linkedApt.billingStatus === 'paid') {
+          return { ok: false, error: 'This booking is already fully paid.' };
+        }
+        const existing = state.bills.find((b) => b.appointmentId === input.appointmentId);
+        if (existing) {
+          return {
+            ok: false,
+            error: `An open bill (${existing.receiptNo}) already exists for this booking. Record a balance payment instead.`,
+            existingBillId: existing.id,
+          };
+        }
+      }
 
       const itemsWithId: BillLineItem[] = input.items.map((item) => ({
         ...item,
@@ -1481,12 +1868,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }));
       const subtotal = itemsWithId.reduce((sum, item) => sum + item.qty * item.unitPrice, 0);
       const afterDiscount = Math.max(0, subtotal - input.discount);
-      const taxPct = Math.max(0, input.taxPercent ?? state.settings.taxPercent ?? 0);
       const taxAmount = Math.round((afterDiscount * taxPct) / 100);
       const totalAmount = afterDiscount + taxAmount;
-      const paidClamped = Math.min(totalAmount, Math.max(0, input.paidAmount));
+      const verifiedAdvance =
+        linkedApt?.paymentStatus === 'advance_verified'
+          ? Math.max(0, Number(linkedApt.advanceAmount || 0))
+          : Math.max(0, Number(input.advancePaid || 0));
+      const advancePaid = Math.min(totalAmount, verifiedAdvance);
+      const paidClamped =
+        input.amountReceivedNow !== undefined
+          ? Math.min(totalAmount, advancePaid + Math.max(0, input.amountReceivedNow))
+          : Math.min(totalAmount, Math.max(advancePaid, input.paidAmount));
       const status: BillStatus =
         paidClamped >= totalAmount ? 'Paid' : paidClamped > 0 ? 'Partial' : 'Pending';
+      const billingStatus: Appointment['billingStatus'] =
+        status === 'Paid' ? 'paid' : paidClamped > 0 ? 'partial' : 'unpaid';
 
       const receiptNo = `MS-${new Date().getFullYear()}-${1045 + state.bills.length}`;
       const bill: Bill = {
@@ -1503,6 +1899,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         taxAmount,
         totalAmount,
         paidAmount: paidClamped,
+        appointmentId: input.appointmentId,
+        advancePaid,
+        bookingToken: linkedApt?.tokenNumber,
+        bookingDate: linkedApt?.date,
+        bookingTime: linkedApt?.time,
+        bookingReason: linkedApt?.reason,
         status,
         paymentMethod: input.paymentMethod,
         notes: input.notes,
@@ -1511,50 +1913,129 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setState((prev) => ({
         ...prev,
         bills: [bill, ...prev.bills],
+        appointments: input.appointmentId
+          ? prev.appointments.map((a) =>
+              a.id === input.appointmentId
+                ? { ...a, billingStatus, paidTotal: paidClamped, billTotal: totalAmount }
+                : a
+            )
+          : prev.appointments,
       }));
-      if (dataMode === 'api') {
-        void apiRequest<{ bill: Bill }>('/api/bills', {
-          method: 'POST',
-          body: JSON.stringify({ ...input, taxPercent: taxPct }),
-        }).then((res) => {
-          if (res.ok && res.data?.bill) {
-            setState((prev) => ({
-              ...prev,
-              bills: prev.bills.map((b) => (b.id === bill.id ? res.data!.bill : b)),
-            }));
-          }
-        });
-      }
       showToast(`Receipt ${receiptNo} created (${status})`);
-      return bill;
+      return { ok: true, bill };
     },
-    [state.patients, state.doctors, state.bills.length, state.settings.taxPercent, dataMode, showToast]
+    [state.patients, state.doctors, state.appointments, state.bills, state.settings.taxPercent, dataMode, showToast]
+  );
+
+  const payBillBalance = useCallback(
+    async (
+      billId: string,
+      payload: {
+        amountReceived?: number;
+        additionalItems?: Omit<BillLineItem, 'id'>[];
+        discount?: number;
+        paymentMethod?: PaymentMethod;
+        notes?: string;
+      }
+    ): Promise<{ ok: boolean; bill?: Bill; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest<{
+          bill?: Bill;
+          appointmentBillingStatus?: 'unpaid' | 'partial' | 'paid';
+        }>(`/api/bills/${encodeURIComponent(billId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok || !res.data?.bill) {
+          const err = res.error || 'Could not update bill balance.';
+          showToast(err, 'error');
+          return { ok: false, error: err };
+        }
+        const saved = res.data.bill;
+        setState((prev) => ({
+          ...prev,
+          bills: prev.bills.map((b) =>
+            b.id === billId
+              ? {
+                  ...saved,
+                  bookingToken: b.bookingToken,
+                  bookingDate: b.bookingDate,
+                  bookingTime: b.bookingTime,
+                  bookingReason: b.bookingReason,
+                }
+              : b
+          ),
+          appointments: saved.appointmentId
+            ? prev.appointments.map((a) =>
+                a.id === saved.appointmentId
+                  ? {
+                      ...a,
+                      billingStatus: res.data!.appointmentBillingStatus || a.billingStatus,
+                      paidTotal: saved.paidAmount,
+                      billTotal: saved.totalAmount,
+                    }
+                  : a
+              )
+            : prev.appointments,
+        }));
+        showToast(`Payment recorded on ${saved.receiptNo} (${saved.status})`);
+        return { ok: true, bill: saved };
+      }
+
+      const target = state.bills.find((b) => b.id === billId);
+      if (!target) return { ok: false, error: 'Bill not found.' };
+      const added: BillLineItem[] = (payload.additionalItems || []).map((i) => ({
+        ...i,
+        id: generateId('bi'),
+      }));
+      const items = [...target.items, ...added];
+      const discount = payload.discount !== undefined ? Math.max(0, payload.discount) : target.discount;
+      const subtotal = items.reduce((s, it) => s + it.qty * it.unitPrice, 0);
+      const afterDiscount = Math.max(0, subtotal - discount);
+      const taxPct = Number(target.taxPercent || 0);
+      const taxAmount = Math.round((afterDiscount * taxPct) / 100);
+      const totalAmount = afterDiscount + taxAmount;
+      const nextPaid =
+        payload.amountReceived !== undefined
+          ? Math.min(totalAmount, target.paidAmount + Math.max(0, payload.amountReceived))
+          : totalAmount;
+      const status: BillStatus =
+        nextPaid >= totalAmount ? 'Paid' : nextPaid > 0 ? 'Partial' : 'Pending';
+      const billingStatus: Appointment['billingStatus'] =
+        status === 'Paid' ? 'paid' : nextPaid > 0 ? 'partial' : 'unpaid';
+      const updatedBill: Bill = {
+        ...target,
+        items,
+        discount,
+        taxAmount,
+        totalAmount,
+        paidAmount: nextPaid,
+        status,
+        paymentMethod: payload.paymentMethod || target.paymentMethod,
+        notes: payload.notes !== undefined ? payload.notes : target.notes,
+      };
+      setState((prev) => ({
+        ...prev,
+        bills: prev.bills.map((b) => (b.id === billId ? updatedBill : b)),
+        appointments: updatedBill.appointmentId
+          ? prev.appointments.map((a) =>
+              a.id === updatedBill.appointmentId
+                ? { ...a, billingStatus, paidTotal: nextPaid, billTotal: totalAmount }
+                : a
+            )
+          : prev.appointments,
+      }));
+      showToast(`Payment recorded on ${updatedBill.receiptNo} (${status})`);
+      return { ok: true, bill: updatedBill };
+    },
+    [dataMode, state.bills, showToast]
   );
 
   const markBillPaid = useCallback(
-    (id: string, method?: PaymentMethod) => {
-      setState((prev) => ({
-        ...prev,
-        bills: prev.bills.map((b) =>
-          b.id === id
-            ? {
-                ...b,
-                paidAmount: b.totalAmount,
-                status: 'Paid',
-                paymentMethod: method || b.paymentMethod,
-              }
-            : b
-        ),
-      }));
-      if (dataMode === 'api') {
-        void apiRequest(`/api/bills/${id}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ paymentMethod: method }),
-        });
-      }
-      showToast('Bill marked as Paid');
+    async (id: string, method?: PaymentMethod) => {
+      await payBillBalance(id, { paymentMethod: method });
     },
-    [dataMode, showToast]
+    [payBillBalance]
   );
 
   const addStaff = useCallback(
@@ -2827,6 +3308,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           return { ok: false, error: res.error || 'Could not verify advance payment.' };
         }
         setState((prev) => {
+          const verifiedAmt = res.data?.bill?.paidAmount ?? Number(target.advanceAmount || 0);
+          const totalAmt = res.data?.bill?.totalAmount ?? Number(target.billTotal || 0);
           const updatedAppointments = prev.appointments.map((a) =>
             a.id === appointmentId
               ? {
@@ -2835,6 +3318,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   advanceVerifiedBy: res.data?.advanceVerifiedBy || prev.currentUser?.name || 'Admin',
                   advanceVerifiedAt: res.data?.advanceVerifiedAt || todayISO(),
                   advanceRejectReason: '',
+                  billingStatus: (totalAmt > 0 && verifiedAmt >= totalAmt ? 'paid' : 'partial') as Appointment['billingStatus'],
+                  paidTotal: verifiedAmt,
                 }
               : a
           );
@@ -2904,11 +3389,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           paidAmount,
           appointmentId: target.id,
           advancePaid: advanceAmount,
+          bookingToken: target.tokenNumber,
+          bookingDate: target.date,
+          bookingTime: target.time,
+          bookingReason: target.reason,
           status: paidAmount >= totalAmount ? 'Paid' : 'Partial',
           paymentMethod: method,
           notes: `5% online advance verified (${method}${target.transactionId ? `, Txn ${target.transactionId}` : ''})`,
         };
       }
+
+      const finalPaid = existingBill
+        ? Math.min(existingBill.totalAmount, Math.max(existingBill.paidAmount, advanceAmount))
+        : Math.min(totalAmount, advanceAmount);
+      const finalTotal = existingBill ? existingBill.totalAmount : totalAmount;
 
       setState((prev) => ({
         ...prev,
@@ -2920,6 +3414,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 advanceVerifiedBy: verifierName,
                 advanceVerifiedAt: today,
                 advanceRejectReason: '',
+                billingStatus: finalPaid >= finalTotal ? 'paid' : 'partial',
+                paidTotal: finalPaid,
               }
             : a
         ),
@@ -2928,9 +3424,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               b.id === existingBill.id
                 ? {
                     ...b,
-                    paidAmount: Math.min(b.totalAmount, Math.max(b.paidAmount, advanceAmount)),
+                    paidAmount: finalPaid,
                     advancePaid: advanceAmount,
-                    status: Math.max(b.paidAmount, advanceAmount) >= b.totalAmount ? 'Paid' : 'Partial',
+                    status: finalPaid >= b.totalAmount ? 'Paid' : 'Partial',
                   }
                 : b
             )
@@ -3016,17 +3512,114 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [dataMode]
   );
 
+  const refreshInbox = useCallback(async () => {
+    if (dataMode !== 'api') return;
+    const user = state.currentUser;
+    if (
+      !user ||
+      (user.role !== 'super_admin' &&
+        user.role !== 'admin' &&
+        user.role !== 'receptionist' &&
+        user.role !== 'doctor')
+    ) {
+      return;
+    }
+    const res = await apiRequest<{ messages: Record<string, unknown>[]; unreadCount: number }>(
+      '/api/inbox'
+    );
+    if (res.ok && res.data?.messages) {
+      setApiInboxUnread(Number(res.data.unreadCount || 0));
+      setState((prev) => ({
+        ...prev,
+        inboxMessages: res.data!.messages.map(mapApiInboxMessage),
+      }));
+    }
+  }, [dataMode, state.currentUser]);
+
+  const refreshNotifications = useCallback(async () => {
+    if (dataMode !== 'api') return;
+    const user = state.currentUser;
+    if (!user || user.role === 'platform_admin') return;
+    const res = await apiRequest<{
+      notifications: Record<string, unknown>[];
+      unreadCount: number;
+      recipients?: NotificationRecipient[];
+    }>('/api/notifications');
+    if (res.ok && res.data?.notifications) {
+      const mapped = res.data.notifications.map(mapApiNotification);
+      if (notifBootstrappedRef.current) {
+        const newlyArrived = mapped.filter((n) => !n.read && !seenNotifIdsRef.current.has(n.id));
+        if (newlyArrived.length > 0) {
+          const newest = newlyArrived[0];
+          showToast(newest.title, newest.priority === 'Urgent' ? 'error' : 'info');
+        }
+      }
+      seenNotifIdsRef.current = new Set(mapped.map((n) => n.id));
+      notifBootstrappedRef.current = true;
+      if (res.data.recipients) {
+        setNotificationRecipients(
+          res.data.recipients.map((r) => ({ ...r, role: normalizeRole(r.role) }))
+        );
+      }
+      setState((prev) => ({
+        ...prev,
+        notifications: mapped,
+      }));
+    }
+  }, [dataMode, state.currentUser, showToast]);
+
   const refreshAppointments = useCallback(async () => {
     if (dataMode !== 'api') {
       setLastSyncedAt(new Date());
       return;
     }
-    const [aptsRes, patientsRes, billsRes] = await Promise.all([
+    const user = state.currentUser;
+    const canViewInbox =
+      Boolean(user) &&
+      (user!.role === 'super_admin' ||
+        user!.role === 'admin' ||
+        user!.role === 'receptionist' ||
+        user!.role === 'doctor');
+
+    const [aptsRes, patientsRes, billsRes, inboxRes, notifRes] = await Promise.all([
       apiRequest<{ appointments: Appointment[] }>('/api/appointments'),
       apiRequest<{ patients: Patient[] }>('/api/patients'),
       apiRequest<{ bills: Bill[] }>('/api/bills'),
+      canViewInbox
+        ? apiRequest<{ messages: Record<string, unknown>[]; unreadCount: number }>('/api/inbox')
+        : Promise.resolve({ available: true, ok: false, status: 403, data: undefined }),
+      apiRequest<{
+        notifications: Record<string, unknown>[];
+        unreadCount: number;
+        recipients?: NotificationRecipient[];
+      }>('/api/notifications'),
     ]);
-    if (aptsRes.ok || patientsRes.ok || billsRes.ok) {
+
+    let mappedNotifications: ClinicNotification[] | null = null;
+    if (notifRes.ok && notifRes.data?.notifications) {
+      mappedNotifications = notifRes.data.notifications.map(mapApiNotification);
+      if (notifBootstrappedRef.current) {
+        const newlyArrived = mappedNotifications.filter(
+          (n) => !n.read && !seenNotifIdsRef.current.has(n.id)
+        );
+        if (newlyArrived.length > 0) {
+          const newest = newlyArrived[0];
+          showToast(newest.title, newest.priority === 'Urgent' ? 'error' : 'info');
+        }
+      }
+      seenNotifIdsRef.current = new Set(mappedNotifications.map((n) => n.id));
+      notifBootstrappedRef.current = true;
+      if (notifRes.data.recipients) {
+        setNotificationRecipients(
+          notifRes.data.recipients.map((r) => ({ ...r, role: normalizeRole(r.role) }))
+        );
+      }
+    }
+    if (inboxRes.ok && inboxRes.data) {
+      setApiInboxUnread(Number(inboxRes.data.unreadCount || 0));
+    }
+
+    if (aptsRes.ok || patientsRes.ok || billsRes.ok || inboxRes.ok || notifRes.ok) {
       setState((prev) => ({
         ...prev,
         ...(aptsRes.ok && aptsRes.data?.appointments
@@ -3038,12 +3631,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ...(billsRes.ok && billsRes.data?.bills
           ? { bills: billsRes.data.bills }
           : {}),
+        ...(inboxRes.ok && inboxRes.data?.messages
+          ? { inboxMessages: inboxRes.data.messages.map(mapApiInboxMessage) }
+          : {}),
+        ...(mappedNotifications ? { notifications: mappedNotifications } : {}),
       }));
       setLastSyncedAt(new Date());
     }
-  }, [dataMode]);
+  }, [dataMode, state.currentUser, showToast]);
 
-  // Live auto-refresh appointments & patients every 15s and on window focus
+  // Live auto-refresh appointments, patients, bills, inbox & notifications every 15s and on window focus
   useEffect(() => {
     const user = state.currentUser;
     if (!user || user.role === 'platform_admin' || dataMode !== 'api') return;
@@ -3059,6 +3656,568 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       window.clearInterval(id);
     };
   }, [state.currentUser, dataMode, refreshAppointments]);
+
+  const sendInboxMessage = useCallback(
+    async (
+      input: SendInboxMessageInput
+    ): Promise<{ ok: boolean; message?: InboxMessage; error?: string }> => {
+      if (dataMode === 'api') {
+        try {
+          let res: Response;
+          if (input.attachmentFile) {
+            const fd = new FormData();
+            fd.append('messageType', input.messageType);
+            if (input.patientId) fd.append('patientId', input.patientId);
+            if (input.doctorId) fd.append('doctorId', input.doctorId);
+            fd.append('subject', input.subject.trim());
+            fd.append('message', input.message.trim());
+            fd.append('priority', input.priority);
+            if (input.diagnosis) fd.append('diagnosis', input.diagnosis.trim());
+            if (input.treatmentPlan) fd.append('treatmentPlan', input.treatmentPlan.trim());
+            if (input.visits) fd.append('visits', JSON.stringify(input.visits));
+            fd.append('attachment', input.attachmentFile);
+            res = await fetch('/api/inbox', {
+              method: 'POST',
+              credentials: 'include',
+              headers: { 'X-Requested-With': 'MediSaaS' },
+              body: fd,
+            });
+          } else {
+            res = await fetch('/api/inbox', {
+              method: 'POST',
+              credentials: 'include',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'MediSaaS',
+              },
+              body: JSON.stringify({
+                messageType: input.messageType,
+                patientId: input.patientId || '',
+                doctorId: input.doctorId || '',
+                subject: input.subject.trim(),
+                message: input.message.trim(),
+                priority: input.priority,
+                diagnosis: input.diagnosis?.trim() || '',
+                treatmentPlan: input.treatmentPlan?.trim() || '',
+                visits: input.visits || [],
+              }),
+            });
+          }
+          const data = (await res.json()) as {
+            message?: Record<string, unknown>;
+            error?: string;
+          };
+          if (!res.ok || !data.message) {
+            const err = data?.error || 'Could not send message to Admin.';
+            showToast(err, 'error');
+            return { ok: false, error: err };
+          }
+          const saved = mapApiInboxMessage(data.message);
+          setState((prev) => ({
+            ...prev,
+            inboxMessages: [saved, ...prev.inboxMessages],
+          }));
+          showToast(
+            input.messageType === 'Treatment Schedule Report'
+              ? 'Treatment Schedule Report sent to Admin'
+              : 'Message sent to Admin'
+          );
+          return { ok: true, message: saved };
+        } catch {
+          const err = 'Could not reach server.';
+          showToast(err, 'error');
+          return { ok: false, error: err };
+        }
+      }
+
+      // Demo mode
+      const user = state.currentUser;
+      const effectiveDoctorId =
+        user?.role === 'doctor' ? user.doctorId : input.doctorId || state.doctors[0]?.id;
+      const doc = state.doctors.find((d) => d.id === effectiveDoctorId);
+      const patient = input.patientId ? state.patients.find((p) => p.id === input.patientId) : undefined;
+      if (input.messageType === 'Treatment Schedule Report' && !patient) {
+        return { ok: false, error: 'Please select a patient for a Treatment Schedule Report.' };
+      }
+
+      const msgId = generateId('rpt');
+      let attachmentName = '';
+      let attachmentType = '';
+      let hasAttachment = false;
+      if (input.attachmentFile) {
+        const dataUrl = await fileToDataUrl(input.attachmentFile);
+        await saveDemoFileDataUrl(`inbox_${msgId}`, dataUrl);
+        attachmentName = input.attachmentFile.name;
+        attachmentType = input.attachmentFile.type;
+        hasAttachment = true;
+      }
+
+      const nowIso = new Date().toISOString();
+      const newMsg: InboxMessage = {
+        id: msgId,
+        clinicId: user?.clinicId || 'clinic_demo_1',
+        senderUserId: user?.id,
+        senderName: user?.name || doc?.name || 'Doctor',
+        doctorId: doc?.id || effectiveDoctorId,
+        doctorName: doc?.name || user?.name || 'Doctor',
+        messageType: input.messageType,
+        patientId: patient?.id,
+        patientName: patient?.name || '',
+        patientMrn: patient?.mrn || '',
+        patientPhone: patient?.phone,
+        subject: input.subject.trim(),
+        message: input.message.trim(),
+        priority: input.priority,
+        diagnosis: input.diagnosis?.trim() || '',
+        treatmentPlan: input.treatmentPlan?.trim() || '',
+        visits: (input.visits || []).map((v, idx) => ({
+          id: v.id || `v${idx + 1}_${generateId('v').slice(-4)}`,
+          date: v.date,
+          time: v.time || '10:00',
+          reason: v.reason.trim(),
+          feeEstimate: Math.max(0, Math.round(Number(v.feeEstimate || 0))),
+          notes: v.notes?.trim() || '',
+          skipped: false,
+        })),
+        hasAttachment,
+        attachmentName,
+        attachmentType,
+        status: 'New',
+        adminRead: false,
+        doctorRead: true,
+        adminReply: '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        isDemo: true,
+      };
+
+      const notif: ClinicNotification = {
+        id: generateId('notif'),
+        clinicId: user?.clinicId || 'clinic_demo_1',
+        senderUserId: user?.id,
+        senderName: newMsg.doctorName,
+        title:
+          newMsg.messageType === 'Treatment Schedule Report'
+            ? 'New Treatment Schedule Report'
+            : `New Doctor ${newMsg.messageType}`,
+        message:
+          newMsg.messageType === 'Treatment Schedule Report'
+            ? `${newMsg.doctorName} submitted ${newMsg.visits.length} scheduled visits for ${newMsg.patientName} (${newMsg.patientMrn}).`
+            : `${newMsg.doctorName}: ${newMsg.subject}`,
+        category: newMsg.messageType === 'Treatment Schedule Report' ? 'doctor_report' : 'inbox_message',
+        audience: 'front_desk',
+        priority: input.priority === 'Urgent' ? 'Urgent' : input.priority === 'High' ? 'High' : 'Normal',
+        link: '/inbox',
+        read: false,
+        createdAt: nowIso,
+        isDemo: true,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        inboxMessages: [newMsg, ...prev.inboxMessages],
+        notifications: [notif, ...prev.notifications],
+      }));
+      showToast(
+        newMsg.messageType === 'Treatment Schedule Report'
+          ? 'Treatment Schedule Report sent (demo mode)'
+          : 'Message sent to Admin (demo mode)'
+      );
+      return { ok: true, message: newMsg };
+    },
+    [dataMode, state.currentUser, state.doctors, state.patients, showToast]
+  );
+
+  const replyInboxMessage = useCallback(
+    async (
+      id: string,
+      adminReply: string,
+      status?: InboxStatus
+    ): Promise<{ ok: boolean; message?: InboxMessage; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest<{ message?: Record<string, unknown> }>(
+          `/api/inbox/${encodeURIComponent(id)}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ adminReply, status }),
+          }
+        );
+        if (!res.ok || !res.data?.message) {
+          const err = res.error || 'Could not save reply.';
+          showToast(err, 'error');
+          return { ok: false, error: err };
+        }
+        const updated = mapApiInboxMessage(res.data.message);
+        setState((prev) => ({
+          ...prev,
+          inboxMessages: prev.inboxMessages.map((m) => (m.id === id ? updated : m)),
+        }));
+        void refreshInbox();
+        showToast(status === 'Done' ? 'Marked as Done' : 'Reply sent to doctor');
+        return { ok: true, message: updated };
+      }
+
+      const actorName = state.currentUser?.name || 'Clinic Admin';
+      const nowIso = new Date().toISOString();
+      let updatedMsg: InboxMessage | undefined;
+      setState((prev) => {
+        const target = prev.inboxMessages.find((m) => m.id === id);
+        if (!target) return prev;
+        const hasNewReply = adminReply.trim().length > 0;
+        const nextStatus = status || (hasNewReply && target.status === 'New' ? 'Replied' : target.status);
+        updatedMsg = {
+          ...target,
+          adminReply: adminReply.trim() || target.adminReply,
+          status: nextStatus,
+          repliedBy: hasNewReply ? actorName : target.repliedBy,
+          repliedAt: hasNewReply ? nowIso : target.repliedAt,
+          adminRead: true,
+          doctorRead: false,
+          updatedAt: nowIso,
+        };
+        const notif: ClinicNotification = {
+          id: generateId('notif'),
+          clinicId: prev.currentUser?.clinicId || 'clinic_demo_1',
+          senderName: actorName,
+          title: hasNewReply ? 'Admin Replied to Your Message' : `Inbox Status: ${nextStatus}`,
+          message: hasNewReply
+            ? `${actorName}: "${adminReply.trim().slice(0, 120)}"`
+            : `${actorName} updated "${target.subject}" to ${nextStatus}.`,
+          category: 'inbox_reply',
+          audience: 'specific_user',
+          targetUserId: target.senderUserId,
+          priority: 'Normal',
+          link: '/inbox',
+          read: false,
+          createdAt: nowIso,
+          isDemo: true,
+        };
+        return {
+          ...prev,
+          inboxMessages: prev.inboxMessages.map((m) => (m.id === id ? updatedMsg! : m)),
+          notifications: target.senderUserId ? [notif, ...prev.notifications] : prev.notifications,
+        };
+      });
+      showToast(status === 'Done' ? 'Marked as Done' : 'Reply sent (demo mode)');
+      return { ok: true, message: updatedMsg };
+    },
+    [dataMode, state.currentUser?.name, refreshInbox, showToast]
+  );
+
+  const markInboxRead = useCallback(
+    async (id: string) => {
+      const isDoc = state.currentUser?.role === 'doctor';
+      setState((prev) => ({
+        ...prev,
+        inboxMessages: prev.inboxMessages.map((m) =>
+          m.id === id ? { ...m, ...(isDoc ? { doctorRead: true } : { adminRead: true }) } : m
+        ),
+      }));
+      if (dataMode === 'api') {
+        await apiRequest(`/api/inbox/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ markReadOnly: true }),
+        });
+        void refreshInbox();
+      }
+    },
+    [dataMode, state.currentUser?.role, refreshInbox]
+  );
+
+  const bookInboxVisits = useCallback(
+    async (
+      id: string,
+      visits: BookVisitSelectionInput[]
+    ): Promise<{ ok: boolean; createdCount?: number; message?: InboxMessage; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest<{
+          createdCount?: number;
+          createdAppointments?: Appointment[];
+          message?: Record<string, unknown>;
+        }>(`/api/inbox/${encodeURIComponent(id)}/book-visits`, {
+          method: 'POST',
+          body: JSON.stringify({ visits }),
+        });
+        if (!res.ok) {
+          const err = res.error || 'Could not schedule visits from report.';
+          showToast(err, 'error');
+          return { ok: false, error: err };
+        }
+        const updated = res.data?.message ? mapApiInboxMessage(res.data.message) : undefined;
+        const created = res.data?.createdAppointments || [];
+        setState((prev) => ({
+          ...prev,
+          appointments: created.length > 0 ? [...created, ...prev.appointments] : prev.appointments,
+          inboxMessages: updated
+            ? prev.inboxMessages.map((m) => (m.id === id ? updated : m))
+            : prev.inboxMessages,
+        }));
+        void refreshInbox();
+        showToast(
+          created.length > 0
+            ? `Booked ${created.length} follow-up appointment(s)`
+            : 'Visit selections saved'
+        );
+        return { ok: true, createdCount: created.length, message: updated };
+      }
+
+      // Demo mode
+      const target = state.inboxMessages.find((m) => m.id === id);
+      if (!target || !target.patientId) {
+        return { ok: false, error: 'Report or linked patient not found.' };
+      }
+      const doc = state.doctors.find((d) => d.id === target.doctorId) || state.doctors[0];
+      const pat = state.patients.find((p) => p.id === target.patientId);
+      if (!doc || !pat) return { ok: false, error: 'Doctor or patient not found.' };
+
+      const selMap = new Map(visits.map((v) => [v.id, v]));
+      const tokenCursor = new Map<string, number>();
+      const newAppointments: Appointment[] = [];
+      const today = todayISO();
+
+      const updatedVisits: TreatmentVisitItem[] = target.visits.map((visit) => {
+        if (visit.bookedAppointmentId) return visit;
+        const sel = selMap.get(visit.id);
+        if (!sel) return visit;
+        const date = sel.date || visit.date;
+        const time = sel.time || visit.time;
+        const reason = sel.reason || visit.reason;
+        const feeEstimate = sel.feeEstimate ?? visit.feeEstimate ?? doc.fee;
+        if (sel.skip || !sel.book) {
+          return { ...visit, date, time, reason, feeEstimate, skipped: true };
+        }
+        let nextTok = tokenCursor.get(date);
+        if (nextTok === undefined) {
+          const maxExisting = state.appointments
+            .filter((a) => a.doctorId === doc.id && a.date === date)
+            .reduce((m, a) => Math.max(m, a.tokenNumber), 0);
+          nextTok = maxExisting + 1;
+        } else {
+          nextTok += 1;
+        }
+        tokenCursor.set(date, nextTok);
+        const aptId = generateId('apt');
+        newAppointments.push({
+          id: aptId,
+          patientId: pat.id,
+          patientName: pat.name,
+          patientMrn: pat.mrn,
+          patientPhone: pat.phone,
+          doctorId: doc.id,
+          doctorName: doc.name,
+          date,
+          time,
+          reason,
+          tokenNumber: nextTok,
+          status: 'Waiting',
+          source: 'doctor_report',
+          billTotal: feeEstimate > 0 ? feeEstimate : doc.fee,
+          paymentStatus: 'none',
+          billingStatus: 'unpaid',
+          paidTotal: 0,
+          reportId: target.id,
+          createdAt: today,
+        });
+        return {
+          ...visit,
+          date,
+          time,
+          reason,
+          feeEstimate: feeEstimate > 0 ? feeEstimate : doc.fee,
+          skipped: false,
+          bookedAppointmentId: aptId,
+          bookedToken: nextTok,
+        };
+      });
+
+      const allBooked = updatedVisits.every((v) => Boolean(v.bookedAppointmentId));
+      const anyBooked = updatedVisits.some((v) => Boolean(v.bookedAppointmentId));
+      const nextStatus: InboxStatus = allBooked
+        ? 'Booked'
+        : anyBooked
+          ? 'Partially Booked'
+          : target.status;
+
+      const updatedMsg: InboxMessage = {
+        ...target,
+        visits: updatedVisits,
+        status: nextStatus,
+        adminRead: true,
+        doctorRead: newAppointments.length > 0 ? false : target.doctorRead,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const notif: ClinicNotification | null =
+        newAppointments.length > 0 && target.senderUserId
+          ? {
+              id: generateId('notif'),
+              clinicId: state.currentUser?.clinicId || 'clinic_demo_1',
+              senderName: state.currentUser?.name || 'Reception',
+              title: 'Appointments Booked from Schedule Report',
+              message: `${state.currentUser?.name || 'Desk'} booked ${newAppointments.length} follow-up visit(s) for ${pat.name}.`,
+              category: 'visits_booked',
+              audience: 'specific_user',
+              targetUserId: target.senderUserId,
+              priority: 'Normal',
+              link: '/inbox',
+              read: false,
+              createdAt: new Date().toISOString(),
+              isDemo: true,
+            }
+          : null;
+
+      setState((prev) => ({
+        ...prev,
+        appointments: [...newAppointments, ...prev.appointments],
+        inboxMessages: prev.inboxMessages.map((m) => (m.id === id ? updatedMsg : m)),
+        notifications: notif ? [notif, ...prev.notifications] : prev.notifications,
+      }));
+      showToast(
+        newAppointments.length > 0
+          ? `Booked ${newAppointments.length} follow-up appointment(s) (demo mode)`
+          : 'Visit selections saved'
+      );
+      return { ok: true, createdCount: newAppointments.length, message: updatedMsg };
+    },
+    [dataMode, state.inboxMessages, state.doctors, state.patients, state.appointments, state.currentUser, refreshInbox, showToast]
+  );
+
+  const resolveInboxAttachmentUrl = useCallback(
+    async (msg: InboxMessage, download = false): Promise<string | null> => {
+      if (msg.attachmentDataUrl) return msg.attachmentDataUrl;
+      if (dataMode === 'api' && msg.hasAttachment) {
+        return `/api/inbox/${encodeURIComponent(msg.id)}/attachment${download ? '?download=1' : ''}`;
+      }
+      if (msg.hasAttachment) {
+        return await getDemoFileDataUrl(`inbox_${msg.id}`);
+      }
+      return null;
+    },
+    [dataMode]
+  );
+
+  const markNotificationRead = useCallback(
+    async (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        notifications: prev.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
+      }));
+      if (dataMode === 'api') {
+        await apiRequest('/api/notifications/read', {
+          method: 'POST',
+          body: JSON.stringify({ id }),
+        });
+      }
+    },
+    [dataMode]
+  );
+
+  const markAllNotificationsRead = useCallback(async () => {
+    setState((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) => ({ ...n, read: true })),
+    }));
+    if (dataMode === 'api') {
+      await apiRequest('/api/notifications/read', {
+        method: 'POST',
+        body: JSON.stringify({ all: true }),
+      });
+    }
+  }, [dataMode]);
+
+  const sendBroadcastNotification = useCallback(
+    async (input: SendNotificationInput): Promise<{ ok: boolean; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest<{ notification?: Record<string, unknown> }>(
+          '/api/notifications',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              title: input.title.trim(),
+              message: input.message.trim(),
+              audienceType: input.audience,
+              targetUserId: input.targetUserId,
+              priority: input.priority,
+              link: input.link?.trim() || '',
+            }),
+          }
+        );
+        if (!res.ok) {
+          const err = res.error || 'Could not send notification.';
+          showToast(err, 'error');
+          return { ok: false, error: err };
+        }
+        await refreshNotifications();
+        showToast('Notification broadcast sent');
+        return { ok: true };
+      }
+
+      const notif: ClinicNotification = {
+        id: generateId('notif'),
+        clinicId: state.currentUser?.clinicId || 'clinic_demo_1',
+        senderUserId: state.currentUser?.id,
+        senderName: state.currentUser?.name || 'Admin',
+        title: input.title.trim(),
+        message: input.message.trim(),
+        category: 'broadcast',
+        audience: input.audience,
+        targetUserId: input.audience === 'specific_user' ? input.targetUserId : undefined,
+        priority: input.priority,
+        link: input.link?.trim() || '',
+        read: false,
+        createdAt: new Date().toISOString(),
+        isDemo: true,
+      };
+      setState((prev) => ({
+        ...prev,
+        notifications: [notif, ...prev.notifications],
+      }));
+      showToast('Notification sent (demo mode)');
+      return { ok: true };
+    },
+    [dataMode, state.currentUser, refreshNotifications, showToast]
+  );
+
+  const visibleDemoNotifications = state.notifications.filter((n) =>
+    isDemoNotificationVisible(n, state.currentUser)
+  );
+  const notificationUnreadCount =
+    dataMode === 'api'
+      ? state.notifications.filter((n) => !n.read).length
+      : visibleDemoNotifications.filter((n) => !n.read).length;
+
+  const inboxUnreadCount =
+    dataMode === 'api'
+      ? apiInboxUnread
+      : state.currentUser?.role === 'doctor'
+        ? state.inboxMessages.filter(
+            (m) =>
+              (m.doctorId === state.currentUser?.doctorId ||
+                m.senderUserId === state.currentUser?.id) &&
+              m.doctorRead === false &&
+              (Boolean(m.adminReply) ||
+                m.status === 'Booked' ||
+                m.status === 'Partially Booked' ||
+                m.status === 'Done' ||
+                m.status === 'Replied')
+          ).length
+        : state.inboxMessages.filter((m) => !m.adminRead).length;
+
+  const effectiveRecipients: NotificationRecipient[] =
+    dataMode === 'api'
+      ? notificationRecipients
+      : state.accounts
+          .filter(
+            (a) =>
+              a.role !== 'platform_admin' &&
+              (a.clinicId || 'clinic_demo_1') === (state.currentUser?.clinicId || 'clinic_demo_1')
+          )
+          .map((a) => ({
+            id: a.id,
+            name: a.ownerName,
+            role: normalizeRole(a.role),
+            doctorId: a.doctorId,
+          }));
 
   const loadClinicUsers = useCallback(async () => {
     if (dataMode === 'api') {
@@ -3599,6 +4758,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         bills: fresh.bills,
         staff: fresh.staff,
         files: fresh.files,
+        inboxMessages: fresh.inboxMessages,
+        notifications: fresh.notifications,
         subscriptionRequests: prev.subscriptionRequests.filter(
           (r) =>
             seedOrderIds.has(r.id) ||
@@ -3668,6 +4829,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         lastSyncedAt,
         clinicUsers,
         clinicPlanRequests,
+        inboxUnreadCount,
+        notificationUnreadCount,
+        visibleNotifications:
+          dataMode === 'api' ? state.notifications : visibleDemoNotifications,
+        notificationRecipients: effectiveRecipients,
         toasts,
         showToast,
         dismissToast,
@@ -3692,8 +4858,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateDoctor,
         manageDoctorLogin,
         toggleDoctorAvailability,
+        fetchUnpaidBookings,
         createBill,
+        payBillBalance,
         markBillPaid,
+        refreshInbox,
+        sendInboxMessage,
+        replyInboxMessage,
+        markInboxRead,
+        bookInboxVisits,
+        resolveInboxAttachmentUrl,
+        refreshNotifications,
+        markNotificationRead,
+        markAllNotificationsRead,
+        sendBroadcastNotification,
         addStaff,
         toggleStaffActive,
         loadClinicUsers,

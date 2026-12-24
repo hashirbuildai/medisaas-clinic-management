@@ -27,6 +27,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { YourPlanPage } from './pages/YourPlanPage';
 import { ClinicWebsitePage } from './pages/ClinicWebsitePage';
 import { TokenStatusPage } from './pages/TokenStatusPage';
+import { InboxPage } from './pages/InboxPage';
 
 const PUBLIC_SALES_ROUTES = new Set(['/', '/pricing', '/checkout']);
 
@@ -216,6 +217,9 @@ const AppRoutes: React.FC = () => {
       break;
     case '/appointments':
       page = <AppointmentsPage />;
+      break;
+    case '/inbox':
+      page = <InboxPage />;
       break;
     case '/doctors':
       page = <DoctorsPage />;

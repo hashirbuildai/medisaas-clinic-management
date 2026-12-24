@@ -13,9 +13,10 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Inbox,
 } from 'lucide-react';
 import { useStore } from '../store';
-import { navigate } from '../router';
+import { navigate, softwarePath } from '../router';
 import { formatDayLabel, formatPKR, formatPKTTime, offsetDateISO, todayISO } from '../utils';
 import {
   AppointmentStatusBadge,
@@ -35,6 +36,7 @@ export const DashboardPage: React.FC = () => {
     callNextToken,
     updateAppointmentStatus,
     resetDemoData,
+    inboxUnreadCount,
   } = useStore();
   const [dismissEmptyBanner, setDismissEmptyBanner] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -43,6 +45,7 @@ export const DashboardPage: React.FC = () => {
   const today = todayISO();
   const user = state.currentUser;
   const isDoctor = user?.role === 'doctor' && Boolean(user.doctorId);
+  const activeSlug = user?.clinicSlug || state.settings.slug || '';
 
   const todayAppointments = useMemo(() => {
     const list = state.appointments.filter((a) => a.date === today);
@@ -140,6 +143,17 @@ export const DashboardPage: React.FC = () => {
         .sort((a, b) => a.time.localeCompare(b.time))
         .slice(0, 5),
     [todayAppointments]
+  );
+
+  const unpaidBookingsCount = useMemo(
+    () =>
+      state.appointments.filter(
+        (a) =>
+          a.status !== 'Cancelled' &&
+          a.billingStatus !== 'paid' &&
+          (!isDoctor || a.doctorId === user?.doctorId)
+      ).length,
+    [state.appointments, isDoctor, user?.doctorId]
   );
 
   const activeDoctor = isDoctor
@@ -383,13 +397,72 @@ export const DashboardPage: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => navigate('/reports')}
+            onClick={() => navigate(softwarePath(activeSlug, '/reports'))}
             className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-900 hover:underline shrink-0 cursor-pointer"
           >
             Reports
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
+      </div>
+
+      {/* Inbox & Unpaid Bookings Quick Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <button
+          type="button"
+          onClick={() => navigate(softwarePath(activeSlug, '/inbox'))}
+          className="text-left bg-white hover:bg-slate-50 border border-slate-200 rounded-xl p-4 flex items-center justify-between gap-4 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-lg bg-teal-50 text-teal-700 border border-teal-200/70 flex items-center justify-center shrink-0">
+              <Inbox className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                {isDoctor ? 'Send to Admin & Replies' : 'Doctor Inbox & Treatment Reports'}
+              </div>
+              <div className="mt-0.5 flex items-baseline gap-2">
+                <span className="text-xl font-bold font-mono tabular-nums text-slate-900">
+                  {inboxUnreadCount} unread
+                </span>
+                <span className="text-xs text-slate-500">
+                  {state.inboxMessages.length} total
+                </span>
+              </div>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 shrink-0">
+            Open Inbox
+            <ArrowRight className="w-3.5 h-3.5" />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate(softwarePath(activeSlug, '/billing'))}
+          className="text-left bg-white hover:bg-slate-50 border border-slate-200 rounded-xl p-4 flex items-center justify-between gap-4 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center shrink-0">
+              <ReceiptText className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Unpaid / Partial Bookings
+              </div>
+              <div className="mt-0.5 flex items-baseline gap-2">
+                <span className="text-xl font-bold font-mono tabular-nums text-slate-900">
+                  {unpaidBookingsCount} {unpaidBookingsCount === 1 ? 'booking' : 'bookings'}
+                </span>
+                <span className="text-xs text-slate-500">ready for billing</span>
+              </div>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 shrink-0">
+            Create Bill
+            <ArrowRight className="w-3.5 h-3.5" />
+          </span>
+        </button>
       </div>
 
       {/* Main Grid: Waiting Queue + Weekly Income Chart */}

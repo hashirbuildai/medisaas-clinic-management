@@ -870,3 +870,100 @@ export function buildDemoAdvanceSvg(params: {
 </svg>`;
 }
 
+export type NotificationAudience =
+  | 'all_staff'
+  | 'admins'
+  | 'front_desk'
+  | 'doctors'
+  | 'receptionists'
+  | 'specific_user';
+
+export interface NotificationCreateInput {
+  clinicId: string;
+  title: string;
+  message: string;
+  type?: string;
+  priority?: 'Normal' | 'High' | 'Urgent';
+  link?: string;
+  audienceType?: NotificationAudience;
+  targetUserId?: string | null;
+  targetRole?: string | null;
+  createdByUserId?: string | null;
+  createdByName?: string;
+}
+
+export function prepareNotificationStatement(env: Env, input: NotificationCreateInput) {
+  const id = makeId('notif');
+  const title = cleanStr(input.title, 140);
+  const message = cleanStr(input.message, 500);
+  const type = cleanStr(input.type || 'general', 60) || 'general';
+  const priority =
+    input.priority === 'Urgent' || input.priority === 'High' ? input.priority : 'Normal';
+  const link = cleanStr(input.link || '', 240);
+  const audienceType: NotificationAudience = input.audienceType || 'all_staff';
+  const targetUserId = input.targetUserId ? cleanStr(input.targetUserId, 80) : null;
+  const targetRole = input.targetRole ? cleanStr(input.targetRole, 40) : null;
+  const createdByUserId = input.createdByUserId ? cleanStr(input.createdByUserId, 80) : null;
+  const createdByName = cleanStr(input.createdByName || 'System', 100) || 'System';
+
+  return {
+    id,
+    stmt: env.DB.prepare(
+      `INSERT INTO notifications (
+         id, clinic_id, title, message, type, priority, link,
+         audience_type, target_user_id, target_role, created_by_user_id, created_by_name, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+    ).bind(
+      id,
+      input.clinicId,
+      title,
+      message,
+      type,
+      priority,
+      link,
+      audienceType,
+      targetUserId,
+      targetRole,
+      createdByUserId,
+      createdByName
+    ),
+  };
+}
+
+export async function createNotification(env: Env, input: NotificationCreateInput): Promise<string | null> {
+  if (!input.clinicId || !input.title) return null;
+  try {
+    const { id, stmt } = prepareNotificationStatement(env, input);
+    await stmt.run();
+    return id;
+  } catch (err) {
+    console.error('Failed to create notification:', err);
+    return null;
+  }
+}
+
+export function isNotificationVisibleToSession(
+  n: {
+    audience_type?: string | null;
+    target_user_id?: string | null;
+    target_role?: string | null;
+  },
+  session: SessionData
+): boolean {
+  const role = normalizeRole(session.role);
+  if (role === 'platform_admin') return false;
+  const audience = String(n.audience_type || 'all_staff');
+  if (audience === 'specific_user') {
+    if (n.target_user_id && n.target_user_id === session.userId) return true;
+    if (n.target_role && normalizeRole(n.target_role) === role) return !n.target_user_id;
+    return false;
+  }
+  if (audience === 'all_staff') return true;
+  if (audience === 'admins') return role === 'super_admin' || role === 'admin';
+  if (audience === 'front_desk') {
+    return role === 'super_admin' || role === 'admin' || role === 'receptionist';
+  }
+  if (audience === 'doctors') return role === 'doctor';
+  if (audience === 'receptionists') return role === 'receptionist';
+  return true;
+}

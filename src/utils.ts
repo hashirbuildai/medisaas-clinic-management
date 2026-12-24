@@ -256,6 +256,9 @@ export function canAccessRoute(role: UserRole, path: string): boolean {
   if (path === '/staff' || path === '/settings' || path === '/your-plan') {
     return r === 'super_admin' || r === 'admin';
   }
+  if (path === '/inbox') {
+    return r === 'super_admin' || r === 'admin' || r === 'receptionist' || r === 'doctor';
+  }
   if (path === '/reports') {
     return r === 'super_admin' || r === 'admin' || r === 'doctor';
   }

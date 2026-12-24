@@ -214,6 +214,10 @@ const SCHEMA_TABLES: string[] = [
     advance_verified_by TEXT,
     advance_verified_at TEXT,
     advance_reject_reason TEXT NOT NULL DEFAULT '',
+    billing_status TEXT NOT NULL DEFAULT 'unpaid',
+    paid_total REAL NOT NULL DEFAULT 0,
+    report_id TEXT,
+    updated_at TEXT,
     created_at TEXT NOT NULL,
     FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
     FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
@@ -314,6 +318,62 @@ const SCHEMA_TABLES: string[] = [
     FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
     FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE
   )`,
+  `CREATE TABLE IF NOT EXISTS inbox_messages (
+    id TEXT PRIMARY KEY,
+    clinic_id TEXT NOT NULL,
+    sender_user_id TEXT NOT NULL,
+    sender_name TEXT NOT NULL,
+    sender_role TEXT NOT NULL,
+    doctor_id TEXT,
+    doctor_name TEXT NOT NULL DEFAULT '',
+    message_type TEXT NOT NULL DEFAULT 'General Message',
+    patient_id TEXT,
+    patient_name TEXT NOT NULL DEFAULT '',
+    patient_mrn TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL,
+    message TEXT NOT NULL,
+    priority TEXT NOT NULL DEFAULT 'Normal',
+    status TEXT NOT NULL DEFAULT 'New',
+    diagnosis TEXT NOT NULL DEFAULT '',
+    treatment_plan TEXT NOT NULL DEFAULT '',
+    visits_json TEXT NOT NULL DEFAULT '[]',
+    booked_appointment_ids_json TEXT NOT NULL DEFAULT '[]',
+    attachment_key TEXT NOT NULL DEFAULT '',
+    attachment_name TEXT NOT NULL DEFAULT '',
+    attachment_type TEXT NOT NULL DEFAULT '',
+    admin_reply TEXT NOT NULL DEFAULT '',
+    replied_by TEXT,
+    replied_at TEXT,
+    read_by_admin INTEGER NOT NULL DEFAULT 0,
+    read_by_doctor INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
+  )`,
+  `CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    clinic_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT 'general',
+    priority TEXT NOT NULL DEFAULT 'Normal',
+    link TEXT NOT NULL DEFAULT '',
+    audience_type TEXT NOT NULL DEFAULT 'all_staff',
+    target_user_id TEXT,
+    target_role TEXT,
+    created_by_user_id TEXT,
+    created_by_name TEXT NOT NULL DEFAULT 'System',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
+  )`,
+  `CREATE TABLE IF NOT EXISTS notification_reads (
+    notification_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    clinic_id TEXT NOT NULL,
+    read_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (notification_id, user_id),
+    FOREIGN KEY (notification_id) REFERENCES notifications(id) ON DELETE CASCADE
+  )`,
 ];
 
 const SCHEMA_INDEXES: string[] = [
@@ -332,9 +392,15 @@ const SCHEMA_INDEXES: string[] = [
   'CREATE INDEX IF NOT EXISTS idx_prescriptions_patient ON prescriptions(clinic_id, patient_id)',
   'CREATE INDEX IF NOT EXISTS idx_vitals_patient ON vitals(clinic_id, patient_id)',
   'CREATE INDEX IF NOT EXISTS idx_bills_clinic_date ON bills(clinic_id, date)',
+  'CREATE INDEX IF NOT EXISTS idx_bills_appointment ON bills(clinic_id, appointment_id)',
   'CREATE INDEX IF NOT EXISTS idx_bill_items_bill ON bill_items(clinic_id, bill_id)',
   'CREATE INDEX IF NOT EXISTS idx_staff_clinic ON staff(clinic_id)',
   'CREATE INDEX IF NOT EXISTS idx_files_patient ON files(clinic_id, patient_id)',
+  'CREATE INDEX IF NOT EXISTS idx_inbox_clinic_status ON inbox_messages(clinic_id, status, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_inbox_clinic_doctor ON inbox_messages(clinic_id, doctor_id)',
+  'CREATE INDEX IF NOT EXISTS idx_inbox_clinic_patient ON inbox_messages(clinic_id, patient_id)',
+  'CREATE INDEX IF NOT EXISTS idx_notifications_clinic_created ON notifications(clinic_id, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_notification_reads_user ON notification_reads(user_id, clinic_id)',
 ];
 
 const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
@@ -377,6 +443,10 @@ const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> =
   { table: 'appointments', column: 'advance_verified_by', ddl: 'TEXT' },
   { table: 'appointments', column: 'advance_verified_at', ddl: 'TEXT' },
   { table: 'appointments', column: 'advance_reject_reason', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'appointments', column: 'billing_status', ddl: "TEXT NOT NULL DEFAULT 'unpaid'" },
+  { table: 'appointments', column: 'paid_total', ddl: 'REAL NOT NULL DEFAULT 0' },
+  { table: 'appointments', column: 'report_id', ddl: 'TEXT' },
+  { table: 'appointments', column: 'updated_at', ddl: 'TEXT' },
   { table: 'bills', column: 'appointment_id', ddl: 'TEXT' },
   { table: 'bills', column: 'advance_paid', ddl: 'REAL NOT NULL DEFAULT 0' },
   { table: 'subscription_requests', column: 'request_type', ddl: "TEXT NOT NULL DEFAULT 'new'" },
@@ -881,6 +951,70 @@ function buildSeedStatements(today: string): string[] {
       size = excluded.size,
       r2_key = excluded.r2_key,
       uploaded_by = excluded.uploaded_by`,
+
+    // Sync appointment billing_status & paid_total from any linked bills
+    `UPDATE appointments
+     SET billing_status = CASE
+           WHEN EXISTS (SELECT 1 FROM bills b WHERE b.appointment_id = appointments.id AND b.status = 'Paid') THEN 'paid'
+           WHEN EXISTS (SELECT 1 FROM bills b WHERE b.appointment_id = appointments.id AND b.paid_amount > 0) THEN 'partial'
+           WHEN payment_status = 'advance_verified' AND advance_amount > 0 THEN 'partial'
+           ELSE billing_status
+         END,
+         paid_total = COALESCE(
+           (SELECT MAX(b.paid_amount) FROM bills b WHERE b.appointment_id = appointments.id),
+           CASE WHEN payment_status = 'advance_verified' THEN advance_amount ELSE paid_total END
+         )
+     WHERE id IN (SELECT DISTINCT appointment_id FROM bills WHERE appointment_id IS NOT NULL)
+        OR id = 'apt_adv_verified'`,
+
+    // UPSERT demo Treatment Schedule Report (5 visits) + demo notifications
+    `INSERT INTO inbox_messages (
+      id, clinic_id, sender_user_id, sender_name, sender_role, doctor_id, doctor_name, message_type,
+      patient_id, patient_name, patient_mrn, subject, message, priority, status, diagnosis, treatment_plan,
+      visits_json, booked_appointment_ids_json, read_by_admin, read_by_doctor, created_at, updated_at
+    ) VALUES (
+      'rpt_demo_1', 'clinic_demo_1', 'usr_doctor', 'Dr. Tariq Khan', 'doctor', 'doc_1', 'Dr. Tariq Khan',
+      'Treatment Schedule Report', 'pat_1', 'Muhammad Bilal Ahmed', 'MR-2401',
+      '12-Week Diabetes & BP Monitoring Schedule (Demo)',
+      'Please schedule these 5 structured follow-up visits for Muhammad Bilal Ahmed and collect HbA1c prior to Visit 3.',
+      'High', 'New',
+      'Type 2 Diabetes Mellitus & Stage 1 Hypertension (Demo)',
+      '12-week titration of Metformin 500mg BD with fortnightly BP/glucose review and 6-week HbA1c repeat.',
+      json_array(
+        json_object('id','v1','date',date('${today}','+7 days'),'time','09:30','reason','Week 1 Fasting Sugar & BP Check','feeEstimate',2000,'notes','Bring home glucometer log','skipped',json('false')),
+        json_object('id','v2','date',date('${today}','+14 days'),'time','10:00','reason','Week 2 Medication Tolerance Review','feeEstimate',2000,'notes','Review renal & BP chart','skipped',json('false')),
+        json_object('id','v3','date',date('${today}','+28 days'),'time','10:30','reason','Month 1 Lipid & HbA1c Lab Review','feeEstimate',3200,'notes','Fasting blood sample at 08:30','skipped',json('false')),
+        json_object('id','v4','date',date('${today}','+42 days'),'time','09:45','reason','Week 6 Dose Adjustment Visit','feeEstimate',2000,'notes','Check foot sensation & eye screen','skipped',json('false')),
+        json_object('id','v5','date',date('${today}','+60 days'),'time','11:00','reason','Week 8 Quarterly Progress Assessment','feeEstimate',2000,'notes','Full summary update','skipped',json('false'))
+      ),
+      '[]', 0, 1, datetime('now'), datetime('now')
+    )
+    ON CONFLICT(id) DO UPDATE SET
+      clinic_id = excluded.clinic_id,
+      subject = excluded.subject,
+      diagnosis = excluded.diagnosis,
+      treatment_plan = excluded.treatment_plan,
+      updated_at = datetime('now')`,
+
+    `INSERT INTO notifications (
+      id, clinic_id, title, message, type, priority, link, audience_type, target_user_id, target_role, created_by_user_id, created_by_name, created_at
+    ) VALUES
+    (
+      'notif_demo_1', 'clinic_demo_1',
+      'New Treatment Schedule Report (Demo)',
+      'Dr. Tariq Khan submitted a 5-visit follow-up plan for Muhammad Bilal Ahmed (MR-2401).',
+      'doctor_report', 'High', '/inbox', 'admins', NULL, NULL, 'usr_doctor', 'Dr. Tariq Khan', datetime('now')
+    ),
+    (
+      'notif_demo_2', 'clinic_demo_1',
+      'Advance Payment Pending Verification (Demo)',
+      'Ayesha Siddiqui uploaded Rs 500 Bank Transfer proof (HBL-77441122) for Token #2.',
+      'advance_pending', 'Normal', '/appointments', 'all_staff', NULL, NULL, 'system', 'MediSaaS Booking', datetime('now', '-15 minutes')
+    )
+    ON CONFLICT(id) DO UPDATE SET
+      title = excluded.title,
+      message = excluded.message,
+      link = excluded.link`,
   ];
 }
 

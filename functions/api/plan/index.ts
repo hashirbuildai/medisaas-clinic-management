@@ -1,6 +1,7 @@
 import { PagesFunction } from '../_types';
 import {
   cleanStr,
+  createNotification,
   errorJson,
   getPlanPriceFromDb,
   isProPlan,
@@ -207,6 +208,18 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       toPlan
     )
     .run();
+
+  await createNotification(env, {
+    clinicId,
+    title: 'Plan Change Request Submitted',
+    message: `Upgrade request ${referenceNo} (${fromPlan} → ${toPlan}, Rs ${amountPkr.toLocaleString('en-PK')}/mo) submitted for MediSaaS review.`,
+    type: 'plan_upgrade',
+    priority: 'Normal',
+    link: '/your-plan',
+    audienceType: 'admins',
+    createdByUserId: auth.session.userId,
+    createdByName: auth.session.name,
+  });
 
   return json(
     {
