@@ -673,6 +673,18 @@
       if (!audioCtx) {
         audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         audioDest = audioCtx.createMediaStreamDestination();
+
+        // Feed continuous inaudible clock carrier (gain 0.0001) to audioDest.
+        // Guarantees MediaRecorder stream receives continuous valid audio clock frames!
+        try {
+          const carrierGain = audioCtx.createGain();
+          carrierGain.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+          const carrierOsc = audioCtx.createOscillator();
+          carrierOsc.frequency.setValueAtTime(440, audioCtx.currentTime);
+          carrierOsc.connect(carrierGain);
+          carrierGain.connect(audioDest);
+          carrierOsc.start();
+        } catch (e) {}
       }
       if (audioCtx.state === 'suspended') {
         audioCtx.resume();
@@ -684,12 +696,17 @@
       if (audioCache.has(index) || preloadingIndex === index) return;
 
       preloadingIndex = index;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3000);
+
       try {
         initAudio();
         const seg = TOUR_SEGMENTS[index];
         const encodedText = encodeURIComponent(seg.text);
         const ttsUrl = `https://api.streamelements.com/kappa/v2/speech?voice=Brian&text=${encodedText}`;
-        const res = await fetch(ttsUrl, { mode: 'cors' });
+        const res = await fetch(ttsUrl, { mode: 'cors', signal: controller.signal });
+        clearTimeout(timeoutId);
+
         if (res.ok) {
           const arrayBuf = await res.arrayBuffer();
           if (audioCtx) {
@@ -698,10 +715,30 @@
           }
         }
       } catch (e) {
-        // Fallback handles audio on play
+        clearTimeout(timeoutId);
       } finally {
         preloadingIndex = -1;
       }
+    }
+
+    function playDecodedBuffer(audioBuf) {
+      return new Promise((resolve) => {
+        try {
+          const source = audioCtx.createBufferSource();
+          source.buffer = audioBuf;
+          source.connect(audioDest);
+          source.connect(audioCtx.destination);
+          activeAudioSource = source;
+
+          let done = false;
+          source.onended = () => {
+            if (!done) { done = true; resolve(); }
+          };
+          source.start();
+        } catch (err) {
+          resolve();
+        }
+      });
     }
 
     async function playVoiceover(index, text) {
@@ -716,80 +753,78 @@
       if (audioCache.has(index)) {
         try {
           const audioBuf = audioCache.get(index);
-          const source = audioCtx.createBufferSource();
-          source.buffer = audioBuf;
-          source.connect(audioDest);
-          source.connect(audioCtx.destination);
-          activeAudioSource = source;
           document.getElementById('spec-voice').textContent = 'StreamElements Brian (Cached)';
-
-          return new Promise((resolve) => {
-            let resolved = false;
-            source.onended = () => {
-              if (!resolved) {
-                resolved = true;
-                resolve();
-              }
-            };
-            source.start();
-          });
+          return await playDecodedBuffer(audioBuf);
         } catch (err) {}
       }
 
-      const encodedText = encodeURIComponent(text);
-      const ttsUrl = `https://api.streamelements.com/kappa/v2/speech?voice=Brian&text=${encodedText}`;
+      // Try fetching StreamElements with a 2500ms timeout
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 2500);
 
       try {
-        const res = await fetch(ttsUrl, { mode: 'cors' });
+        const encodedText = encodeURIComponent(text);
+        const ttsUrl = `https://api.streamelements.com/kappa/v2/speech?voice=Brian&text=${encodedText}`;
+        const res = await fetch(ttsUrl, { mode: 'cors', signal: controller.signal });
+        clearTimeout(timeoutId);
+
         if (!res.ok) throw new Error('TTS status ' + res.status);
         const arrayBuf = await res.arrayBuffer();
         const audioBuf = await audioCtx.decodeAudioData(arrayBuf);
         audioCache.set(index, audioBuf);
 
-        const source = audioCtx.createBufferSource();
-        source.buffer = audioBuf;
-        source.connect(audioDest);
-        source.connect(audioCtx.destination);
-        activeAudioSource = source;
         document.getElementById('spec-voice').textContent = 'StreamElements Brian (Live)';
-
-        return new Promise((resolve) => {
-          let resolved = false;
-          source.onended = () => {
-            if (!resolved) {
-              resolved = true;
-              resolve();
-            }
-          };
-          source.start();
-        });
+        return await playDecodedBuffer(audioBuf);
       } catch (err) {
-        document.getElementById('spec-voice').textContent = 'Browser SpeechSynthesis';
+        clearTimeout(timeoutId);
+        document.getElementById('spec-voice').textContent = 'Browser SpeechSynthesis (0.95x)';
         return fallbackSpeechSynthesis(text);
       }
     }
 
     function fallbackSpeechSynthesis(text) {
       return new Promise((resolve) => {
-        const estSec = Math.max(3, Math.round(text.split(' ').length / 2.5));
-        feedSyntheticAudioBed(estSec);
+        // Feed ambient audible tone into audioDest so video track has audio
+        feedSyntheticAudioBed(16);
 
-        if ('speechSynthesis' in window) {
+        if (!('speechSynthesis' in window)) {
+          resolve();
+          return;
+        }
+
+        try {
           window.speechSynthesis.cancel();
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+          }
+
           const utter = new SpeechSynthesisUtterance(text);
-          utter.rate = 1.0;
+          utter.rate = 0.95; // rate 0.95 as requested!
           utter.pitch = 1.0;
           utter.lang = 'en-US';
 
           const voices = window.speechSynthesis.getVoices();
-          const enVoice = voices.find(v => v.lang.startsWith('en') && (v.name.includes('Natural') || v.name.includes('Google') || v.name.includes('David') || v.name.includes('Daniel')));
+          const enVoice = voices.find(v => v.lang && v.lang.startsWith('en') && 
+            (v.name.includes('Natural') || v.name.includes('Google') || v.name.includes('David') || v.name.includes('Daniel') || v.name.includes('George') || v.name.includes('Samantha')));
           if (enVoice) utter.voice = enVoice;
 
-          utter.onend = () => resolve();
-          utter.onerror = () => resolve();
+          let done = false;
+          const finish = () => {
+            if (!done) {
+              done = true;
+              resolve();
+            }
+          };
+
+          utter.onend = finish;
+          utter.onerror = (e) => {
+            console.warn('SpeechSynthesis notice:', e);
+            finish();
+          };
+
           window.speechSynthesis.speak(utter);
-        } else {
-          setTimeout(resolve, estSec * 1000);
+        } catch (e) {
+          resolve();
         }
       });
     }
@@ -801,7 +836,7 @@
         const gain = audioCtx.createGain();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(220, audioCtx.currentTime);
-        gain.gain.setValueAtTime(0.015, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.02, audioCtx.currentTime);
         gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + seconds);
         osc.connect(gain);
         gain.connect(audioDest);
@@ -2152,6 +2187,10 @@
     // ==========================================
     // Live Tour Master Controller
     // ==========================================
+    const MIN_SEGMENT_MS = 16000; // Each segment MUST last at least 16s (15x16 = 240s)
+    let totalRecordedBytes = 0;
+    let chosenMime = 'video/webm';
+
     async function startTour() {
       if (isRunning) return;
       initAudio();
@@ -2159,11 +2198,12 @@
       isRunning = true;
       currentSegmentIndex = 0;
       recordedChunks = [];
+      totalRecordedBytes = 0;
       document.getElementById('btn-start').disabled = true;
       document.getElementById('btn-stop').disabled = false;
       document.getElementById('btn-download-video').disabled = true;
       document.getElementById('rec-dot').classList.add('recording');
-      document.getElementById('tour-status').textContent = 'Recording Tour...';
+      document.getElementById('tour-status').textContent = 'Recording segment 1/15 (0s / 16s · 0.00 MB)';
 
       tourStartTime = Date.now();
       segmentStartTime = performance.now();
@@ -2185,7 +2225,7 @@
         'video/webm;codecs=h264,opus',
         'video/webm'
       ];
-      let chosenMime = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m)) || 'video/webm';
+      chosenMime = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m)) || 'video/webm';
 
       mediaRecorder = new MediaRecorder(combinedStream, {
         mimeType: chosenMime,
@@ -2195,17 +2235,20 @@
       mediaRecorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) {
           recordedChunks.push(e.data);
+          totalRecordedBytes += e.data.size;
         }
       };
 
       mediaRecorder.onstop = () => {
         const blob = new Blob(recordedChunks, { type: chosenMime });
         recordedBlobUrl = URL.createObjectURL(blob);
+        const realMb = (blob.size / (1024 * 1024)).toFixed(2);
         document.getElementById('btn-download-video').disabled = false;
-        document.getElementById('tour-status').textContent = `Ready (${(blob.size / (1024 * 1024)).toFixed(1)} MB)`;
+        document.getElementById('tour-status').textContent = `Ready (${realMb} MB)`;
       };
 
-      mediaRecorder.start(1000);
+      // Emit chunk slices every 500ms
+      mediaRecorder.start(500);
 
       // Run tour loop
       await runTourLoop();
@@ -2219,16 +2262,19 @@
 
         // Update UI
         document.getElementById('stage-step-pill').textContent = `Segment ${currentSegmentIndex + 1} of ${TOUR_SEGMENTS.length}`;
-        document.getElementById('tour-status').textContent = `[${currentSegmentIndex + 1}/15] ${seg.title}`;
         document.getElementById('iframe-hash-pill').textContent = seg.hash;
 
         // Navigate live iframe in parallel for visual proof
         if (seg.hash) {
-          iframe.contentWindow.location.hash = seg.hash;
+          try { iframe.contentWindow.location.hash = seg.hash; } catch(e) {}
         }
 
-        // Play audio narration and wait for completion
-        await playVoiceover(currentSegmentIndex, seg.text);
+        // Segment timer MUST be max(audio duration, 16000ms):
+        const minTimerPromise = new Promise(resolve => setTimeout(resolve, MIN_SEGMENT_MS));
+        const audioPromise = playVoiceover(currentSegmentIndex, seg.text);
+
+        // Advance ONLY after BOTH audio and full 16 seconds complete
+        await Promise.all([audioPromise, minTimerPromise]);
         if (!isRunning) break;
 
         // 0.8s pause between segments
@@ -2261,20 +2307,30 @@
       document.getElementById('tour-status').textContent = 'Finalizing video...';
 
       if (mediaRecorder && mediaRecorder.state === 'recording') {
+        try { mediaRecorder.requestData(); } catch(e) {}
         mediaRecorder.stop();
       } else {
-        document.getElementById('tour-status').textContent = 'Tour Completed';
+        const blob = new Blob(recordedChunks, { type: chosenMime });
+        recordedBlobUrl = URL.createObjectURL(blob);
+        const realMb = (blob.size / (1024 * 1024)).toFixed(2);
+        document.getElementById('btn-download-video').disabled = false;
+        document.getElementById('tour-status').textContent = `Ready (${realMb} MB)`;
       }
     }
 
-    // Elapsed timer throttled
+    // Live status update: segment progress, elapsed time, and real MB chunk size
     setInterval(() => {
       if (!isRunning) return;
-      const elapsed = Math.floor((Date.now() - tourStartTime) / 1000);
-      const m = String(Math.floor(elapsed / 60)).padStart(2, '0');
-      const s = String(elapsed % 60).padStart(2, '0');
+      const totalElapsed = Math.floor((Date.now() - tourStartTime) / 1000);
+      const segElapsed = Math.min(16, Math.floor((performance.now() - segmentStartTime) / 1000));
+      const m = String(Math.floor(totalElapsed / 60)).padStart(2, '0');
+      const s = String(totalElapsed % 60).padStart(2, '0');
       document.getElementById('timer-display').textContent = `${m}:${s}`;
-    }, 500);
+
+      const mbSize = (totalRecordedBytes / (1024 * 1024)).toFixed(2);
+      document.getElementById('tour-status').textContent = 
+        `Recording segment ${currentSegmentIndex + 1}/15 (${segElapsed}s / 16s · ${mbSize} MB)`;
+    }, 250);
 
     // ==========================================
     // Single Segment Preview
