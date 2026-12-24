@@ -1,0 +1,6 @@
+{
+  "name": "MediSaaS — Clinic Management",
+  "description": "Complete multi-page clinic management SaaS dashboard built for Pakistani clinics with patient records, token queues, doctor schedules, billing receipts, staff roles, and monthly reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

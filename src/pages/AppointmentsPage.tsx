@@ -1,0 +1,448 @@
+import React, { useState, useMemo } from 'react';
+import { CalendarPlus, PhoneCall, CalendarClock } from 'lucide-react';
+import { useStore } from '../store';
+import { navigate } from '../router';
+import { AppointmentStatus } from '../types';
+import { formatShortDate, todayISO } from '../utils';
+import {
+  AppointmentStatusBadge,
+  EmptyState,
+  FormField,
+  Modal,
+  PageHeader,
+  btnPrimary,
+  btnSecondary,
+  inputClass,
+} from '../components/UI';
+
+const STATUS_FILTERS: ('All' | AppointmentStatus)[] = [
+  'All',
+  'Waiting',
+  'In Consultation',
+  'Completed',
+  'Cancelled',
+];
+
+export const AppointmentsPage: React.FC = () => {
+  const { state, bookAppointment, updateAppointmentStatus, callNextToken } = useStore();
+  const isDoctor = state.currentUser?.role === 'Doctor' && Boolean(state.currentUser.doctorId);
+
+  const [doctorFilter, setDoctorFilter] = useState(
+    isDoctor ? state.currentUser!.doctorId! : 'All'
+  );
+  const [dateFilter, setDateFilter] = useState(todayISO());
+  const [statusFilter, setStatusFilter] = useState<'All' | AppointmentStatus>('All');
+  const [modalOpen, setModalOpen] = useState(false);
+
+  // Booking form
+  const [patientId, setPatientId] = useState(state.patients[0]?.id || '');
+  const [bookDoctorId, setBookDoctorId] = useState(
+    isDoctor ? state.currentUser!.doctorId! : state.doctors[0]?.id || ''
+  );
+  const [bookDate, setBookDate] = useState(todayISO());
+  const [bookTime, setBookTime] = useState('11:00');
+  const [reason, setReason] = useState('');
+  const [formError, setFormError] = useState('');
+
+  const nextTokenPreview = useMemo(() => {
+    const existing = state.appointments.filter(
+      (a) => a.doctorId === bookDoctorId && a.date === bookDate
+    );
+    return existing.reduce((max, a) => Math.max(max, a.tokenNumber), 0) + 1;
+  }, [state.appointments, bookDoctorId, bookDate]);
+
+  const filtered = useMemo(() => {
+    return state.appointments
+      .filter((a) => {
+        const matchDoc = doctorFilter === 'All' || a.doctorId === doctorFilter;
+        const matchDate = !dateFilter || a.date === dateFilter;
+        const matchStatus = statusFilter === 'All' || a.status === statusFilter;
+        return matchDoc && matchDate && matchStatus;
+      })
+      .sort((a, b) => {
+        if (a.date !== b.date) return b.date.localeCompare(a.date);
+        return a.tokenNumber - b.tokenNumber;
+      });
+  }, [state.appointments, doctorFilter, dateFilter, statusFilter]);
+
+  const handleBook = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError('');
+    if (!patientId || !bookDoctorId || !bookDate || !bookTime || !reason.trim()) {
+      setFormError('Please fill in all fields including visit reason.');
+      return;
+    }
+    bookAppointment({
+      patientId,
+      doctorId: bookDoctorId,
+      date: bookDate,
+      time: bookTime,
+      reason,
+    });
+    setReason('');
+    setDateFilter(bookDate);
+    setModalOpen(false);
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Appointments & Token Queue"
+        description="Manage daily tokens and move patients from Waiting to Completed."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() =>
+                callNextToken(
+                  doctorFilter === 'All' ? undefined : doctorFilter,
+                  dateFilter || todayISO()
+                )
+              }
+              className={btnSecondary}
+            >
+              <PhoneCall className="w-4 h-4" />
+              Call Next Token
+            </button>
+            <button type="button" onClick={() => setModalOpen(true)} className={btnPrimary}>
+              <CalendarPlus className="w-4 h-4" />
+              Book Appointment
+            </button>
+          </>
+        }
+      />
+
+      {/* Filter Bar */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <select
+            value={doctorFilter}
+            onChange={(e) => setDoctorFilter(e.target.value)}
+            className={inputClass}
+            aria-label="Filter by doctor"
+          >
+            <option value="All">All doctors</option>
+            {state.doctors.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+
+          <input
+            type="date"
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value)}
+            className={inputClass}
+            aria-label="Filter by date"
+          />
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDateFilter(todayISO())}
+              className={`${btnSecondary} flex-1`}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onClick={() => setDateFilter('')}
+              className={`${btnSecondary} flex-1`}
+            >
+              All Dates
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit max-w-full overflow-x-auto">
+          {STATUS_FILTERS.map((st) => (
+            <button
+              key={st}
+              type="button"
+              onClick={() => setStatusFilter(st)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                statusFilter === st
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {st}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Appointments List: Stacked Cards on Mobile, Table on Desktop */}
+      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        {filtered.length === 0 ? (
+          <EmptyState
+            icon={<CalendarClock className="w-6 h-6" />}
+            title="No appointments match"
+            description="Switch dates or status filter, or book a new appointment."
+            action={
+              <button type="button" onClick={() => setModalOpen(true)} className={btnPrimary}>
+                Book Appointment
+              </button>
+            }
+          />
+        ) : (
+          <>
+            {/* Mobile Stacked Cards */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {filtered.map((apt) => (
+                <div key={apt.id} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="inline-flex items-center justify-center w-11 h-11 rounded-lg bg-slate-100 font-mono font-bold text-slate-900 tabular-nums shrink-0">
+                        #{apt.tokenNumber}
+                      </span>
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/patient/${apt.patientId}`)}
+                          className="text-base font-bold text-slate-900 truncate block text-left"
+                        >
+                          {apt.patientName}
+                        </button>
+                        <div className="text-xs text-slate-500 mt-0.5 truncate">
+                          {apt.doctorName} · {apt.time}
+                        </div>
+                      </div>
+                    </div>
+                    <AppointmentStatusBadge status={apt.status} />
+                  </div>
+                  <div className="text-xs text-slate-600">{apt.reason}</div>
+                  <div className="flex flex-wrap gap-2">
+                    {apt.status === 'Waiting' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => updateAppointmentStatus(apt.id, 'In Consultation')}
+                          className={`${btnPrimary} flex-1`}
+                        >
+                          Call In
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateAppointmentStatus(apt.id, 'Cancelled')}
+                          className={`${btnSecondary} flex-1 text-rose-700`}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    )}
+                    {apt.status === 'In Consultation' && (
+                      <button
+                        type="button"
+                        onClick={() => updateAppointmentStatus(apt.id, 'Completed')}
+                        className={`${btnPrimary} w-full`}
+                      >
+                        Mark Complete
+                      </button>
+                    )}
+                    {(apt.status === 'Completed' || apt.status === 'Cancelled') && (
+                      <button
+                        type="button"
+                        onClick={() => updateAppointmentStatus(apt.id, 'Waiting')}
+                        className={`${btnSecondary} w-full`}
+                      >
+                        Reopen
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-4 whitespace-nowrap">Token</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Patient</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Doctor</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Date & Time</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Reason</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Status</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filtered.map((apt) => (
+                    <tr key={apt.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-slate-100 font-mono font-bold text-slate-900 tabular-nums">
+                          #{apt.tokenNumber}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/patient/${apt.patientId}`)}
+                          className="font-semibold text-slate-900 hover:text-teal-700 cursor-pointer"
+                        >
+                          {apt.patientName}
+                        </button>
+                      </td>
+                      <td className="py-3 px-4 text-slate-700 whitespace-nowrap">{apt.doctorName}</td>
+                      <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap tabular-nums">
+                        {formatShortDate(apt.date)} · {apt.time}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-600 max-w-[200px] truncate">
+                        {apt.reason}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <AppointmentStatusBadge status={apt.status} />
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          {apt.status === 'Waiting' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => updateAppointmentStatus(apt.id, 'In Consultation')}
+                                className="px-2.5 py-1.5 text-xs font-semibold rounded-md bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200 cursor-pointer"
+                              >
+                                Call In
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => updateAppointmentStatus(apt.id, 'Cancelled')}
+                                className="px-2.5 py-1.5 text-xs font-semibold rounded-md bg-white text-rose-700 hover:bg-rose-50 border border-rose-200 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          )}
+                          {apt.status === 'In Consultation' && (
+                            <button
+                              type="button"
+                              onClick={() => updateAppointmentStatus(apt.id, 'Completed')}
+                              className="px-2.5 py-1.5 text-xs font-semibold rounded-md bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 cursor-pointer"
+                            >
+                              Complete
+                            </button>
+                          )}
+                          {(apt.status === 'Completed' || apt.status === 'Cancelled') && (
+                            <button
+                              type="button"
+                              onClick={() => updateAppointmentStatus(apt.id, 'Waiting')}
+                              className="px-2.5 py-1.5 text-xs font-semibold rounded-md bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200 cursor-pointer"
+                            >
+                              Reopen
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Sticky Mobile Primary Action */}
+      <button
+        type="button"
+        onClick={() => setModalOpen(true)}
+        className={`${btnPrimary} md:hidden fixed bottom-[76px] right-4 z-20 shadow-lg rounded-full px-5`}
+      >
+        <CalendarPlus className="w-4 h-4" />
+        Book
+      </button>
+
+      {/* Book Appointment Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title="Book Appointment"
+        subtitle="Token number is automatically assigned per doctor per day."
+      >
+        <form onSubmit={handleBook} className="space-y-4">
+          {formError && (
+            <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">
+              {formError}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between px-4 py-3 rounded-lg bg-teal-50 border border-teal-200/80 text-sm">
+            <span className="text-teal-900 font-medium">Next token for selected doctor & date</span>
+            <span className="font-mono font-bold text-lg text-teal-800 tabular-nums">
+              #{nextTokenPreview}
+            </span>
+          </div>
+
+          <FormField label="Patient" required>
+            <select
+              value={patientId}
+              onChange={(e) => setPatientId(e.target.value)}
+              className={inputClass}
+            >
+              {state.patients.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.mrn})
+                </option>
+              ))}
+            </select>
+          </FormField>
+
+          <FormField label="Doctor" required>
+            <select
+              value={bookDoctorId}
+              onChange={(e) => setBookDoctorId(e.target.value)}
+              className={inputClass}
+            >
+              {state.doctors.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} · {d.specialty} ({d.room})
+                </option>
+              ))}
+            </select>
+          </FormField>
+
+          <div className="grid grid-cols-2 gap-4">
+            <FormField label="Date" required>
+              <input
+                type="date"
+                value={bookDate}
+                onChange={(e) => setBookDate(e.target.value)}
+                className={inputClass}
+              />
+            </FormField>
+            <FormField label="Time" required>
+              <input
+                type="time"
+                value={bookTime}
+                onChange={(e) => setBookTime(e.target.value)}
+                className={inputClass}
+              />
+            </FormField>
+          </div>
+
+          <FormField label="Reason for visit" required>
+            <input
+              type="text"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="e.g. Fever and cough for 2 days"
+              className={inputClass}
+            />
+          </FormField>
+
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+            <button type="button" onClick={() => setModalOpen(false)} className={btnSecondary}>
+              Cancel
+            </button>
+            <button type="submit" className={btnPrimary}>
+              Confirm Token #{nextTokenPreview}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};

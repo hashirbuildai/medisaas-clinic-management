@@ -1,0 +1,89 @@
+import { PagesFunction } from '../_types';
+import { cleanStr, errorJson, json, makeId, parseJsonBody, requireAuth, todayISO } from '../_lib';
+
+export const onRequestGet: PagesFunction = async ({ request, env }) => {
+  const auth = await requireAuth(request, env);
+  if ('response' in auth) return auth.response;
+
+  const { clinicId } = auth.session;
+  const { results } = await env.DB.prepare(
+    `SELECT id, patient_id AS patientId, patient_name AS patientName,
+            doctor_id AS doctorId, doctor_name AS doctorName,
+            date, time, reason, token_number AS tokenNumber, status, created_at AS createdAt
+     FROM appointments WHERE clinic_id = ? ORDER BY date DESC, token_number ASC`
+  )
+    .bind(clinicId)
+    .all();
+
+  return json({ appointments: results });
+};
+
+export const onRequestPost: PagesFunction = async ({ request, env }) => {
+  const auth = await requireAuth(request, env, ['Admin', 'Doctor', 'Receptionist']);
+  if ('response' in auth) return auth.response;
+
+  const body = await parseJsonBody(request);
+  if (!body) return errorJson('Invalid JSON payload.', 400);
+
+  const patientId = cleanStr(body.patientId, 80);
+  const doctorId = cleanStr(body.doctorId, 80);
+  const date = cleanStr(body.date, 20) || todayISO();
+  const time = cleanStr(body.time, 10) || '10:00';
+  const reason = cleanStr(body.reason, 250);
+
+  if (!patientId || !doctorId || !reason) {
+    return errorJson('Patient, doctor, and reason are required.', 400);
+  }
+
+  const { clinicId } = auth.session;
+  const patient = await env.DB.prepare('SELECT id, name FROM patients WHERE id = ? AND clinic_id = ?')
+    .bind(patientId, clinicId)
+    .first<{ id: string; name: string }>();
+  if (!patient) return errorJson('Patient not found.', 404);
+
+  const doctor = await env.DB.prepare('SELECT id, name FROM doctors WHERE id = ? AND clinic_id = ?')
+    .bind(doctorId, clinicId)
+    .first<{ id: string; name: string }>();
+  if (!doctor) return errorJson('Doctor not found.', 404);
+
+  const maxRow = await env.DB.prepare(
+    'SELECT COALESCE(MAX(token_number), 0) AS maxToken FROM appointments WHERE clinic_id = ? AND doctor_id = ? AND date = ?'
+  )
+    .bind(clinicId, doctorId, date)
+    .first<{ maxToken: number }>();
+
+  const tokenNumber = Number(maxRow?.maxToken || 0) + 1;
+  const id = makeId('apt');
+  const today = todayISO();
+
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO appointments (id, clinic_id, patient_id, patient_name, doctor_id, doctor_name, date, time, reason, token_number, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Waiting', ?)`
+    ).bind(id, clinicId, patient.id, patient.name, doctor.id, doctor.name, date, time, reason, tokenNumber, today),
+    env.DB.prepare('UPDATE patients SET last_visit = ? WHERE id = ? AND clinic_id = ?').bind(
+      date,
+      patient.id,
+      clinicId
+    ),
+  ]);
+
+  return json(
+    {
+      appointment: {
+        id,
+        patientId: patient.id,
+        patientName: patient.name,
+        doctorId: doctor.id,
+        doctorName: doctor.name,
+        date,
+        time,
+        reason,
+        tokenNumber,
+        status: 'Waiting',
+        createdAt: today,
+      },
+    },
+    201
+  );
+};
