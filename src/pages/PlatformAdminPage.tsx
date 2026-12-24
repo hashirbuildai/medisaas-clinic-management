@@ -744,10 +744,17 @@ export const PlatformAdminPage: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => demoLogin('platform_admin')}
+                disabled={loggingIn}
+                onClick={async () => {
+                  setLoginErr('');
+                  setLoggingIn(true);
+                  const res = await demoLogin('platform_admin');
+                  setLoggingIn(false);
+                  if (!res.ok) setLoginErr(res.error || 'Demo sign in failed.');
+                }}
                 className={`${btnSecondary} w-full`}
               >
-                One-Click Platform Admin Demo Login
+                {loggingIn ? 'Signing in...' : 'One-Click Platform Admin Demo Login'}
               </button>
             </div>
           </form>

@@ -224,7 +224,10 @@ interface StoreContextValue {
     password: string,
     clinicSlug?: string
   ) => Promise<{ ok: boolean; user?: AuthUser; error?: string }>;
-  demoLogin: (key: DemoLoginKey, clinicSlug?: string) => AuthUser | null;
+  demoLogin: (
+    key: DemoLoginKey,
+    clinicSlug?: string
+  ) => Promise<{ ok: boolean; user?: AuthUser; error?: string }>;
   signup: (input: SignupInput) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
   changeCredentials: (input: {
@@ -745,7 +748,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const demoLogin = useCallback(
-    (key: DemoLoginKey, clinicSlug?: string): AuthUser | null => {
+    async (
+      key: DemoLoginKey,
+      clinicSlug?: string
+    ): Promise<{ ok: boolean; user?: AuthUser; error?: string }> => {
       const emailMap: Record<DemoLoginKey, string> = {
         platform_admin: 'platform@medisaas.demo',
         super_admin: 'super@medisaas.demo',
@@ -758,14 +764,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const targetEmail = emailMap[key];
 
       if (dataMode === 'api') {
-        void login(targetEmail, pw, clinicSlug);
-        return null;
+        return await login(targetEmail, pw, clinicSlug);
       }
 
       const found =
         state.accounts.find((a) => a.email === targetEmail) ||
         createSeedData().accounts.find((a) => a.email === targetEmail)!;
+      const cleanSlug = (clinicSlug || '').trim().toLowerCase();
       const matchedClinic = state.clientClinics.find((c) => c.id === found.clinicId);
+      if (found.role !== 'platform_admin' && found.clinicId) {
+        const blockMsg = getClinicAccessBlockMessage(matchedClinic?.status);
+        if (blockMsg) {
+          return { ok: false, error: blockMsg };
+        }
+        if (cleanSlug && matchedClinic?.slug && matchedClinic.slug.toLowerCase() !== cleanSlug) {
+          return {
+            ok: false,
+            error: 'These credentials belong to a different clinic. Please use your own clinic software link.',
+          };
+        }
+      }
       const user: AuthUser = {
         id: found.id,
         name: found.ownerName,
@@ -777,7 +795,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         clinicSlug:
           found.role === 'platform_admin'
             ? undefined
-            : matchedClinic?.slug || clinicSlug || 'shifa-care',
+            : matchedClinic?.slug || cleanSlug || 'shifa-care',
         mustChangePassword: key === 'first_login' ? true : Boolean(found.mustChangePassword),
         guidanceSeen: key === 'first_login' ? false : Boolean(found.guidanceSeen),
       };
@@ -787,7 +805,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }));
       setLastSyncedAt(new Date());
       showToast(`Signed in as ${user.name}`);
-      return user;
+      return { ok: true, user };
     },
     [dataMode, login, state.accounts, state.clientClinics, showToast]
   );

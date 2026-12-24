@@ -108,28 +108,39 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
+  if (!password || !storedHash || typeof storedHash !== 'string') return false;
   const parts = storedHash.split('$');
   if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
   const iterations = Number(parts[1]);
   if (!Number.isFinite(iterations) || iterations < 10000 || iterations > 500000) return false;
-  const salt = hexToBytes(parts[2]);
-  const expected = hexToBytes(parts[3]);
-  const enc = new TextEncoder();
-  const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, [
-    'deriveBits',
-  ]);
-  const derivedBits = await crypto.subtle.deriveBits(
-    {
-      name: 'PBKDF2',
-      salt: salt as BufferSource,
-      iterations,
-      hash: 'SHA-256',
-    },
-    keyMaterial,
-    expected.length * 8
-  );
-  const actual = new Uint8Array(derivedBits);
-  return timingSafeEqual(actual, expected);
+  const saltHex = parts[2].trim();
+  const expectedHex = parts[3].trim();
+  if (!/^[0-9a-fA-F]+$/.test(saltHex) || saltHex.length % 2 !== 0) return false;
+  if (!/^[0-9a-fA-F]+$/.test(expectedHex) || expectedHex.length === 0 || expectedHex.length % 2 !== 0) {
+    return false;
+  }
+  try {
+    const salt = hexToBytes(saltHex);
+    const expected = hexToBytes(expectedHex);
+    const enc = new TextEncoder();
+    const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, [
+      'deriveBits',
+    ]);
+    const derivedBits = await crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: salt as BufferSource,
+        iterations,
+        hash: 'SHA-256',
+      },
+      keyMaterial,
+      expected.length * 8
+    );
+    const actual = new Uint8Array(derivedBits);
+    return timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
 }
 
 export function getCookie(request: Request, name: string): string | null {

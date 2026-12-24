@@ -163,14 +163,21 @@ export const LoginPage: React.FC<{ clinicSlug?: string }> = ({ clinicSlug }) => 
     }
   };
 
-  const handleDemo = (key: DemoLoginKey) => {
-    const user = demoLogin(key, normalizedSlug);
-    if (key === 'platform_admin') {
+  const handleDemo = async (key: DemoLoginKey) => {
+    setError('');
+    setSubmitting(true);
+    const res = await demoLogin(key, normalizedSlug);
+    setSubmitting(false);
+    if (!res.ok || !res.user) {
+      setError(res.error || 'Demo sign in failed.');
+      return;
+    }
+    if (res.user.role === 'platform_admin') {
       navigate('/platform-admin');
-    } else if (key === 'first_login' || user?.mustChangePassword) {
+    } else if (res.user.mustChangePassword) {
       navigate('/change-credentials');
     } else {
-      navigate(softwarePath(user?.clinicSlug || normalizedSlug, '/dashboard'));
+      navigate(softwarePath(res.user.clinicSlug || normalizedSlug, '/dashboard'));
     }
   };
 
@@ -392,8 +399,9 @@ export const LoginPage: React.FC<{ clinicSlug?: string }> = ({ clinicSlug }) => 
                     <button
                       key={row.key}
                       type="button"
-                      onClick={() => handleDemo(row.key)}
-                      className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-lg border border-slate-200 hover:border-teal-500 hover:bg-teal-50/40 text-left transition-colors cursor-pointer min-h-[46px]"
+                      disabled={submitting}
+                      onClick={() => void handleDemo(row.key)}
+                      className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-lg border border-slate-200 hover:border-teal-500 hover:bg-teal-50/40 disabled:opacity-60 text-left transition-colors cursor-pointer min-h-[46px]"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <Icon className="w-4 h-4 text-teal-700 shrink-0" />

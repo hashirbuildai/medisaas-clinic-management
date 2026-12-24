@@ -3,6 +3,7 @@ import {
   DEMO_PUBLIC_API_KEY_PREFIX,
   errorJson,
   json,
+  todayISO,
 } from './_lib';
 import { D1Database, PagesFunction } from './_types';
 
@@ -488,187 +489,400 @@ const PLAN_UPSERTS: string[] = [
     updated_at = datetime('now')`,
 ];
 
-const SEED_STATEMENTS: string[] = [
-  `INSERT OR IGNORE INTO clinics (id, name, slug, owner_name, email, phone, address, city, plan, billing_cycle, status, primary_color, custom_domain, website_enabled, api_key_hash, api_key_prefix, api_key_created_at, allowed_origins, expires_at) VALUES
-  ('platform', 'MediSaaS Platform HQ', 'platform', 'Platform Owner', 'platform@medisaas.demo', '0300-0000000', 'Gulberg III', 'Lahore', 'Pro', 'monthly', 'active', '#0F766E', '', 0, NULL, NULL, NULL, '', date('now', '+10 years')),
-  ('clinic_demo_1', 'Shifa Care Medical Center', 'shifa-care', 'Imran Qadir', 'super@medisaas.demo', '042-35781920', '24-B Gulberg III, Main Boulevard', 'Lahore', 'Pro', 'monthly', 'active', '#0F766E', 'shifacare.pk', 1, '${DEMO_PUBLIC_API_KEY_HASH}', '${DEMO_PUBLIC_API_KEY_PREFIX}', '2026-01-01T00:00:00.000Z', 'shifa-care-clinic.pages.dev,shifacare.pk', date('now', '+300 days')),
-  ('clinic_demo_2', 'Al-Noor Family Clinic', 'al-noor-family', 'Dr. Adeel Siddiqui', 'adeel@alnoor.demo', '021-34561122', 'Block 10, Gulshan-e-Iqbal', 'Karachi', 'Starter', 'monthly', 'active', '#0369A1', '', 0, NULL, NULL, NULL, '', date('now', '+18 days')),
-  ('clinic_demo_3', 'Margalla Ortho Care', 'margalla-ortho', 'Dr. Kamran Aziz', 'kamran@margallaortho.demo', '051-2288334', 'F-10 Markaz', 'Islamabad', 'Growth', 'monthly', 'hold', '#1D4ED8', '', 0, NULL, NULL, NULL, '', date('now', '-3 days'))`,
+function buildSeedStatements(today: string): string[] {
+  const esc = (s: string) => s.replace(/'/g, "''");
+  return [
+    // Guard unique slugs only if a non-demo row claimed reserved 'platform' or 'shifa-care'
+    `UPDATE clinics SET slug = slug || '-' || substr(id, 1, 6) WHERE lower(COALESCE(slug, '')) = 'platform' AND id != 'platform'`,
+    `UPDATE clinics SET slug = slug || '-' || substr(id, 1, 6) WHERE lower(COALESCE(slug, '')) = 'shifa-care' AND id != 'clinic_demo_1'`,
 
-  // Keep demo clinic 1 (shifa-care) connected with its seeded demo API key for the standalone demo site
-  `UPDATE clinics SET slug = 'shifa-care', plan = 'Pro', billing_cycle = 'monthly', website_enabled = 1, allowed_origins = CASE WHEN allowed_origins = '' THEN 'shifa-care-clinic.pages.dev,shifacare.pk' ELSE allowed_origins END, api_key_hash = COALESCE(api_key_hash, '${DEMO_PUBLIC_API_KEY_HASH}'), api_key_prefix = COALESCE(api_key_prefix, '${DEMO_PUBLIC_API_KEY_PREFIX}'), api_key_created_at = COALESCE(api_key_created_at, '2026-01-01T00:00:00.000Z') WHERE id = 'clinic_demo_1'`,
-  `UPDATE clinics SET slug = 'al-noor-family' WHERE id = 'clinic_demo_2' AND (slug IS NULL OR slug = '')`,
-  `UPDATE clinics SET slug = 'margalla-ortho' WHERE id = 'clinic_demo_3' AND (slug IS NULL OR slug = '')`,
-  `UPDATE clinics SET slug = 'platform' WHERE id = 'platform' AND (slug IS NULL OR slug = '')`,
+    // UPSERT platform tenant + primary demo clinic (shifa-care, Pro, active)
+    `INSERT INTO clinics (
+      id, name, slug, owner_name, email, phone, address, city, plan, billing_cycle, status,
+      primary_color, custom_domain, website_enabled, api_key_hash, api_key_prefix, api_key_created_at, allowed_origins, expires_at
+    ) VALUES
+    (
+      'platform', 'MediSaaS Platform HQ', 'platform', 'Platform Owner', 'platform@medisaas.demo', '0300-0000000',
+      'Gulberg III', 'Lahore', 'Pro', 'monthly', 'active', '#0F766E', '', 0, NULL, NULL, NULL, '', date('now', '+10 years')
+    ),
+    (
+      'clinic_demo_1', 'Shifa Care Medical Center', 'shifa-care', 'Imran Qadir', 'super@medisaas.demo', '042-35781920',
+      '24-B Gulberg III, Main Boulevard', 'Lahore', 'Pro', 'monthly', 'active', '#0F766E', 'shifacare.pk', 1,
+      '${DEMO_PUBLIC_API_KEY_HASH}', '${DEMO_PUBLIC_API_KEY_PREFIX}', '2026-01-01T00:00:00.000Z',
+      'shifa-care-clinic.pages.dev,shifacare.pk', date('now', '+300 days')
+    )
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      slug = excluded.slug,
+      owner_name = excluded.owner_name,
+      email = excluded.email,
+      phone = excluded.phone,
+      address = excluded.address,
+      city = excluded.city,
+      plan = excluded.plan,
+      billing_cycle = 'monthly',
+      status = 'active',
+      removed_at = NULL,
+      primary_color = excluded.primary_color,
+      custom_domain = CASE WHEN clinics.custom_domain = '' THEN excluded.custom_domain ELSE clinics.custom_domain END,
+      website_enabled = excluded.website_enabled,
+      api_key_hash = COALESCE(clinics.api_key_hash, excluded.api_key_hash),
+      api_key_prefix = COALESCE(clinics.api_key_prefix, excluded.api_key_prefix),
+      api_key_created_at = COALESCE(clinics.api_key_created_at, excluded.api_key_created_at),
+      allowed_origins = CASE WHEN clinics.allowed_origins = '' THEN excluded.allowed_origins ELSE clinics.allowed_origins END,
+      expires_at = date('now', '+300 days'),
+      updated_at = datetime('now')`,
 
-  `INSERT OR IGNORE INTO settings (
-    clinic_id, clinic_name, slug, logo_initials, owner_name, email, phone, whatsapp_number, address, city, plan, primary_color,
-    open_time, close_time, working_days, default_consultation_fee, follow_up_fee,
-    emergency_fee, tax_percent, receipt_footer, registration_no, tagline, about, maps_url, cover_image_url,
-    gallery_json, faqs_json, reviews_json, website_enabled, custom_domain, guidance_video_title
-  ) VALUES
-  (
-    'platform', 'MediSaaS Platform HQ', 'platform', 'MS', 'Platform Owner', 'platform@medisaas.demo', '0300-0000000', '923000000000',
-    'Gulberg III', 'Lahore', 'Pro', '#0F766E', '09:00', '21:00',
-    '["Mon","Tue","Wed","Thu","Fri","Sat"]', 2000, 1000, 3500, 0,
-    'MediSaaS Clinic Management Platform', 'PLATFORM', '', '', '', '', '[]', '[]', '[]', 0, '', 'Getting Started with MediSaaS'
-  ),
-  (
-    'clinic_demo_1', 'Shifa Care Medical Center', 'shifa-care', 'SC', 'Imran Qadir', 'super@medisaas.demo', '042-35781920', '923004411220',
-    '24-B Gulberg III, Main Boulevard', 'Lahore', 'Pro', '#0F766E', '09:00', '21:00',
-    '["Mon","Tue","Wed","Thu","Fri","Sat"]', 2000, 1000, 3500, 0,
-    'Thank you for visiting Shifa Care. Please bring this receipt on your next follow-up visit within 7 days.',
-    'PHC-LHR-88412',
-    'Multi-specialty outpatient care with instant online token booking.',
-    'Shifa Care Medical Center serves families across Gulberg III and central Lahore with FCPS-qualified specialists in General Medicine, Pediatrics, Cardiology, and Dermatology. Book your consultation online with live token tracking and transparent PKR fees.',
-    'https://maps.google.com/?q=Gulberg+III+Main+Boulevard+Lahore',
-    '/src/assets/images/clinic_auth_interior_1798117795408.jpg',
-    '${SHIFA_GALLERY_JSON.replace(/'/g, "''")}',
-    '${SHIFA_FAQS_JSON.replace(/'/g, "''")}',
-    '${SHIFA_REVIEWS_JSON.replace(/'/g, "''")}',
-    1, 'shifacare.pk', 'Shifa Care Quick Staff Orientation'
-  ),
-  (
-    'clinic_demo_2', 'Al-Noor Family Clinic', 'al-noor-family', 'AN', 'Dr. Adeel Siddiqui', 'adeel@alnoor.demo', '021-34561122', '923001122334',
-    'Block 10, Gulshan-e-Iqbal', 'Karachi', 'Starter', '#0369A1', '10:00', '22:00',
-    '["Mon","Tue","Wed","Thu","Fri","Sat"]', 1500, 800, 2500, 0,
-    'Thank you for visiting Al-Noor Family Clinic.', 'SHCC-KHI-44109',
-    'Trusted family healthcare in Gulshan-e-Iqbal.', '', '', '', '[]', '[]', '[]', 0, '', 'Getting Started with MediSaaS'
-  ),
-  (
-    'clinic_demo_3', 'Margalla Ortho Care', 'margalla-ortho', 'MO', 'Dr. Kamran Aziz', 'kamran@margallaortho.demo', '051-2288334', '923335566778',
-    'F-10 Markaz', 'Islamabad', 'Growth', '#1D4ED8', '09:00', '20:00',
-    '["Mon","Tue","Wed","Thu","Fri","Sat"]', 3000, 1500, 4500, 0,
-    'Thank you for visiting Margalla Ortho Care.', 'IHRA-ISB-55210',
-    'Orthopedic & joint care clinic in F-10 Markaz.', '', '', '', '[]', '[]', '[]', 0, '', 'Getting Started with MediSaaS'
-  )`,
+    // Additional demo sample clinics (insert if missing without disturbing real/custom changes)
+    `INSERT OR IGNORE INTO clinics (id, name, slug, owner_name, email, phone, address, city, plan, billing_cycle, status, primary_color, custom_domain, website_enabled, api_key_hash, api_key_prefix, api_key_created_at, allowed_origins, expires_at) VALUES
+    ('clinic_demo_2', 'Al-Noor Family Clinic', 'al-noor-family', 'Dr. Adeel Siddiqui', 'adeel@alnoor.demo', '021-34561122', 'Block 10, Gulshan-e-Iqbal', 'Karachi', 'Starter', 'monthly', 'active', '#0369A1', '', 0, NULL, NULL, NULL, '', date('now', '+18 days')),
+    ('clinic_demo_3', 'Margalla Ortho Care', 'margalla-ortho', 'Dr. Kamran Aziz', 'kamran@margallaortho.demo', '051-2288334', 'F-10 Markaz', 'Islamabad', 'Growth', 'monthly', 'hold', '#1D4ED8', '', 0, NULL, NULL, NULL, '', date('now', '-3 days'))`,
+    `UPDATE clinics SET slug = 'al-noor-family' WHERE id = 'clinic_demo_2' AND (slug IS NULL OR slug = '')`,
+    `UPDATE clinics SET slug = 'margalla-ortho' WHERE id = 'clinic_demo_3' AND (slug IS NULL OR slug = '')`,
 
-  `UPDATE settings SET
-    slug = 'shifa-care',
-    plan = 'Pro',
-    whatsapp_number = CASE WHEN whatsapp_number = '' THEN '923004411220' ELSE whatsapp_number END,
-    tagline = CASE WHEN tagline = '' THEN 'Multi-specialty outpatient care with instant online token booking.' ELSE tagline END,
-    about = CASE WHEN about = '' THEN 'Shifa Care Medical Center serves families across Gulberg III and central Lahore with FCPS-qualified specialists in General Medicine, Pediatrics, Cardiology, and Dermatology. Book your consultation online with live token tracking and transparent PKR fees.' ELSE about END,
-    maps_url = CASE WHEN maps_url = '' THEN 'https://maps.google.com/?q=Gulberg+III+Main+Boulevard+Lahore' ELSE maps_url END,
-    cover_image_url = CASE WHEN cover_image_url = '' THEN '/src/assets/images/clinic_auth_interior_1798117795408.jpg' ELSE cover_image_url END,
-    gallery_json = CASE WHEN gallery_json = '[]' OR gallery_json = '' THEN '${SHIFA_GALLERY_JSON.replace(/'/g, "''")}' ELSE gallery_json END,
-    faqs_json = CASE WHEN faqs_json = '[]' OR faqs_json = '' THEN '${SHIFA_FAQS_JSON.replace(/'/g, "''")}' ELSE faqs_json END,
-    reviews_json = CASE WHEN reviews_json = '[]' OR reviews_json = '' THEN '${SHIFA_REVIEWS_JSON.replace(/'/g, "''")}' ELSE reviews_json END,
-    advance_threshold = CASE WHEN advance_threshold IS NULL OR advance_threshold <= 0 THEN 5000 ELSE advance_threshold END,
-    advance_percent = CASE WHEN advance_percent IS NULL OR advance_percent <= 0 THEN 5 ELSE advance_percent END,
-    advance_payment_details = CASE WHEN advance_payment_details = '' THEN 'Bank Transfer: Meezan Bank · Acct 0214-0105992211 (Title: Shifa Care Medical Center)\nJazzCash: 0300-4411220 (Imran Qadir)\nEasyPaisa: 0345-4411220 (Imran Qadir)' ELSE advance_payment_details END,
-    website_enabled = 1
-  WHERE clinic_id = 'clinic_demo_1'`,
+    // UPSERT settings for platform + shifa-care
+    `INSERT INTO settings (
+      clinic_id, clinic_name, slug, logo_initials, owner_name, email, phone, whatsapp_number, address, city, plan, primary_color,
+      open_time, close_time, working_days, default_consultation_fee, follow_up_fee,
+      emergency_fee, tax_percent, receipt_footer, registration_no, tagline, about, maps_url, cover_image_url,
+      gallery_json, faqs_json, reviews_json, website_enabled, custom_domain, guidance_video_title,
+      advance_threshold, advance_percent, advance_payment_details
+    ) VALUES
+    (
+      'platform', 'MediSaaS Platform HQ', 'platform', 'MS', 'Platform Owner', 'platform@medisaas.demo', '0300-0000000', '923000000000',
+      'Gulberg III', 'Lahore', 'Pro', '#0F766E', '09:00', '21:00',
+      '["Mon","Tue","Wed","Thu","Fri","Sat"]', 2000, 1000, 3500, 0,
+      'MediSaaS Clinic Management Platform', 'PLATFORM', '', '', '', '', '[]', '[]', '[]', 0, '', 'Getting Started with MediSaaS',
+      5000, 5, ''
+    ),
+    (
+      'clinic_demo_1', 'Shifa Care Medical Center', 'shifa-care', 'SC', 'Imran Qadir', 'super@medisaas.demo', '042-35781920', '923004411220',
+      '24-B Gulberg III, Main Boulevard', 'Lahore', 'Pro', '#0F766E', '09:00', '21:00',
+      '["Mon","Tue","Wed","Thu","Fri","Sat"]', 2000, 1000, 3500, 0,
+      'Thank you for visiting Shifa Care. Please bring this receipt on your next follow-up visit within 7 days.',
+      'PHC-LHR-88412',
+      'Multi-specialty outpatient care with instant online token booking.',
+      'Shifa Care Medical Center serves families across Gulberg III and central Lahore with FCPS-qualified specialists in General Medicine, Pediatrics, Cardiology, and Dermatology. Book your consultation online with live token tracking and transparent PKR fees.',
+      'https://maps.google.com/?q=Gulberg+III+Main+Boulevard+Lahore',
+      '/src/assets/images/clinic_auth_interior_1798117795408.jpg',
+      '${esc(SHIFA_GALLERY_JSON)}',
+      '${esc(SHIFA_FAQS_JSON)}',
+      '${esc(SHIFA_REVIEWS_JSON)}',
+      1, 'shifacare.pk', 'Shifa Care Quick Staff Orientation',
+      5000, 5,
+      'Bank Transfer: Meezan Bank · Acct 0214-0105992211 (Title: Shifa Care Medical Center)\nJazzCash: 0300-4411220 (Imran Qadir)\nEasyPaisa: 0345-4411220 (Imran Qadir)'
+    )
+    ON CONFLICT(clinic_id) DO UPDATE SET
+      clinic_name = excluded.clinic_name,
+      slug = excluded.slug,
+      plan = excluded.plan,
+      whatsapp_number = CASE WHEN settings.whatsapp_number = '' THEN excluded.whatsapp_number ELSE settings.whatsapp_number END,
+      tagline = CASE WHEN settings.tagline = '' THEN excluded.tagline ELSE settings.tagline END,
+      about = CASE WHEN settings.about = '' THEN excluded.about ELSE settings.about END,
+      maps_url = CASE WHEN settings.maps_url = '' THEN excluded.maps_url ELSE settings.maps_url END,
+      cover_image_url = CASE WHEN settings.cover_image_url = '' THEN excluded.cover_image_url ELSE settings.cover_image_url END,
+      gallery_json = CASE WHEN settings.gallery_json = '[]' OR settings.gallery_json = '' THEN excluded.gallery_json ELSE settings.gallery_json END,
+      faqs_json = CASE WHEN settings.faqs_json = '[]' OR settings.faqs_json = '' THEN excluded.faqs_json ELSE settings.faqs_json END,
+      reviews_json = CASE WHEN settings.reviews_json = '[]' OR settings.reviews_json = '' THEN excluded.reviews_json ELSE settings.reviews_json END,
+      advance_threshold = CASE WHEN settings.advance_threshold IS NULL OR settings.advance_threshold <= 0 THEN 5000 ELSE settings.advance_threshold END,
+      advance_percent = CASE WHEN settings.advance_percent IS NULL OR settings.advance_percent <= 0 THEN 5 ELSE settings.advance_percent END,
+      advance_payment_details = CASE WHEN settings.advance_payment_details = '' THEN excluded.advance_payment_details ELSE settings.advance_payment_details END,
+      website_enabled = excluded.website_enabled,
+      updated_at = datetime('now')`,
 
-  `INSERT OR IGNORE INTO services (id, clinic_id, name, description, price_pkr, duration_min, active, sort_order) VALUES
-  ('srv_1', 'clinic_demo_1', 'General Physician OPD', 'Fever, diabetes, hypertension, thyroid, and routine adult checkups.', 2000, 15, 1, 1),
-  ('srv_2', 'clinic_demo_1', 'Pediatrics & Child Care', 'Newborn checkups, vaccinations, growth monitoring, and seasonal illness.', 2500, 20, 1, 2),
-  ('srv_3', 'clinic_demo_1', 'Cardiology & 12-Lead ECG', 'Heart evaluation, blood pressure management, and in-clinic ECG.', 3500, 25, 1, 3),
-  ('srv_4', 'clinic_demo_1', 'Dermatology & Skin Care', 'Acne, eczema, hair loss, allergy testing, and minor skin procedures.', 3000, 20, 1, 4),
-  ('srv_5', 'clinic_demo_1', 'Lab Sample Collection', 'HbA1c, CBC, lipid profile, thyroid panel, and fasting glucose.', 1200, 10, 1, 5),
-  ('srv_6', 'clinic_demo_1', 'Emergency & IV Stabilization', 'Priority walk-in triage, nebulization, dressing, and IV drip.', 3500, 30, 1, 6),
-  ('srv_7', 'clinic_demo_1', 'Executive Cardiac Echo & Full Checkup', 'Complete echocardiography, lipid panel, HbA1c, and specialist cardiac consultation.', 6500, 45, 1, 7)`,
+    `INSERT OR IGNORE INTO settings (
+      clinic_id, clinic_name, slug, logo_initials, owner_name, email, phone, whatsapp_number, address, city, plan, primary_color,
+      open_time, close_time, working_days, default_consultation_fee, follow_up_fee,
+      emergency_fee, tax_percent, receipt_footer, registration_no, tagline, about, maps_url, cover_image_url,
+      gallery_json, faqs_json, reviews_json, website_enabled, custom_domain, guidance_video_title
+    ) VALUES
+    (
+      'clinic_demo_2', 'Al-Noor Family Clinic', 'al-noor-family', 'AN', 'Dr. Adeel Siddiqui', 'adeel@alnoor.demo', '021-34561122', '923001122334',
+      'Block 10, Gulshan-e-Iqbal', 'Karachi', 'Starter', '#0369A1', '10:00', '22:00',
+      '["Mon","Tue","Wed","Thu","Fri","Sat"]', 1500, 800, 2500, 0,
+      'Thank you for visiting Al-Noor Family Clinic.', 'SHCC-KHI-44109',
+      'Trusted family healthcare in Gulshan-e-Iqbal.', '', '', '', '[]', '[]', '[]', 0, '', 'Getting Started with MediSaaS'
+    ),
+    (
+      'clinic_demo_3', 'Margalla Ortho Care', 'margalla-ortho', 'MO', 'Dr. Kamran Aziz', 'kamran@margallaortho.demo', '051-2288334', '923335566778',
+      'F-10 Markaz', 'Islamabad', 'Growth', '#1D4ED8', '09:00', '20:00',
+      '["Mon","Tue","Wed","Thu","Fri","Sat"]', 3000, 1500, 4500, 0,
+      'Thank you for visiting Margalla Ortho Care.', 'IHRA-ISB-55210',
+      'Orthopedic & joint care clinic in F-10 Markaz.', '', '', '', '[]', '[]', '[]', 0, '', 'Getting Started with MediSaaS'
+    )`,
 
-  `INSERT OR IGNORE INTO doctors (id, clinic_id, name, specialty, qualification, bio, fee, room, phone, email, days, start_time, end_time, avatar_url, available, show_on_website, max_tokens_per_day) VALUES
-  ('doc_1', 'clinic_demo_1', 'Dr. Tariq Khan', 'General Physician', 'MBBS, FCPS (Medicine)', '14+ years managing diabetes, hypertension, thyroid disorders, and preventive adult medicine.', 2000, 'Room 101', '0300-4411220', 'doctor@medisaas.demo', '["Mon","Tue","Wed","Thu","Fri","Sat"]', '09:00', '14:00', '/src/assets/images/doctor_tariq_portrait_1798117795678.jpg', 1, 1, 30),
-  ('doc_2', 'clinic_demo_1', 'Dr. Hira Khan', 'Pediatrician', 'MBBS, FCPS (Pediatrics)', 'Dedicated child specialist focused on pediatric asthma, immunization, and family nutrition.', 2500, 'Room 102', '0321-8899114', 'hira.khan@medisaas.demo', '["Mon","Tue","Wed","Thu","Fri"]', '10:00', '16:00', '/src/assets/images/doctor_ayesha_portrait_1798117796094.jpg', 1, 1, 25),
-  ('doc_3', 'clinic_demo_1', 'Dr. Usman Farooq', 'Cardiologist', 'MBBS, MD (Cardiology)', 'Senior consultant cardiologist experienced in ECG interpretation, chest pain triage, and heart risk control.', 3500, 'Room 201', '0333-5544229', 'usman.farooq@medisaas.demo', '["Mon","Wed","Fri","Sat"]', '15:00', '20:00', '/src/assets/images/doctor_usman_portrait_1798117796397.jpg', 1, 1, 20),
-  ('doc_4', 'clinic_demo_1', 'Dr. Sana Qureshi', 'Dermatologist', 'MBBS, FCPS (Dermatology)', 'Board-certified dermatologist treating acne, eczema, pigmentation, and clinical hair restoration.', 3000, 'Room 202', '0345-6677881', 'sana.qureshi@medisaas.demo', '["Tue","Thu","Sat"]', '11:00', '17:00', '/src/assets/images/doctor_hina_portrait_1798117795066.jpg', 1, 1, 22)`,
+    // UPSERT 4 Shifa Care doctors BEFORE users so usr_doctor links doc_1 cleanly
+    `INSERT INTO doctors (id, clinic_id, name, specialty, qualification, bio, fee, room, phone, email, days, start_time, end_time, avatar_url, available, show_on_website, max_tokens_per_day) VALUES
+    ('doc_1', 'clinic_demo_1', 'Dr. Tariq Khan', 'General Physician', 'MBBS, FCPS (Medicine)', '14+ years managing diabetes, hypertension, thyroid disorders, and preventive adult medicine.', 2000, 'Room 101', '0300-4411220', 'doctor@medisaas.demo', '["Mon","Tue","Wed","Thu","Fri","Sat"]', '09:00', '14:00', '/src/assets/images/doctor_tariq_portrait_1798117795678.jpg', 1, 1, 30),
+    ('doc_2', 'clinic_demo_1', 'Dr. Hira Khan', 'Pediatrician', 'MBBS, FCPS (Pediatrics)', 'Dedicated child specialist focused on pediatric asthma, immunization, and family nutrition.', 2500, 'Room 102', '0321-8899114', 'hira.khan@medisaas.demo', '["Mon","Tue","Wed","Thu","Fri"]', '10:00', '16:00', '/src/assets/images/doctor_ayesha_portrait_1798117796094.jpg', 1, 1, 25),
+    ('doc_3', 'clinic_demo_1', 'Dr. Usman Farooq', 'Cardiologist', 'MBBS, MD (Cardiology)', 'Senior consultant cardiologist experienced in ECG interpretation, chest pain triage, and heart risk control.', 3500, 'Room 201', '0333-5544229', 'usman.farooq@medisaas.demo', '["Mon","Wed","Fri","Sat"]', '15:00', '20:00', '/src/assets/images/doctor_usman_portrait_1798117796397.jpg', 1, 1, 20),
+    ('doc_4', 'clinic_demo_1', 'Dr. Sana Qureshi', 'Dermatologist', 'MBBS, FCPS (Dermatology)', 'Board-certified dermatologist treating acne, eczema, pigmentation, and clinical hair restoration.', 3000, 'Room 202', '0345-6677881', 'sana.qureshi@medisaas.demo', '["Tue","Thu","Sat"]', '11:00', '17:00', '/src/assets/images/doctor_hina_portrait_1798117795066.jpg', 1, 1, 22)
+    ON CONFLICT(id) DO UPDATE SET
+      clinic_id = excluded.clinic_id,
+      name = excluded.name,
+      specialty = excluded.specialty,
+      qualification = excluded.qualification,
+      bio = excluded.bio,
+      fee = excluded.fee,
+      room = excluded.room,
+      phone = excluded.phone,
+      email = excluded.email,
+      days = excluded.days,
+      start_time = excluded.start_time,
+      end_time = excluded.end_time,
+      avatar_url = excluded.avatar_url,
+      available = 1,
+      show_on_website = 1,
+      max_tokens_per_day = excluded.max_tokens_per_day`,
 
-  `UPDATE doctors SET avatar_url = '/src/assets/images/doctor_tariq_portrait_1798117795678.jpg', bio = CASE WHEN bio = '' THEN '14+ years managing diabetes, hypertension, thyroid disorders, and preventive adult medicine.' ELSE bio END, show_on_website = 1 WHERE id = 'doc_1'`,
-  `UPDATE doctors SET avatar_url = '/src/assets/images/doctor_ayesha_portrait_1798117796094.jpg', bio = CASE WHEN bio = '' THEN 'Dedicated child specialist focused on pediatric asthma, immunization, and family nutrition.' ELSE bio END, show_on_website = 1 WHERE id = 'doc_2'`,
-  `UPDATE doctors SET avatar_url = '/src/assets/images/doctor_usman_portrait_1798117796397.jpg', bio = CASE WHEN bio = '' THEN 'Senior consultant cardiologist experienced in ECG interpretation, chest pain triage, and heart risk control.' ELSE bio END, show_on_website = 1 WHERE id = 'doc_3'`,
-  `UPDATE doctors SET avatar_url = '/src/assets/images/doctor_hina_portrait_1798117795066.jpg', bio = CASE WHEN bio = '' THEN 'Board-certified dermatologist treating acne, eczema, pigmentation, and clinical hair restoration.' ELSE bio END, show_on_website = 1 WHERE id = 'doc_4'`,
+    // UPSERT 7 Shifa Care services
+    `INSERT INTO services (id, clinic_id, name, description, price_pkr, duration_min, active, sort_order) VALUES
+    ('srv_1', 'clinic_demo_1', 'General Physician OPD', 'Fever, diabetes, hypertension, thyroid, and routine adult checkups.', 2000, 15, 1, 1),
+    ('srv_2', 'clinic_demo_1', 'Pediatrics & Child Care', 'Newborn checkups, vaccinations, growth monitoring, and seasonal illness.', 2500, 20, 1, 2),
+    ('srv_3', 'clinic_demo_1', 'Cardiology & 12-Lead ECG', 'Heart evaluation, blood pressure management, and in-clinic ECG.', 3500, 25, 1, 3),
+    ('srv_4', 'clinic_demo_1', 'Dermatology & Skin Care', 'Acne, eczema, hair loss, allergy testing, and minor skin procedures.', 3000, 20, 1, 4),
+    ('srv_5', 'clinic_demo_1', 'Lab Sample Collection', 'HbA1c, CBC, lipid profile, thyroid panel, and fasting glucose.', 1200, 10, 1, 5),
+    ('srv_6', 'clinic_demo_1', 'Emergency & IV Stabilization', 'Priority walk-in triage, nebulization, dressing, and IV drip.', 3500, 30, 1, 6),
+    ('srv_7', 'clinic_demo_1', 'Executive Cardiac Echo & Full Checkup', 'Complete echocardiography, lipid panel, HbA1c, and specialist cardiac consultation.', 6500, 45, 1, 7)
+    ON CONFLICT(id) DO UPDATE SET
+      clinic_id = excluded.clinic_id,
+      name = excluded.name,
+      description = excluded.description,
+      price_pkr = excluded.price_pkr,
+      duration_min = excluded.duration_min,
+      active = 1,
+      sort_order = excluded.sort_order`,
 
-  `INSERT OR IGNORE INTO users (id, clinic_id, name, username, email, password_hash, role, doctor_id, must_change_password, guidance_seen, active) VALUES
-  ('usr_platform', 'platform', 'Platform Admin', 'platform.admin', 'platform@medisaas.demo', 'pbkdf2$100000$423d26691c9a3345bf48649022823daa$2047fe8a9aeaf56bc1eeb7c646e52f0558eca78671f5c39bbeba68ddbe623b35', 'platform_admin', NULL, 0, 1, 1),
-  ('usr_super', 'clinic_demo_1', 'Imran Qadir (Owner)', 'imran.owner', 'super@medisaas.demo', 'pbkdf2$100000$e5bed047be763bb5735bda2b166d9f16$98ff926bdb6611792a0c4ab20b8b66838d26c3f2b90b431c9df81e75e52dbe75', 'super_admin', NULL, 0, 1, 1),
-  ('usr_first', 'clinic_demo_1', 'New Clinic Owner (Demo)', 'shifa.temp', 'first@medisaas.demo', 'pbkdf2$100000$202626224da76176af371275980b39f7$58bd3b3f740707b9b54bebb43f05414e10e1e21075287820c602fdcf37c621e9', 'super_admin', NULL, 1, 0, 1),
-  ('usr_admin', 'clinic_demo_1', 'Imran Qadir', 'admin.shifa', 'admin@medisaas.demo', 'pbkdf2$100000$42218f0edcf52d50233a23f9dbe18b76$63fb07fe7229e492b52d92a8bf775c9ea11af8224a9008d7d88622aa6cfb9093', 'admin', NULL, 0, 1, 1),
-  ('usr_doctor', 'clinic_demo_1', 'Dr. Tariq Khan', 'dr.tariq', 'doctor@medisaas.demo', 'pbkdf2$100000$551b79546a8ed04ac8e63317b5a80982$38e1b32e1e20e09f6650fe2cf73739ef3235213c49d7dff39b9945fbef23a189', 'doctor', 'doc_1', 0, 1, 1),
-  ('usr_reception', 'clinic_demo_1', 'Amna Rasheed', 'amna.desk', 'reception@medisaas.demo', 'pbkdf2$100000$2fd43dc32d235d9bfddac9ef677ae266$0a129d03860fa3885a8fd5be8d261449da7dbfcb2648898887a1ba755dea5c39', 'receptionist', NULL, 0, 0, 1)`,
+    // Remove any stale duplicate rows claiming reserved @medisaas.demo emails, then UPSERT all 6 demo users with verified PBKDF2 hashes
+    `DELETE FROM users
+     WHERE lower(email) IN (
+       'platform@medisaas.demo', 'super@medisaas.demo', 'first@medisaas.demo',
+       'admin@medisaas.demo', 'doctor@medisaas.demo', 'reception@medisaas.demo'
+     )
+     AND id NOT IN ('usr_platform', 'usr_super', 'usr_first', 'usr_admin', 'usr_doctor', 'usr_reception')`,
 
-  `INSERT OR IGNORE INTO subscription_requests (
-    id, reference_no, clinic_name, owner_name, email, phone, city, plan, billing_cycle,
-    amount_pkr, payment_method, transaction_id, notes, status, reviewed_by, reviewed_at, created_clinic_id, created_at
-  ) VALUES
-  (
-    'req_demo_1', 'REQ-2026-1001', 'Rehman Heart & Medical Clinic', 'Dr. Salman Rehman',
-    'salman@rehmanclinic.pk', '0300-7744112', 'Rawalpindi', 'Pro', 'monthly',
-    15000, 'Bank Transfer', 'HBL-88492014', 'Monthly Pro plan with External website connect.', 'Pending', NULL, NULL, NULL, datetime('now')
-  ),
-  (
-    'req_demo_2', 'REQ-2026-1002', 'City Care Poly Clinic', 'Faisal Mahmood',
-    'faisal@citycare.pk', '0321-5519820', 'Faisalabad', 'Growth', 'monthly',
-    6999, 'JazzCash', 'JC-29104488', 'JazzCash transfer completed from 0301-5519820.', 'Pending', NULL, NULL, NULL, datetime('now', '-1 days')
-  ),
-  (
-    'req_demo_3', 'REQ-2026-1000', 'Al-Noor Family Clinic', 'Dr. Adeel Siddiqui',
-    'adeel@alnoor.demo', '021-34561122', 'Karachi', 'Starter', 'monthly',
-    2999, 'EasyPaisa', 'EP-66120983', 'Approved & provisioned Starter portal.', 'Approved', 'Platform Admin', datetime('now', '-24 days'), 'clinic_demo_2', datetime('now', '-25 days')
-  ),
-  (
-    'req_demo_4', 'REQ-2026-0999', 'Indus Valley Health', 'Tariq Mahmood',
-    'tariq@indusvalley.pk', '0333-4499110', 'Multan', 'Growth', 'monthly',
-    6999, 'Bank Transfer', 'MEZ-00019283', 'Payment slip amount did not match Growth plan.', 'Rejected', 'Platform Admin', datetime('now', '-12 days'), NULL, datetime('now', '-13 days')
-  )`,
+    `INSERT INTO users (id, clinic_id, name, username, email, password_hash, role, doctor_id, must_change_password, guidance_seen, active) VALUES
+    ('usr_platform', 'platform', 'Platform Admin', 'platform.admin', 'platform@medisaas.demo', 'pbkdf2$100000$423d26691c9a3345bf48649022823daa$2047fe8a9aeaf56bc1eeb7c646e52f0558eca78671f5c39bbeba68ddbe623b35', 'platform_admin', NULL, 0, 1, 1),
+    ('usr_super', 'clinic_demo_1', 'Imran Qadir (Owner)', 'imran.owner', 'super@medisaas.demo', 'pbkdf2$100000$e5bed047be763bb5735bda2b166d9f16$98ff926bdb6611792a0c4ab20b8b66838d26c3f2b90b431c9df81e75e52dbe75', 'super_admin', NULL, 0, 1, 1),
+    ('usr_first', 'clinic_demo_1', 'New Clinic Owner (Demo)', 'shifa.temp', 'first@medisaas.demo', 'pbkdf2$100000$202626224da76176af371275980b39f7$58bd3b3f740707b9b54bebb43f05414e10e1e21075287820c602fdcf37c621e9', 'super_admin', NULL, 1, 0, 1),
+    ('usr_admin', 'clinic_demo_1', 'Imran Qadir', 'admin.shifa', 'admin@medisaas.demo', 'pbkdf2$100000$42218f0edcf52d50233a23f9dbe18b76$63fb07fe7229e492b52d92a8bf775c9ea11af8224a9008d7d88622aa6cfb9093', 'admin', NULL, 0, 1, 1),
+    ('usr_doctor', 'clinic_demo_1', 'Dr. Tariq Khan', 'dr.tariq', 'doctor@medisaas.demo', 'pbkdf2$100000$551b79546a8ed04ac8e63317b5a80982$38e1b32e1e20e09f6650fe2cf73739ef3235213c49d7dff39b9945fbef23a189', 'doctor', 'doc_1', 0, 1, 1),
+    ('usr_reception', 'clinic_demo_1', 'Amna Rasheed', 'amna.desk', 'reception@medisaas.demo', 'pbkdf2$100000$2fd43dc32d235d9bfddac9ef677ae266$0a129d03860fa3885a8fd5be8d261449da7dbfcb2648898887a1ba755dea5c39', 'receptionist', NULL, 0, 0, 1)
+    ON CONFLICT(id) DO UPDATE SET
+      clinic_id = excluded.clinic_id,
+      name = excluded.name,
+      username = excluded.username,
+      email = excluded.email,
+      password_hash = excluded.password_hash,
+      role = excluded.role,
+      doctor_id = excluded.doctor_id,
+      must_change_password = excluded.must_change_password,
+      guidance_seen = excluded.guidance_seen,
+      active = 1`,
 
-  `INSERT OR IGNORE INTO staff (id, clinic_id, name, email, phone, role, shift, joined_date, active, doctor_id) VALUES
-  ('stf_0', 'clinic_demo_1', 'Imran Qadir (Owner)', 'super@medisaas.demo', '0300-1122334', 'super_admin', '09:00 AM – 06:00 PM', '2024-01-01', 1, NULL),
-  ('stf_1', 'clinic_demo_1', 'Imran Qadir', 'admin@medisaas.demo', '0300-1122334', 'admin', '09:00 AM – 06:00 PM', '2024-01-15', 1, NULL),
-  ('stf_2', 'clinic_demo_1', 'Dr. Tariq Khan', 'doctor@medisaas.demo', '0300-4411220', 'doctor', '09:00 AM – 02:00 PM', '2024-02-01', 1, 'doc_1'),
-  ('stf_3', 'clinic_demo_1', 'Dr. Hira Khan', 'hira.khan@medisaas.demo', '0321-8899114', 'doctor', '10:00 AM – 04:00 PM', '2024-03-10', 1, 'doc_2'),
-  ('stf_4', 'clinic_demo_1', 'Dr. Usman Farooq', 'usman.farooq@medisaas.demo', '0333-5544229', 'doctor', '03:00 PM – 08:00 PM', '2024-05-05', 1, 'doc_3'),
-  ('stf_5', 'clinic_demo_1', 'Dr. Sana Qureshi', 'sana.qureshi@medisaas.demo', '0345-6677881', 'doctor', '11:00 AM – 05:00 PM', '2024-08-20', 1, 'doc_4'),
-  ('stf_6', 'clinic_demo_1', 'Amna Rasheed', 'reception@medisaas.demo', '0322-9900441', 'receptionist', '08:30 AM – 04:30 PM', '2024-02-12', 1, NULL),
-  ('stf_7', 'clinic_demo_1', 'Rabia Bano', 'rabia.nurse@medisaas.demo', '0301-7766554', 'nurse', '09:00 AM – 05:00 PM', '2024-04-01', 1, NULL)`,
+    // Protect demo subscription_requests unique reference numbers then upsert 4 demo orders
+    `UPDATE subscription_requests
+     SET reference_no = reference_no || '-DUP-' || substr(id, 1, 4)
+     WHERE reference_no IN ('REQ-2026-1001', 'REQ-2026-1002', 'REQ-2026-1000', 'REQ-2026-0999')
+       AND id NOT IN ('req_demo_1', 'req_demo_2', 'req_demo_3', 'req_demo_4')`,
 
-  `INSERT OR IGNORE INTO patients (id, clinic_id, mrn, name, age, gender, phone, cnic, blood_group, city, allergies, chronic_conditions, created_at, last_visit) VALUES
-  ('pat_1', 'clinic_demo_1', 'MR-2401', 'Muhammad Bilal Ahmed', 42, 'Male', '0301-4529811', '35202-4812930-1', 'B+', 'Lahore', 'Penicillin', 'Type 2 Diabetes, Hypertension', date('now', '-30 days'), date('now')),
-  ('pat_2', 'clinic_demo_1', 'MR-2402', 'Ayesha Siddiqui', 29, 'Female', '0322-7741023', '35201-9921044-8', 'O+', 'Lahore', 'None', 'Migraine', date('now', '-22 days'), date('now')),
-  ('pat_3', 'clinic_demo_1', 'MR-2403', 'Hamza Raza', 6, 'Male', '0334-1190822', '', 'A+', 'Islamabad', 'Dust', 'Mild Asthma', date('now', '-18 days'), date('now')),
-  ('pat_4', 'clinic_demo_1', 'MR-2404', 'Fatima Noor', 54, 'Female', '0300-8832190', '42101-6653219-4', 'AB+', 'Karachi', 'Sulfa drugs', 'Ischemic Heart Disease', date('now', '-40 days'), date('now')),
-  ('pat_5', 'clinic_demo_1', 'MR-2405', 'Kamran Malik', 37, 'Male', '0345-9081234', '33100-7483920-5', 'A-', 'Faisalabad', 'Aspirin', 'Gastritis', date('now', '-14 days'), date('now')),
-  ('pat_6', 'clinic_demo_1', 'MR-2406', 'Sadia Mehmood', 34, 'Female', '0302-6612398', '35202-3318290-6', 'B+', 'Lahore', 'None', 'Hypothyroidism', date('now', '-12 days'), date('now'))`,
+    `INSERT INTO subscription_requests (
+      id, reference_no, clinic_name, owner_name, email, phone, city, plan, billing_cycle,
+      amount_pkr, payment_method, transaction_id, notes, status, reviewed_by, reviewed_at, created_clinic_id, created_at
+    ) VALUES
+    (
+      'req_demo_1', 'REQ-2026-1001', 'Rehman Heart & Medical Clinic', 'Dr. Salman Rehman',
+      'salman@rehmanclinic.pk', '0300-7744112', 'Rawalpindi', 'Pro', 'monthly',
+      15000, 'Bank Transfer', 'HBL-88492014', 'Demo order: Monthly Pro plan with External website connect.', 'Pending', NULL, NULL, NULL, datetime('now')
+    ),
+    (
+      'req_demo_2', 'REQ-2026-1002', 'City Care Poly Clinic', 'Faisal Mahmood',
+      'faisal@citycare.pk', '0321-5519820', 'Faisalabad', 'Growth', 'monthly',
+      6999, 'JazzCash', 'JC-29104488', 'Demo order: JazzCash transfer completed from 0301-5519820.', 'Pending', NULL, NULL, NULL, datetime('now', '-1 days')
+    ),
+    (
+      'req_demo_3', 'REQ-2026-1000', 'Al-Noor Family Clinic', 'Dr. Adeel Siddiqui',
+      'adeel@alnoor.demo', '021-34561122', 'Karachi', 'Starter', 'monthly',
+      2999, 'EasyPaisa', 'EP-66120983', 'Demo order: Approved & provisioned Starter portal.', 'Approved', 'Platform Admin', datetime('now', '-24 days'), 'clinic_demo_2', datetime('now', '-25 days')
+    ),
+    (
+      'req_demo_4', 'REQ-2026-0999', 'Indus Valley Health', 'Tariq Mahmood',
+      'tariq@indusvalley.pk', '0333-4499110', 'Multan', 'Growth', 'monthly',
+      6999, 'Bank Transfer', 'MEZ-00019283', 'Demo order: Payment slip amount did not match Growth plan.', 'Rejected', 'Platform Admin', datetime('now', '-12 days'), NULL, datetime('now', '-13 days')
+    )
+    ON CONFLICT(id) DO UPDATE SET
+      reference_no = excluded.reference_no,
+      clinic_name = excluded.clinic_name,
+      owner_name = excluded.owner_name,
+      email = excluded.email,
+      phone = excluded.phone,
+      city = excluded.city,
+      plan = excluded.plan,
+      billing_cycle = 'monthly',
+      amount_pkr = excluded.amount_pkr,
+      payment_method = excluded.payment_method,
+      transaction_id = excluded.transaction_id,
+      notes = excluded.notes,
+      status = excluded.status`,
 
-  `INSERT OR IGNORE INTO appointments (
-    id, clinic_id, patient_id, patient_name, doctor_id, doctor_name, date, time, reason, token_number, status, source,
-    services_json, bill_total, advance_required, advance_amount, payment_status, advance_payment_method, transaction_id,
-    advance_screenshot_key, advance_screenshot_name, advance_screenshot_type, advance_verified_by, advance_verified_at, advance_reject_reason, created_at
-  ) VALUES
-  ('apt_1', 'clinic_demo_1', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', date('now'), '09:15', 'Diabetes & BP follow-up', 1, 'Completed', 'desk', '[]', 2000, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', date('now')),
-  ('apt_2', 'clinic_demo_1', 'pat_5', 'Kamran Malik', 'doc_1', 'Dr. Tariq Khan', date('now'), '09:45', 'Persistent acidity & nausea', 2, 'In Consultation', 'desk', '[]', 2000, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', date('now')),
-  ('apt_3', 'clinic_demo_1', 'pat_6', 'Sadia Mehmood', 'doc_1', 'Dr. Tariq Khan', date('now'), '10:15', 'Thyroid lab review', 3, 'Waiting', 'website_ai', '[]', 2000, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', date('now')),
-  ('apt_4', 'clinic_demo_1', 'pat_3', 'Hamza Raza', 'doc_2', 'Dr. Hira Khan', date('now'), '10:30', 'Wheezing & cough', 1, 'Waiting', 'website_ai', '[]', 2500, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', date('now')),
-  ('apt_5', 'clinic_demo_1', 'pat_4', 'Fatima Noor', 'doc_3', 'Dr. Usman Farooq', date('now'), '15:15', 'ECG review', 1, 'Waiting', 'desk', '[]', 3500, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', date('now')),
-  ('apt_adv_pending', 'clinic_demo_1', 'pat_2', 'Ayesha Siddiqui', 'doc_3', 'Dr. Usman Farooq', date('now'), '16:00', 'Executive Cardiac Echo & Full Checkup', 2, 'Waiting', 'website_ai', '[{"id":"srv_7","name":"Executive Cardiac Echo & Full Checkup","pricePkr":6500}]', 10000, 1, 500, 'advance_pending_verification', 'Bank Transfer', 'HBL-77441122', 'demo:apt_adv_pending', 'hbl-advance-500.svg', 'image/svg+xml', NULL, NULL, '', date('now')),
-  ('apt_adv_verified', 'clinic_demo_1', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', date('now'), '11:00', 'Executive Cardiac Echo & Full Checkup', 4, 'Waiting', 'website', '[{"id":"srv_7","name":"Executive Cardiac Echo & Full Checkup","pricePkr":6500}]', 8500, 1, 425, 'advance_verified', 'JazzCash', 'JC-55889911', 'demo:apt_adv_verified', 'jazzcash-advance-425.svg', 'image/svg+xml', 'Amna Rasheed', date('now'), '', date('now'))`,
+    // UPSERT staff
+    `INSERT INTO staff (id, clinic_id, name, email, phone, role, shift, joined_date, active, doctor_id) VALUES
+    ('stf_0', 'clinic_demo_1', 'Imran Qadir (Owner)', 'super@medisaas.demo', '0300-1122334', 'super_admin', '09:00 AM – 06:00 PM', '2024-01-01', 1, NULL),
+    ('stf_1', 'clinic_demo_1', 'Imran Qadir', 'admin@medisaas.demo', '0300-1122334', 'admin', '09:00 AM – 06:00 PM', '2024-01-15', 1, NULL),
+    ('stf_2', 'clinic_demo_1', 'Dr. Tariq Khan', 'doctor@medisaas.demo', '0300-4411220', 'doctor', '09:00 AM – 02:00 PM', '2024-02-01', 1, 'doc_1'),
+    ('stf_3', 'clinic_demo_1', 'Dr. Hira Khan', 'hira.khan@medisaas.demo', '0321-8899114', 'doctor', '10:00 AM – 04:00 PM', '2024-03-10', 1, 'doc_2'),
+    ('stf_4', 'clinic_demo_1', 'Dr. Usman Farooq', 'usman.farooq@medisaas.demo', '0333-5544229', 'doctor', '03:00 PM – 08:00 PM', '2024-05-05', 1, 'doc_3'),
+    ('stf_5', 'clinic_demo_1', 'Dr. Sana Qureshi', 'sana.qureshi@medisaas.demo', '0345-6677881', 'doctor', '11:00 AM – 05:00 PM', '2024-08-20', 1, 'doc_4'),
+    ('stf_6', 'clinic_demo_1', 'Amna Rasheed', 'reception@medisaas.demo', '0322-9900441', 'receptionist', '08:30 AM – 04:30 PM', '2024-02-12', 1, NULL),
+    ('stf_7', 'clinic_demo_1', 'Rabia Bano', 'rabia.nurse@medisaas.demo', '0301-7766554', 'nurse', '09:00 AM – 05:00 PM', '2024-04-01', 1, NULL)
+    ON CONFLICT(id) DO UPDATE SET
+      clinic_id = excluded.clinic_id,
+      name = excluded.name,
+      email = excluded.email,
+      phone = excluded.phone,
+      role = excluded.role,
+      shift = excluded.shift,
+      joined_date = excluded.joined_date,
+      active = 1,
+      doctor_id = excluded.doctor_id`,
 
-  `INSERT OR IGNORE INTO prescriptions (id, clinic_id, patient_id, doctor_id, doctor_name, date, diagnosis, notes, items_json) VALUES
-  ('rx_1', 'clinic_demo_1', 'pat_1', 'doc_1', 'Dr. Tariq Khan', date('now'), 'Type 2 Diabetes Mellitus', 'Repeat HbA1c in 3 months.', '[{"medicine":"Tab. Glucophage 500mg","dosage":"1-0-1","duration":"30 days","instructions":"After meals"}]'),
-  ('rx_2', 'clinic_demo_1', 'pat_3', 'doc_2', 'Dr. Hira Khan', date('now'), 'Mild Pediatric Asthma', 'Avoid cold drinks and dust.', '[{"medicine":"Ventolin Inhaler 100mcg","dosage":"2 puffs SOS","duration":"As needed","instructions":"Use with spacer"}]')`,
+    // Protect demo patient MRNs in clinic_demo_1, then UPSERT 6 labelled demo patients
+    `UPDATE patients
+     SET mrn = mrn || '-DUP-' || substr(id, 1, 4)
+     WHERE clinic_id = 'clinic_demo_1'
+       AND mrn IN ('MR-2401', 'MR-2402', 'MR-2403', 'MR-2404', 'MR-2405', 'MR-2406')
+       AND id NOT IN ('pat_1', 'pat_2', 'pat_3', 'pat_4', 'pat_5', 'pat_6')`,
 
-  `INSERT OR IGNORE INTO bills (id, clinic_id, receipt_no, patient_id, patient_name, doctor_id, doctor_name, date, discount, tax_percent, tax_amount, total_amount, paid_amount, appointment_id, advance_paid, status, payment_method, notes) VALUES
-  ('bill_1', 'clinic_demo_1', 'MS-2026-1041', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', date('now'), 200, 0, 0, 4600, 4600, NULL, 0, 'Paid', 'Cash', ''),
-  ('bill_2', 'clinic_demo_1', 'MS-2026-1042', 'pat_5', 'Kamran Malik', 'doc_1', 'Dr. Tariq Khan', date('now'), 0, 0, 0, 3200, 1500, NULL, 0, 'Partial', 'JazzCash', ''),
-  ('bill_3', 'clinic_demo_1', 'MS-2026-1043', 'pat_4', 'Fatima Noor', 'doc_3', 'Dr. Usman Farooq', date('now'), 0, 0, 0, 6700, 0, NULL, 0, 'Pending', 'Cash', ''),
-  ('bill_adv_1', 'clinic_demo_1', 'MS-2026-1044', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', date('now'), 0, 0, 0, 8500, 425, 'apt_adv_verified', 425, 'Partial', 'JazzCash', '5% online booking advance verified (Txn JC-55889911)')`,
+    `INSERT INTO patients (id, clinic_id, mrn, name, age, gender, phone, cnic, blood_group, city, allergies, chronic_conditions, created_at, last_visit) VALUES
+    ('pat_1', 'clinic_demo_1', 'MR-2401', 'Muhammad Bilal Ahmed', 42, 'Male', '0301-4529811', '35202-4812930-1', 'B+', 'Lahore', 'Penicillin', 'Type 2 Diabetes, Hypertension (Demo)', date('${today}', '-30 days'), '${today}'),
+    ('pat_2', 'clinic_demo_1', 'MR-2402', 'Ayesha Siddiqui', 29, 'Female', '0322-7741023', '35201-9921044-8', 'O+', 'Lahore', 'None', 'Migraine (Demo)', date('${today}', '-22 days'), '${today}'),
+    ('pat_3', 'clinic_demo_1', 'MR-2403', 'Hamza Raza', 6, 'Male', '0334-1190822', '', 'A+', 'Islamabad', 'Dust', 'Mild Asthma (Demo)', date('${today}', '-18 days'), '${today}'),
+    ('pat_4', 'clinic_demo_1', 'MR-2404', 'Fatima Noor', 54, 'Female', '0300-8832190', '42101-6653219-4', 'AB+', 'Karachi', 'Sulfa drugs', 'Ischemic Heart Disease (Demo)', date('${today}', '-40 days'), '${today}'),
+    ('pat_5', 'clinic_demo_1', 'MR-2405', 'Kamran Malik', 37, 'Male', '0345-9081234', '33100-7483920-5', 'A-', 'Faisalabad', 'Aspirin', 'Gastritis (Demo)', date('${today}', '-14 days'), '${today}'),
+    ('pat_6', 'clinic_demo_1', 'MR-2406', 'Sadia Mehmood', 34, 'Female', '0302-6612398', '35202-3318290-6', 'B+', 'Lahore', 'None', 'Hypothyroidism (Demo)', date('${today}', '-12 days'), '${today}')
+    ON CONFLICT(id) DO UPDATE SET
+      clinic_id = excluded.clinic_id,
+      mrn = excluded.mrn,
+      name = excluded.name,
+      age = excluded.age,
+      gender = excluded.gender,
+      phone = excluded.phone,
+      cnic = excluded.cnic,
+      blood_group = excluded.blood_group,
+      city = excluded.city,
+      allergies = excluded.allergies,
+      chronic_conditions = excluded.chronic_conditions,
+      last_visit = excluded.last_visit`,
 
-  `INSERT OR IGNORE INTO bill_items (id, clinic_id, bill_id, category, description, qty, unit_price) VALUES
-  ('bi_1', 'clinic_demo_1', 'bill_1', 'Consultation', 'Follow-up Consultation', 1, 2000),
-  ('bi_2', 'clinic_demo_1', 'bill_1', 'Lab', 'HbA1c & Fasting Glucose', 1, 2800),
-  ('bi_3', 'clinic_demo_1', 'bill_2', 'Consultation', 'General Consultation', 1, 2000),
-  ('bi_4', 'clinic_demo_1', 'bill_2', 'Procedure', 'IV Drip & Antiemetic', 1, 1200),
-  ('bi_5', 'clinic_demo_1', 'bill_3', 'Consultation', 'Cardiology Consultation', 1, 3500),
-  ('bi_6', 'clinic_demo_1', 'bill_3', 'Lab', '12-Lead ECG & Lipid Profile', 1, 3200),
-  ('bi_adv_1', 'clinic_demo_1', 'bill_adv_1', 'Consultation', 'Dr. Tariq Khan Consultation', 1, 2000),
-  ('bi_adv_2', 'clinic_demo_1', 'bill_adv_1', 'Procedure', 'Executive Cardiac Echo & Full Checkup', 1, 6500)`,
+    // UPSERT 7 demo appointments (Asia/Karachi today, labelled Demo)
+    `INSERT INTO appointments (
+      id, clinic_id, patient_id, patient_name, doctor_id, doctor_name, date, time, reason, token_number, status, source,
+      services_json, bill_total, advance_required, advance_amount, payment_status, advance_payment_method, transaction_id,
+      advance_screenshot_key, advance_screenshot_name, advance_screenshot_type, advance_verified_by, advance_verified_at, advance_reject_reason, created_at
+    ) VALUES
+    ('apt_1', 'clinic_demo_1', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', '${today}', '09:15', 'Diabetes & BP follow-up (Demo)', 1, 'Completed', 'desk', '[]', 2000, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', '${today}'),
+    ('apt_2', 'clinic_demo_1', 'pat_5', 'Kamran Malik', 'doc_1', 'Dr. Tariq Khan', '${today}', '09:45', 'Persistent acidity & nausea (Demo)', 2, 'In Consultation', 'desk', '[]', 2000, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', '${today}'),
+    ('apt_3', 'clinic_demo_1', 'pat_6', 'Sadia Mehmood', 'doc_1', 'Dr. Tariq Khan', '${today}', '10:15', 'Thyroid lab review (Demo)', 3, 'Waiting', 'website_ai', '[]', 2000, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', '${today}'),
+    ('apt_4', 'clinic_demo_1', 'pat_3', 'Hamza Raza', 'doc_2', 'Dr. Hira Khan', '${today}', '10:30', 'Wheezing & cough (Demo)', 1, 'Waiting', 'website_ai', '[]', 2500, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', '${today}'),
+    ('apt_5', 'clinic_demo_1', 'pat_4', 'Fatima Noor', 'doc_3', 'Dr. Usman Farooq', '${today}', '15:15', 'ECG review (Demo)', 1, 'Waiting', 'desk', '[]', 3500, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', '${today}'),
+    ('apt_adv_pending', 'clinic_demo_1', 'pat_2', 'Ayesha Siddiqui', 'doc_3', 'Dr. Usman Farooq', '${today}', '16:00', 'Executive Cardiac Echo & Full Checkup (Demo)', 2, 'Waiting', 'website_ai', '[{"id":"srv_7","name":"Executive Cardiac Echo & Full Checkup","pricePkr":6500}]', 10000, 1, 500, 'advance_pending_verification', 'Bank Transfer', 'HBL-77441122', 'demo:apt_adv_pending', 'hbl-advance-500.svg', 'image/svg+xml', NULL, NULL, '', '${today}'),
+    ('apt_adv_verified', 'clinic_demo_1', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', '${today}', '11:00', 'Executive Cardiac Echo & Full Checkup (Demo)', 4, 'Waiting', 'website', '[{"id":"srv_7","name":"Executive Cardiac Echo & Full Checkup","pricePkr":6500}]', 8500, 1, 425, 'advance_verified', 'JazzCash', 'JC-55889911', 'demo:apt_adv_verified', 'jazzcash-advance-425.svg', 'image/svg+xml', 'Amna Rasheed', '${today}', '', '${today}')
+    ON CONFLICT(id) DO UPDATE SET
+      clinic_id = excluded.clinic_id,
+      patient_id = excluded.patient_id,
+      patient_name = excluded.patient_name,
+      doctor_id = excluded.doctor_id,
+      doctor_name = excluded.doctor_name,
+      date = excluded.date,
+      time = excluded.time,
+      reason = excluded.reason,
+      token_number = excluded.token_number,
+      status = excluded.status,
+      source = excluded.source,
+      services_json = excluded.services_json,
+      bill_total = excluded.bill_total,
+      advance_required = excluded.advance_required,
+      advance_amount = excluded.advance_amount,
+      payment_status = excluded.payment_status`,
 
-  `INSERT OR IGNORE INTO files (id, clinic_id, patient_id, category, title, file_name, content_type, size, r2_key, uploaded_by, created_at) VALUES
-  ('file_demo_1', 'clinic_demo_1', 'pat_1', 'Lab Report', 'HbA1c & Fasting Glucose Report (Demo)', 'hba1c-report-demo.pdf', 'application/pdf', 248320, 'kv:clinics/clinic_demo_1/patients/pat_1/demo-hba1c-report.pdf', 'Dr. Tariq Khan', date('now')),
-  ('file_demo_2', 'clinic_demo_1', 'pat_1', 'Prescription', 'Signed OPD Prescription (Demo)', 'prescription-demo.png', 'image/png', 184320, 'kv:clinics/clinic_demo_1/patients/pat_1/demo-prescription.png', 'Dr. Tariq Khan', date('now', '-6 days')),
-  ('file_demo_3', 'clinic_demo_1', 'pat_1', 'X-Ray-Scan', 'Chest X-Ray PA View (Demo)', 'chest-xray-demo.jpg', 'image/jpeg', 612400, 'kv:clinics/clinic_demo_1/patients/pat_1/demo-chest-xray.jpg', 'Rabia Bano', date('now', '-18 days'))`,
-];
+    // UPSERT demo prescriptions
+    `INSERT INTO prescriptions (id, clinic_id, patient_id, doctor_id, doctor_name, date, diagnosis, notes, items_json) VALUES
+    ('rx_1', 'clinic_demo_1', 'pat_1', 'doc_1', 'Dr. Tariq Khan', '${today}', 'Type 2 Diabetes Mellitus (Demo)', 'Repeat HbA1c in 3 months.', '[{"medicine":"Tab. Glucophage 500mg","dosage":"1-0-1","duration":"30 days","instructions":"After meals"}]'),
+    ('rx_2', 'clinic_demo_1', 'pat_3', 'doc_2', 'Dr. Hira Khan', '${today}', 'Mild Pediatric Asthma (Demo)', 'Avoid cold drinks and dust.', '[{"medicine":"Ventolin Inhaler 100mcg","dosage":"2 puffs SOS","duration":"As needed","instructions":"Use with spacer"}]')
+    ON CONFLICT(id) DO UPDATE SET
+      clinic_id = excluded.clinic_id,
+      patient_id = excluded.patient_id,
+      doctor_id = excluded.doctor_id,
+      doctor_name = excluded.doctor_name,
+      date = excluded.date,
+      diagnosis = excluded.diagnosis,
+      notes = excluded.notes,
+      items_json = excluded.items_json`,
+
+    // Protect demo receipt numbers in clinic_demo_1, then UPSERT 4 labelled demo bills + 8 items
+    `UPDATE bills
+     SET receipt_no = receipt_no || '-DUP-' || substr(id, 1, 4)
+     WHERE clinic_id = 'clinic_demo_1'
+       AND receipt_no IN ('MS-2026-1041', 'MS-2026-1042', 'MS-2026-1043', 'MS-2026-1044')
+       AND id NOT IN ('bill_1', 'bill_2', 'bill_3', 'bill_adv_1')`,
+
+    `INSERT INTO bills (id, clinic_id, receipt_no, patient_id, patient_name, doctor_id, doctor_name, date, discount, tax_percent, tax_amount, total_amount, paid_amount, appointment_id, advance_paid, status, payment_method, notes) VALUES
+    ('bill_1', 'clinic_demo_1', 'MS-2026-1041', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', '${today}', 200, 0, 0, 4600, 4600, NULL, 0, 'Paid', 'Cash', 'Demo seed receipt'),
+    ('bill_2', 'clinic_demo_1', 'MS-2026-1042', 'pat_5', 'Kamran Malik', 'doc_1', 'Dr. Tariq Khan', '${today}', 0, 0, 0, 3200, 1500, NULL, 0, 'Partial', 'JazzCash', 'Demo seed receipt'),
+    ('bill_3', 'clinic_demo_1', 'MS-2026-1043', 'pat_4', 'Fatima Noor', 'doc_3', 'Dr. Usman Farooq', '${today}', 0, 0, 0, 6700, 0, NULL, 0, 'Pending', 'Cash', 'Demo seed receipt'),
+    ('bill_adv_1', 'clinic_demo_1', 'MS-2026-1044', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', '${today}', 0, 0, 0, 8500, 425, 'apt_adv_verified', 425, 'Partial', 'JazzCash', 'Demo seed: 5% online booking advance verified (Txn JC-55889911)')
+    ON CONFLICT(id) DO UPDATE SET
+      clinic_id = excluded.clinic_id,
+      receipt_no = excluded.receipt_no,
+      patient_id = excluded.patient_id,
+      patient_name = excluded.patient_name,
+      doctor_id = excluded.doctor_id,
+      doctor_name = excluded.doctor_name,
+      date = excluded.date,
+      discount = excluded.discount,
+      tax_percent = excluded.tax_percent,
+      tax_amount = excluded.tax_amount,
+      total_amount = excluded.total_amount,
+      paid_amount = excluded.paid_amount,
+      appointment_id = excluded.appointment_id,
+      advance_paid = excluded.advance_paid,
+      status = excluded.status,
+      payment_method = excluded.payment_method,
+      notes = excluded.notes`,
+
+    `INSERT INTO bill_items (id, clinic_id, bill_id, category, description, qty, unit_price) VALUES
+    ('bi_1', 'clinic_demo_1', 'bill_1', 'Consultation', 'Follow-up Consultation', 1, 2000),
+    ('bi_2', 'clinic_demo_1', 'bill_1', 'Lab', 'HbA1c & Fasting Glucose', 1, 2800),
+    ('bi_3', 'clinic_demo_1', 'bill_2', 'Consultation', 'General Consultation', 1, 2000),
+    ('bi_4', 'clinic_demo_1', 'bill_2', 'Procedure', 'IV Drip & Antiemetic', 1, 1200),
+    ('bi_5', 'clinic_demo_1', 'bill_3', 'Consultation', 'Cardiology Consultation', 1, 3500),
+    ('bi_6', 'clinic_demo_1', 'bill_3', 'Lab', '12-Lead ECG & Lipid Profile', 1, 3200),
+    ('bi_adv_1', 'clinic_demo_1', 'bill_adv_1', 'Consultation', 'Dr. Tariq Khan Consultation', 1, 2000),
+    ('bi_adv_2', 'clinic_demo_1', 'bill_adv_1', 'Procedure', 'Executive Cardiac Echo & Full Checkup', 1, 6500)
+    ON CONFLICT(id) DO UPDATE SET
+      clinic_id = excluded.clinic_id,
+      bill_id = excluded.bill_id,
+      category = excluded.category,
+      description = excluded.description,
+      qty = excluded.qty,
+      unit_price = excluded.unit_price`,
+
+    `INSERT INTO files (id, clinic_id, patient_id, category, title, file_name, content_type, size, r2_key, uploaded_by, created_at) VALUES
+    ('file_demo_1', 'clinic_demo_1', 'pat_1', 'Lab Report', 'HbA1c & Fasting Glucose Report (Demo)', 'hba1c-report-demo.pdf', 'application/pdf', 248320, 'kv:clinics/clinic_demo_1/patients/pat_1/demo-hba1c-report.pdf', 'Dr. Tariq Khan', '${today}'),
+    ('file_demo_2', 'clinic_demo_1', 'pat_1', 'Prescription', 'Signed OPD Prescription (Demo)', 'prescription-demo.png', 'image/png', 184320, 'kv:clinics/clinic_demo_1/patients/pat_1/demo-prescription.png', 'Dr. Tariq Khan', date('${today}', '-6 days')),
+    ('file_demo_3', 'clinic_demo_1', 'pat_1', 'X-Ray-Scan', 'Chest X-Ray PA View (Demo)', 'chest-xray-demo.jpg', 'image/jpeg', 612400, 'kv:clinics/clinic_demo_1/patients/pat_1/demo-chest-xray.jpg', 'Rabia Bano', date('${today}', '-18 days'))
+    ON CONFLICT(id) DO UPDATE SET
+      clinic_id = excluded.clinic_id,
+      patient_id = excluded.patient_id,
+      category = excluded.category,
+      title = excluded.title,
+      file_name = excluded.file_name,
+      content_type = excluded.content_type,
+      size = excluded.size,
+      r2_key = excluded.r2_key,
+      uploaded_by = excluded.uploaded_by`,
+  ];
+}
 
 export interface DatabaseCountsDto {
   clinics: number;
@@ -682,15 +896,16 @@ export interface DatabaseCountsDto {
 }
 
 export async function getAccurateCounts(db: D1Database): Promise<DatabaseCountsDto> {
+  const activeClinicSubquery = "SELECT id FROM clinics WHERE id != 'platform' AND COALESCE(status, 'active') != 'removed'";
   const [clinics, users, patients, appointments, bills, orders, doctors, services] = await Promise.all([
-    db.prepare("SELECT COUNT(*) AS c FROM clinics WHERE id != 'platform' AND status != 'removed'").first<{ c: number }>(),
-    db.prepare("SELECT COUNT(*) AS c FROM users WHERE clinic_id != 'platform'").first<{ c: number }>(),
-    db.prepare("SELECT COUNT(*) AS c FROM patients WHERE clinic_id IN (SELECT id FROM clinics WHERE id != 'platform' AND status != 'removed')").first<{ c: number }>(),
-    db.prepare("SELECT COUNT(*) AS c FROM appointments WHERE clinic_id IN (SELECT id FROM clinics WHERE id != 'platform' AND status != 'removed')").first<{ c: number }>(),
-    db.prepare("SELECT COUNT(*) AS c FROM bills WHERE clinic_id IN (SELECT id FROM clinics WHERE id != 'platform' AND status != 'removed')").first<{ c: number }>(),
+    db.prepare("SELECT COUNT(*) AS c FROM clinics WHERE id != 'platform' AND COALESCE(status, 'active') != 'removed'").first<{ c: number }>(),
+    db.prepare(`SELECT COUNT(*) AS c FROM users WHERE clinic_id != 'platform' AND COALESCE(active, 1) = 1 AND clinic_id IN (${activeClinicSubquery})`).first<{ c: number }>(),
+    db.prepare(`SELECT COUNT(*) AS c FROM patients WHERE clinic_id IN (${activeClinicSubquery})`).first<{ c: number }>(),
+    db.prepare(`SELECT COUNT(*) AS c FROM appointments WHERE clinic_id IN (${activeClinicSubquery})`).first<{ c: number }>(),
+    db.prepare(`SELECT COUNT(*) AS c FROM bills WHERE clinic_id IN (${activeClinicSubquery})`).first<{ c: number }>(),
     db.prepare('SELECT COUNT(*) AS c FROM subscription_requests').first<{ c: number }>(),
-    db.prepare("SELECT COUNT(*) AS c FROM doctors WHERE clinic_id IN (SELECT id FROM clinics WHERE id != 'platform' AND status != 'removed')").first<{ c: number }>(),
-    db.prepare("SELECT COUNT(*) AS c FROM services WHERE clinic_id IN (SELECT id FROM clinics WHERE id != 'platform' AND status != 'removed')").first<{ c: number }>(),
+    db.prepare(`SELECT COUNT(*) AS c FROM doctors WHERE clinic_id IN (${activeClinicSubquery})`).first<{ c: number }>(),
+    db.prepare(`SELECT COUNT(*) AS c FROM services WHERE clinic_id IN (${activeClinicSubquery})`).first<{ c: number }>(),
   ]);
 
   return {
@@ -726,7 +941,8 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
     await ensureColumns(env.DB);
     await env.DB.batch(SCHEMA_INDEXES.map((sql) => env.DB.prepare(sql)));
     await env.DB.batch(PLAN_UPSERTS.map((sql) => env.DB.prepare(sql)));
-    await env.DB.batch(SEED_STATEMENTS.map((sql) => env.DB.prepare(sql)));
+    const seedStatements = buildSeedStatements(todayISO());
+    await env.DB.batch(seedStatements.map((sql) => env.DB.prepare(sql)));
 
     const [{ results }, counts] = await Promise.all([
       env.DB.prepare(
