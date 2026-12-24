@@ -634,19 +634,19 @@
       <div class="specs-card">
         <div class="spec-row">
           <span>Video Output</span>
-          <span class="spec-val">1280 × 720 (720p HD)</span>
+          <span class="spec-val">1280 × 720 (5 FPS)</span>
         </div>
         <div class="spec-row">
-          <span>Target Length</span>
-          <span class="spec-val">~3.5 – 4.5 Minutes</span>
+          <span>Frame Capture</span>
+          <span class="spec-val">Scale 0.45 · ~1200ms</span>
         </div>
         <div class="spec-row">
           <span>Codec</span>
-          <span class="spec-val" id="spec-codec">VP9 / Opus</span>
+          <span class="spec-val" id="spec-codec">VP9 / Opus (5 FPS)</span>
         </div>
         <div class="spec-row">
           <span>Voiceover TTS</span>
-          <span class="spec-val" id="spec-voice">StreamElements Brian (CORS)</span>
+          <span class="spec-val" id="spec-voice">StreamElements Brian</span>
         </div>
       </div>
     </aside>
@@ -890,7 +890,8 @@
     let isRunning = false;
     let currentSegmentIndex = 0;
     let tourStartTime = 0;
-    let timerInterval = null;
+    let lastTimerUpdate = 0;
+    let lastStageRenderTime = 0;
 
     let mediaRecorder = null;
     let recordedChunks = [];
@@ -899,7 +900,14 @@
     let audioCtx = null;
     let audioDest = null;
     let activeAudioSource = null;
-    let captureInterval = null;
+
+    // Frame capture control
+    let isCapturingFrame = false;
+    let captureTimeoutId = null;
+
+    // Sequential Audio Preload Cache
+    const audioCache = new Map();
+    let preloadingIndex = -1;
 
     const iframe = document.getElementById('tour-iframe');
     const stageStage = document.getElementById('stage-stage');
@@ -947,9 +955,66 @@
       }
     }
 
-    // Play Voiceover with StreamElements Brian TTS (CORS) or Web Speech API Fallback
-    async function playVoiceover(text) {
+    // Preload next TTS segment sequentially in background (never all at once)
+    async function preloadSegmentAudio(index) {
+      if (index < 0 || index >= TOUR_SEGMENTS.length) return;
+      if (audioCache.has(index) || preloadingIndex === index) return;
+
+      preloadingIndex = index;
+      try {
+        initAudio();
+        const seg = TOUR_SEGMENTS[index];
+        const encodedText = encodeURIComponent(seg.text);
+        const ttsUrl = `https://api.streamelements.com/kappa/v2/speech?voice=Brian&text=${encodedText}`;
+        const res = await fetch(ttsUrl, { mode: 'cors' });
+        if (res.ok) {
+          const arrayBuf = await res.arrayBuffer();
+          if (audioCtx) {
+            const audioBuf = await audioCtx.decodeAudioData(arrayBuf);
+            audioCache.set(index, audioBuf);
+          }
+        }
+      } catch (e) {
+        // Fallback handles audio on play
+      } finally {
+        preloadingIndex = -1;
+      }
+    }
+
+    // Play Voiceover using cached buffer or on-demand fetch + queue next preload
+    async function playVoiceover(index, text) {
       initAudio();
+
+      // Trigger sequential background preload for the subsequent segment
+      if (index + 1 < TOUR_SEGMENTS.length) {
+        preloadSegmentAudio(index + 1);
+      }
+
+      // Check if already in cache
+      if (audioCache.has(index)) {
+        try {
+          const audioBuf = audioCache.get(index);
+          const source = audioCtx.createBufferSource();
+          source.buffer = audioBuf;
+          source.connect(audioDest);
+          source.connect(audioCtx.destination);
+          activeAudioSource = source;
+          document.getElementById('spec-voice').textContent = 'StreamElements Brian (Cached)';
+
+          return new Promise((resolve) => {
+            let resolved = false;
+            source.onended = () => {
+              if (!resolved) {
+                resolved = true;
+                resolve();
+              }
+            };
+            source.start();
+          });
+        } catch (err) {
+          console.warn('Cached audio playback notice:', err);
+        }
+      }
 
       const encodedText = encodeURIComponent(text);
       const ttsUrl = `https://api.streamelements.com/kappa/v2/speech?voice=Brian&text=${encodedText}`;
@@ -959,11 +1024,10 @@
         if (!res.ok) throw new Error('StreamElements TTS status ' + res.status);
         const arrayBuf = await res.arrayBuffer();
         const audioBuf = await audioCtx.decodeAudioData(arrayBuf);
+        audioCache.set(index, audioBuf);
 
         const source = audioCtx.createBufferSource();
         source.buffer = audioBuf;
-
-        // Connect to both WebAudio Destination (recorded into WebM) and hardware speakers (audible live)
         source.connect(audioDest);
         source.connect(audioCtx.destination);
         activeAudioSource = source;
@@ -990,7 +1054,6 @@
     // Fallback: Web Speech API while piping soft harmonic tone to WebAudio destination
     function fallbackSpeechSynthesis(text) {
       return new Promise((resolve) => {
-        // Feed ambient harmonic tone to recorder so audio stream is always populated
         const estSec = Math.max(3, Math.round(text.split(' ').length / 2.5));
         feedSyntheticAudioBed(estSec);
 
@@ -1001,7 +1064,6 @@
           utter.pitch = 1.0;
           utter.lang = 'en-US';
 
-          // Prefer natural English voice
           const voices = window.speechSynthesis.getVoices();
           const enVoice = voices.find(v => v.lang.startsWith('en') && (v.name.includes('Natural') || v.name.includes('Google') || v.name.includes('David') || v.name.includes('Daniel')));
           if (enVoice) utter.voice = enVoice;
@@ -1015,14 +1077,13 @@
       });
     }
 
-    // Gentle synthetic tone to keep audio track active during fallback
     function feedSyntheticAudioBed(seconds) {
       if (!audioCtx || !audioDest) return;
       try {
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(220, audioCtx.currentTime); // A3 soft note
+        osc.frequency.setValueAtTime(220, audioCtx.currentTime);
         gain.gain.setValueAtTime(0.015, audioCtx.currentTime);
         gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + seconds);
         osc.connect(gain);
@@ -1033,27 +1094,51 @@
     }
 
     // ==========================================
-    // Frame Rendering & Canvas Capture
+    // Optimized Frame Capture (Scale 0.45, 1200ms setTimeout chain)
     // ==========================================
-    async function captureIframeSnap() {
+    async function captureIframeFrameLoop() {
+      if (!isRunning) return;
+
+      // Skip frame if previous still rendering
+      if (isCapturingFrame) {
+        captureTimeoutId = setTimeout(captureIframeFrameLoop, 300);
+        return;
+      }
+
+      isCapturingFrame = true;
       try {
         const doc = iframe.contentDocument || iframe.contentWindow?.document;
         if (doc && doc.body && window.html2canvas) {
+          // Viewport dimensions only
+          const vpWidth = iframe.clientWidth || 1280;
+          const vpHeight = iframe.clientHeight || 580;
+
           const snap = await window.html2canvas(doc.body, {
-            width: 1280,
-            height: 580,
-            windowWidth: 1280,
-            windowHeight: 580,
-            scale: 1,
+            scale: 0.45, // High-performance downscale
+            width: vpWidth,
+            height: vpHeight,
+            windowWidth: vpWidth,
+            windowHeight: vpHeight,
             logging: false,
             useCORS: true,
             allowTaint: true,
-            imageTimeout: 1200,
+            imageTimeout: 1500,
+            ignoreElements: (el) => {
+              if (!el || !el.tagName) return false;
+              const tag = el.tagName.toUpperCase();
+              return tag === 'IFRAME' || tag === 'VIDEO' || tag === 'CANVAS' || tag === 'IMG';
+            }
           });
           lastSnapCanvas = snap;
         }
       } catch (err) {
-        // Keep previous good frame
+        // Retain previous good frame
+      } finally {
+        isCapturingFrame = false;
+        if (isRunning) {
+          // Next frame at most every 1200ms AFTER previous capture completes
+          captureTimeoutId = setTimeout(captureIframeFrameLoop, 1200);
+        }
       }
     }
 
@@ -1102,7 +1187,7 @@
 
       // 3. Iframe App Snapshot (48 to 628)
       if (lastSnapCanvas) {
-        recCtx.drawImage(lastSnapCanvas, 0, 0, 1280, 580, 0, 48, 1280, 580);
+        recCtx.drawImage(lastSnapCanvas, 0, 0, lastSnapCanvas.width, lastSnapCanvas.height, 0, 48, 1280, 580);
       } else {
         recCtx.fillStyle = '#0f172a';
         recCtx.fillRect(0, 48, 1280, 580);
@@ -1152,11 +1237,23 @@
       recCtx.font = '600 17px -apple-system, sans-serif';
       const activeText = TOUR_SEGMENTS[currentSegmentIndex]?.text || '';
       wrapText(recCtx, activeText, 32, 678, 1216, 22, 2);
-
-      // Continuous loop
-      requestAnimationFrame(renderStageToRecordingCanvas);
     }
-    requestAnimationFrame(renderStageToRecordingCanvas);
+
+    // Throttled rAF stage render loop (max 10 FPS to save CPU) + throttled timer
+    function renderStageLoop(now) {
+      if (now - lastStageRenderTime >= 100) {
+        lastStageRenderTime = now;
+        renderStageToRecordingCanvas();
+      }
+
+      if (isRunning && now - lastTimerUpdate >= 500) {
+        lastTimerUpdate = now;
+        updateTimerThrottled();
+      }
+
+      requestAnimationFrame(renderStageLoop);
+    }
+    requestAnimationFrame(renderStageLoop);
 
     function wrapText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
       const words = text.split(' ');
@@ -1172,7 +1269,6 @@
           y += lineHeight;
           linesDrawn++;
           if (linesDrawn >= maxLines - 1 && n < words.length - 1) {
-            // Add ellipsis to final line
             line += '...';
             break;
           }
@@ -1198,13 +1294,17 @@
       document.getElementById('btn-download-video').disabled = true;
       document.getElementById('rec-dot').classList.add('recording');
       document.getElementById('stage-rec-dot').classList.add('recording');
-      document.getElementById('tour-status').textContent = 'Recording Tour...';
+      document.getElementById('tour-status').textContent = 'Starting Tour...';
 
       tourStartTime = Date.now();
-      timerInterval = setInterval(updateTimer, 1000);
+      lastTimerUpdate = 0;
 
-      // Setup MediaRecorder
-      const videoStream = recCanvas.captureStream(10);
+      // Start preloading segment 0 and 1
+      preloadSegmentAudio(0);
+      preloadSegmentAudio(1);
+
+      // Setup MediaRecorder with canvas captureStream(5)
+      const videoStream = recCanvas.captureStream(5);
       const combinedStream = new MediaStream([
         ...videoStream.getVideoTracks(),
         ...audioDest.stream.getAudioTracks()
@@ -1217,11 +1317,11 @@
         'video/webm'
       ];
       let chosenMime = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m)) || 'video/webm';
-      document.getElementById('spec-codec').textContent = chosenMime.split(';')[0];
+      document.getElementById('spec-codec').textContent = `${chosenMime.split(';')[0]} (5 FPS)`;
 
       mediaRecorder = new MediaRecorder(combinedStream, {
         mimeType: chosenMime,
-        videoBitsPerSecond: 2500000
+        videoBitsPerSecond: 1800000
       });
 
       mediaRecorder.ondataavailable = (e) => {
@@ -1239,8 +1339,9 @@
 
       mediaRecorder.start(1000);
 
-      // Start snapshot interval (~380ms)
-      captureInterval = setInterval(captureIframeSnap, 380);
+      // Start setTimeout chain for frame capture
+      isCapturingFrame = false;
+      captureTimeoutId = setTimeout(captureIframeFrameLoop, 600);
 
       // Run segments sequentially
       await runSegmentLoop();
@@ -1251,10 +1352,11 @@
         const seg = TOUR_SEGMENTS[currentSegmentIndex];
         renderSegmentList();
 
-        // Update UI
+        // Visible status updates on each segment transition
         document.getElementById('stage-step-pill').textContent = `Segment ${currentSegmentIndex + 1} / ${TOUR_SEGMENTS.length}`;
         document.getElementById('caption-text').textContent = seg.text;
         document.getElementById('caption-progress').style.width = `${((currentSegmentIndex + 1) / TOUR_SEGMENTS.length) * 100}%`;
+        document.getElementById('tour-status').textContent = `[${currentSegmentIndex + 1}/15] ${seg.title}`;
 
         // 1. Navigate Iframe
         if (seg.hash) {
@@ -1263,19 +1365,22 @@
 
         // Wait brief settling time
         await sleep(900);
+        if (!isRunning) break;
 
         // 2. Perform segment actions & start audio in parallel
         const doc = iframe.contentDocument || iframe.contentWindow?.document;
         const win = iframe.contentWindow;
 
         const actionPromise = seg.action(doc, win).catch(e => console.warn('Action notice:', e));
-        const audioPromise = playVoiceover(seg.text);
+        const audioPromise = playVoiceover(currentSegmentIndex, seg.text);
 
         // Await audio completion + action completion
         await Promise.all([audioPromise, actionPromise]);
+        if (!isRunning) break;
 
         // Inter-segment pause
         await sleep(800);
+        if (!isRunning) break;
 
         currentSegmentIndex++;
       }
@@ -1289,11 +1394,15 @@
       if (!isRunning) return;
       isRunning = false;
 
-      clearInterval(timerInterval);
-      clearInterval(captureInterval);
+      if (captureTimeoutId) {
+        clearTimeout(captureTimeoutId);
+        captureTimeoutId = null;
+      }
+      isCapturingFrame = false;
 
       if (activeAudioSource) {
         try { activeAudioSource.stop(); } catch(e) {}
+        activeAudioSource = null;
       }
       if ('speechSynthesis' in window) {
         window.speechSynthesis.cancel();
@@ -1303,14 +1412,18 @@
       document.getElementById('btn-stop').disabled = true;
       document.getElementById('rec-dot').classList.remove('recording');
       document.getElementById('stage-rec-dot').classList.remove('recording');
+      document.getElementById('tour-status').textContent = 'Finalizing video...';
 
-      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      if (mediaRecorder && mediaRecorder.state === 'recording') {
         mediaRecorder.stop();
+      } else {
+        document.getElementById('tour-status').textContent = 'Tour Completed';
       }
-      document.getElementById('tour-status').textContent = 'Tour Completed';
     }
 
-    function updateTimer() {
+    // Elapsed timer throttled via rAF
+    function updateTimerThrottled() {
+      if (!isRunning) return;
       const elapsed = Math.floor((Date.now() - tourStartTime) / 1000);
       const m = String(Math.floor(elapsed / 60)).padStart(2, '0');
       const s = String(elapsed % 60).padStart(2, '0');
