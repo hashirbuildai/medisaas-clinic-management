@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { UserPlus, Clock, DoorOpen, Phone } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { UserPlus, Clock, DoorOpen, Phone, Pencil, Upload, Globe } from 'lucide-react';
 import { useStore } from '../store';
+import { Doctor } from '../types';
 import { formatPKR, todayISO } from '../utils';
 import {
   Avatar,
@@ -15,9 +16,13 @@ import {
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export const DoctorsPage: React.FC = () => {
-  const { state, addDoctor, toggleDoctorAvailability } = useStore();
+  const { state, addDoctor, updateDoctor, toggleDoctorAvailability, uploadPublicMedia, showToast } =
+    useStore();
   const today = todayISO();
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingDoc, setEditingDoc] = useState<Doctor | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const [name, setName] = useState('');
   const [specialty, setSpecialty] = useState('');
@@ -29,7 +34,53 @@ export const DoctorsPage: React.FC = () => {
   const [startTime, setStartTime] = useState('10:00');
   const [endTime, setEndTime] = useState('16:00');
   const [selectedDays, setSelectedDays] = useState<string[]>(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
+  const [bio, setBio] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
+  const [showOnWebsite, setShowOnWebsite] = useState(true);
   const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const resetForm = () => {
+    setEditingDoc(null);
+    setName('');
+    setSpecialty('');
+    setQualification('MBBS, FCPS');
+    setFee('2500');
+    setRoom('Room 103');
+    setPhone('');
+    setEmail('');
+    setStartTime('10:00');
+    setEndTime('16:00');
+    setSelectedDays(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
+    setBio('');
+    setAvatarUrl('');
+    setShowOnWebsite(true);
+    setFormError('');
+  };
+
+  const openAddModal = () => {
+    resetForm();
+    setModalOpen(true);
+  };
+
+  const openEditModal = (doc: Doctor) => {
+    setEditingDoc(doc);
+    setName(doc.name);
+    setSpecialty(doc.specialty);
+    setQualification(doc.qualification);
+    setFee(String(doc.fee));
+    setRoom(doc.room);
+    setPhone(doc.phone);
+    setEmail(doc.email);
+    setStartTime(doc.startTime);
+    setEndTime(doc.endTime);
+    setSelectedDays([...doc.days]);
+    setBio(doc.bio || '');
+    setAvatarUrl(doc.avatarUrl || '');
+    setShowOnWebsite(doc.showOnWebsite !== false);
+    setFormError('');
+    setModalOpen(true);
+  };
 
   const toggleDay = (day: string) => {
     setSelectedDays((prev) =>
@@ -37,7 +88,21 @@ export const DoctorsPage: React.FC = () => {
     );
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handlePhotoUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadingPhoto(true);
+    const res = await uploadPublicMedia(file);
+    setUploadingPhoto(false);
+    if (!res.ok || !res.url) {
+      showToast(res.error || 'Could not upload photo.', 'error');
+      return;
+    }
+    setAvatarUrl(res.url);
+    showToast('Doctor photo ready — save to apply');
+    if (photoInputRef.current) photoInputRef.current.value = '';
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
     if (!name.trim() || !specialty.trim() || !phone.trim()) {
@@ -48,7 +113,7 @@ export const DoctorsPage: React.FC = () => {
       setFormError('Select at least one working day.');
       return;
     }
-    addDoctor({
+    const payload = {
       name: name.trim().startsWith('Dr.') ? name.trim() : `Dr. ${name.trim()}`,
       specialty: specialty.trim(),
       qualification: qualification.trim() || 'MBBS',
@@ -59,13 +124,27 @@ export const DoctorsPage: React.FC = () => {
       days: selectedDays,
       startTime,
       endTime,
-      available: true,
-      maxTokensPerDay: 25,
-    });
-    setName('');
-    setSpecialty('');
-    setPhone('');
-    setEmail('');
+      bio: bio.trim(),
+      avatarUrl,
+      showOnWebsite,
+    };
+
+    if (editingDoc) {
+      setSaving(true);
+      const res = await updateDoctor(editingDoc.id, payload);
+      setSaving(false);
+      if (!res.ok) {
+        setFormError(res.error || 'Could not update doctor.');
+        return;
+      }
+    } else {
+      addDoctor({
+        ...payload,
+        available: true,
+        maxTokensPerDay: 25,
+      });
+    }
+    resetForm();
     setModalOpen(false);
   };
 
@@ -75,10 +154,10 @@ export const DoctorsPage: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Doctors & Schedule"
-        description={`${state.doctors.length} specialists · Weekly rotation and today's queues`}
+        description={`${state.doctors.length} specialists · Weekly rotation, public bios, and today's queues`}
         actions={
           canManage ? (
-            <button type="button" onClick={() => setModalOpen(true)} className={btnPrimary}>
+            <button type="button" onClick={openAddModal} className={btnPrimary}>
               <UserPlus className="w-4 h-4" />
               Add Doctor
             </button>
@@ -106,18 +185,34 @@ export const DoctorsPage: React.FC = () => {
                     <div className="text-xs text-slate-500 mt-0.5 truncate">{doc.qualification}</div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => toggleDoctorAvailability(doc.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border whitespace-nowrap cursor-pointer transition-colors ${
-                    doc.available
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                      : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
-                  }`}
-                >
-                  {doc.available ? 'Available' : 'Off duty'}
-                </button>
+                <div className="flex flex-col items-end gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => toggleDoctorAvailability(doc.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border whitespace-nowrap cursor-pointer transition-colors ${
+                      doc.available
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                        : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                    }`}
+                  >
+                    {doc.available ? 'Available' : 'Off duty'}
+                  </button>
+                  {canManage && (
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(doc)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800 cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      Edit profile
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {doc.bio && (
+                <p className="text-xs text-slate-600 leading-relaxed line-clamp-2">{doc.bio}</p>
+              )}
 
               <div className="grid grid-cols-3 gap-3 py-3 border-y border-slate-100 text-xs">
                 <div>
@@ -144,9 +239,16 @@ export const DoctorsPage: React.FC = () => {
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                 <span>Days: <strong className="text-slate-800">{doc.days.join(', ')}</strong></span>
-                <span className="font-mono flex items-center gap-1 text-slate-500">
-                  <Phone className="w-3 h-3" /> {doc.phone}
-                </span>
+                <div className="flex items-center gap-3">
+                  {doc.showOnWebsite !== false && (
+                    <span className="inline-flex items-center gap-1 text-teal-700 font-semibold">
+                      <Globe className="w-3 h-3" /> Public site
+                    </span>
+                  )}
+                  <span className="font-mono flex items-center gap-1 text-slate-500">
+                    <Phone className="w-3 h-3" /> {doc.phone}
+                  </span>
+                </div>
               </div>
 
               {/* Today's Queue Snapshot */}
@@ -231,20 +333,58 @@ export const DoctorsPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Add Doctor Modal */}
+      {/* Add / Edit Doctor Modal */}
       <Modal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title="Add New Doctor"
-        subtitle="Add specialist details, consultation fee, and weekly timing."
+        onClose={() => {
+          setModalOpen(false);
+          resetForm();
+        }}
+        title={editingDoc ? `Edit ${editingDoc.name}` : 'Add New Doctor'}
+        subtitle="Changes sync automatically to your public Pro clinic website."
         size="lg"
       >
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           {formError && (
             <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">
               {formError}
             </div>
           )}
+
+          {/* Photo upload */}
+          <div className="flex items-center gap-4 pb-3 border-b border-slate-100">
+            <Avatar name={name || 'Dr'} src={avatarUrl} size="xl" />
+            <div className="space-y-1.5">
+              <div className="text-sm font-semibold text-slate-900">Doctor Photo (public website)</div>
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={(e) => void handlePhotoUpload(e.target.files?.[0])}
+              />
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={uploadingPhoto}
+                  onClick={() => photoInputRef.current?.click()}
+                  className={btnSecondary}
+                >
+                  <Upload className="w-4 h-4" />
+                  {uploadingPhoto ? 'Uploading...' : avatarUrl ? 'Change Photo' : 'Upload Photo'}
+                </button>
+                {avatarUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setAvatarUrl('')}
+                    className="text-xs font-semibold text-rose-600 cursor-pointer px-2"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
 
           <div className="grid sm:grid-cols-2 gap-4">
             <FormField label="Doctor name" required>
@@ -357,12 +497,39 @@ export const DoctorsPage: React.FC = () => {
             </div>
           </div>
 
+          <FormField label="Public Bio (shown on clinic website)">
+            <textarea
+              rows={3}
+              value={bio}
+              onChange={(e) => setBio(e.target.value)}
+              placeholder="Short summary of experience, conditions treated, and languages..."
+              className={inputClass}
+            />
+          </FormField>
+
+          <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={showOnWebsite}
+              onChange={(e) => setShowOnWebsite(e.target.checked)}
+              className="w-4 h-4 accent-teal-700"
+            />
+            Show this doctor on the public clinic website & AI Booking Assistant
+          </label>
+
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
-            <button type="button" onClick={() => setModalOpen(false)} className={btnSecondary}>
+            <button
+              type="button"
+              onClick={() => {
+                setModalOpen(false);
+                resetForm();
+              }}
+              className={btnSecondary}
+            >
               Cancel
             </button>
-            <button type="submit" className={btnPrimary}>
-              Add Doctor
+            <button type="submit" disabled={saving} className={btnPrimary}>
+              {saving ? 'Saving...' : editingDoc ? 'Save Changes' : 'Add Doctor'}
             </button>
           </div>
         </form>
@@ -370,3 +537,4 @@ export const DoctorsPage: React.FC = () => {
     </div>
   );
 };
+

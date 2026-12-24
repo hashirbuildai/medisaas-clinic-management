@@ -1,8 +1,8 @@
 import React, { useState, useMemo } from 'react';
-import { CalendarPlus, PhoneCall, CalendarClock } from 'lucide-react';
+import { CalendarPlus, PhoneCall, CalendarClock, Sparkles } from 'lucide-react';
 import { useStore } from '../store';
 import { navigate } from '../router';
-import { AppointmentStatus } from '../types';
+import { AppointmentSource, AppointmentStatus } from '../types';
 import { formatShortDate, todayISO } from '../utils';
 import {
   AppointmentStatusBadge,
@@ -22,6 +22,16 @@ const STATUS_FILTERS: ('All' | AppointmentStatus)[] = [
   'Completed',
   'Cancelled',
 ];
+
+function SourceBadge({ source }: { source?: AppointmentSource }) {
+  if (source !== 'website_ai' && source !== 'website') return null;
+  return (
+    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200/80 text-[10px] font-semibold whitespace-nowrap">
+      <Sparkles className="w-2.5 h-2.5" />
+      {source === 'website_ai' ? 'Website / AI' : 'Website'}
+    </span>
+  );
+}
 
 export const AppointmentsPage: React.FC = () => {
   const { state, bookAppointment, updateAppointmentStatus, callNextToken } = useStore();
@@ -198,13 +208,16 @@ export const AppointmentsPage: React.FC = () => {
                         #{apt.tokenNumber}
                       </span>
                       <div className="min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/patient/${apt.patientId}`)}
-                          className="text-base font-bold text-slate-900 truncate block text-left"
-                        >
-                          {apt.patientName}
-                        </button>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/patient/${apt.patientId}`)}
+                            className="text-base font-bold text-slate-900 truncate block text-left"
+                          >
+                            {apt.patientName}
+                          </button>
+                          <SourceBadge source={apt.source} />
+                        </div>
                         <div className="text-xs text-slate-500 mt-0.5 truncate">
                           {apt.doctorName} · {apt.time}
                         </div>
@@ -278,13 +291,16 @@ export const AppointmentsPage: React.FC = () => {
                         </span>
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/patient/${apt.patientId}`)}
-                          className="font-semibold text-slate-900 hover:text-teal-700 cursor-pointer"
-                        >
-                          {apt.patientName}
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/patient/${apt.patientId}`)}
+                            className="font-semibold text-slate-900 hover:text-teal-700 cursor-pointer"
+                          >
+                            {apt.patientName}
+                          </button>
+                          <SourceBadge source={apt.source} />
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-slate-700 whitespace-nowrap">{apt.doctorName}</td>
                       <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap tabular-nums">

@@ -2,6 +2,7 @@ import { PagesFunction } from '../../../_types';
 import {
   cleanStr,
   computeExpiryDate,
+  ensureUniqueClinicSlug,
   errorJson,
   hashPassword,
   isValidHexColor,
@@ -45,13 +46,18 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({ request, en
   const phone = cleanStr(body.phone, 40) || subReq.phone;
   const city = cleanStr(body.city, 60) || subReq.city;
   const plan = ['Starter', 'Growth', 'Pro'].includes(String(body.plan)) ? String(body.plan) : subReq.plan;
-  const billingCycle = subReq.billing_cycle === 'yearly' ? 'yearly' : 'monthly';
+  const billingCycle = 'monthly';
   const primaryColor = isValidHexColor(body.primaryColor) ? String(body.primaryColor).trim() : '#0F766E';
   const rawLogo = typeof body.logoDataUrl === 'string' ? body.logoDataUrl.trim() : '';
   const guidanceVideoUrl = cleanStr(body.guidanceVideoUrl, 500);
+  const customDomain = cleanStr(body.customDomain, 120)
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '');
+  const requestedSlug = cleanStr(body.slug, 60) || clinicName;
   const expiresAt = isValidIsoDate(body.expiresAt)
     ? String(body.expiresAt).trim()
-    : computeExpiryDate(billingCycle);
+    : computeExpiryDate('monthly');
 
   if (!isValidLogoDataUrl(rawLogo)) {
     return errorJson('Logo must be a valid PNG, JPG, or WebP image under 2 MB.', 400);
@@ -80,6 +86,7 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({ request, en
   }
 
   const clinicId = makeId('clinic');
+  const slug = await ensureUniqueClinicSlug(env, requestedSlug);
   const userId = makeId('usr');
   const staffId = makeId('stf');
   const initials =
@@ -93,24 +100,27 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({ request, en
 
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO clinics (id, name, owner_name, email, phone, address, city, plan, billing_cycle, status, primary_color, logo_data_url, expires_at)
-       VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, 'active', ?, ?, ?)`
-    ).bind(clinicId, clinicName, ownerName, email, phone, city, plan, billingCycle, primaryColor, rawLogo, expiresAt),
+      `INSERT INTO clinics (id, name, slug, owner_name, email, phone, address, city, plan, billing_cycle, status, primary_color, logo_data_url, custom_domain, website_enabled, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, 'active', ?, ?, ?, 1, ?)`
+    ).bind(clinicId, clinicName, slug, ownerName, email, phone, city, plan, billingCycle, primaryColor, rawLogo, customDomain, expiresAt),
     env.DB.prepare(
       `INSERT INTO settings (
-         clinic_id, clinic_name, logo_initials, owner_name, email, phone, address, city, plan, primary_color, logo_data_url, guidance_video_url, guidance_video_title
-       ) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`
+         clinic_id, clinic_name, slug, logo_initials, owner_name, email, phone, whatsapp_number, address, city, plan, primary_color, logo_data_url, custom_domain, website_enabled, guidance_video_url, guidance_video_title
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 1, ?, ?)`
     ).bind(
       clinicId,
       clinicName,
+      slug,
       initials,
       ownerName,
       email,
+      phone,
       phone,
       city,
       plan,
       primaryColor,
       rawLogo,
+      customDomain,
       guidanceVideoUrl,
       `${clinicName} — Getting Started Guide`
     ),
@@ -134,6 +144,7 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({ request, en
     clinic: {
       id: clinicId,
       name: clinicName,
+      slug,
       ownerName,
       email,
       phone,
@@ -143,6 +154,8 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({ request, en
       status: 'active',
       primaryColor,
       logoDataUrl: rawLogo,
+      customDomain,
+      websiteEnabled: true,
       guidanceVideoUrl,
       expiresAt,
       superAdminUsername: username,
@@ -155,6 +168,9 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({ request, en
       username,
       email,
       tempPassword,
+      slug,
+      websitePath: `#/clinic/${slug}`,
+      aiBookingPath: `#/clinic/${slug}?book=1`,
     },
   });
 };

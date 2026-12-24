@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
-import { Check, Minus, ArrowRight, MessageCircle } from 'lucide-react';
+import React from 'react';
+import { Check, Minus, ArrowRight, MessageCircle, Sparkles, Globe } from 'lucide-react';
 import { SalesLayout } from '../components/SalesLayout';
-import { BillingCycle } from '../types';
 import { computePlanPrice, formatPKR } from '../utils';
 import { useStore } from '../store';
 import { navigate } from '../router';
@@ -17,13 +16,16 @@ const COMPARISON = [
   { label: 'Staff roles & extra clinic admins', starter: false, growth: true, pro: true },
   { label: 'Custom clinic branding & logo', starter: true, growth: true, pro: true },
   { label: 'Guidance video per clinic', starter: false, growth: true, pro: true },
+  { label: 'Public AI Clinic Website', starter: false, growth: false, pro: true },
+  { label: 'AI Booking Assistant (auto tokens)', starter: false, growth: false, pro: true },
+  { label: 'Live Token Status page', starter: false, growth: false, pro: true },
+  { label: 'Custom Domain ready', starter: false, growth: false, pro: true },
   { label: 'Multi-branch ready', starter: false, growth: false, pro: true },
   { label: 'Priority onboarding & support', starter: false, growth: false, pro: true },
 ];
 
 export const PricingPage: React.FC = () => {
   const { state } = useStore();
-  const [cycle, setCycle] = useState<BillingCycle>('yearly');
   const activePlans = state.plans.filter((p) => p.active);
   const starterPlan = state.plans.find((p) => p.id === 'Starter');
   const growthPlan = state.plans.find((p) => p.id === 'Growth');
@@ -50,63 +52,58 @@ export const PricingPage: React.FC = () => {
               Choose the right plan for your clinic
             </h1>
             <p className="text-slate-600 text-base">
-              Pay manually via Bank Transfer, JazzCash, or EasyPaisa. Upload your screenshot and get activated by our admin team—no card needed.
+              Simple monthly PKR billing. Pay manually via Bank Transfer, JazzCash, or EasyPaisa—no card needed. Pro includes your public AI Clinic Website & Booking Assistant.
             </p>
-
-            <div className="inline-flex items-center p-1 bg-white rounded-xl border border-slate-200 shadow-sm mt-2">
+            <div className="pt-1">
               <button
                 type="button"
-                onClick={() => setCycle('monthly')}
-                className={`px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer min-h-[44px] ${
-                  cycle === 'monthly' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
-                }`}
+                onClick={() => navigate('/clinic/shifa-care')}
+                className="inline-flex items-center gap-2 text-sm font-semibold text-teal-700 hover:text-teal-800 cursor-pointer"
               >
-                Monthly Billing
-              </button>
-              <button
-                type="button"
-                onClick={() => setCycle('yearly')}
-                className={`px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer min-h-[44px] ${
-                  cycle === 'yearly' ? 'bg-teal-700 text-white' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Yearly · 2 Months Free
+                <Globe className="w-4 h-4" />
+                Preview live Pro clinic website (#/clinic/shifa-care)
               </button>
             </div>
           </div>
 
-          <div className={`grid gap-6 mt-12 ${activePlans.length === 1 ? 'max-w-md mx-auto' : activePlans.length === 2 ? 'md:grid-cols-2 max-w-4xl mx-auto' : 'md:grid-cols-3'}`}>
+          <div className={`grid gap-6 mt-10 ${activePlans.length === 1 ? 'max-w-md mx-auto' : activePlans.length === 2 ? 'md:grid-cols-2 max-w-4xl mx-auto' : 'md:grid-cols-3'}`}>
             {activePlans.map((plan) => {
-              const price = computePlanPrice(plan.id, cycle, state.plans);
+              const price = computePlanPrice(plan.id, 'monthly', state.plans);
+              const isPro = plan.id === 'Pro' || plan.tier === 'Pro';
               return (
                 <div
                   key={plan.id}
                   className={`rounded-2xl p-6 sm:p-7 bg-white flex flex-col border ${
                     plan.popular
                       ? 'border-teal-600 ring-2 ring-teal-600/20 shadow-xl'
-                      : 'border-slate-200 shadow-sm'
+                      : isPro
+                        ? 'border-slate-900 shadow-lg'
+                        : 'border-slate-200 shadow-sm'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="font-display text-2xl font-extrabold text-slate-900">{plan.name}</h2>
                     {plan.popular && (
-                      <span className="px-2.5 py-1 rounded-md bg-teal-700 text-white text-[11px] font-bold uppercase">
+                      <span className="px-2.5 py-1 rounded-md bg-teal-700 text-white text-[11px] font-bold uppercase whitespace-nowrap">
                         Most Popular
+                      </span>
+                    )}
+                    {!plan.popular && isPro && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-900 text-teal-300 text-[11px] font-bold uppercase whitespace-nowrap">
+                        <Sparkles className="w-3 h-3" />
+                        AI Website
                       </span>
                     )}
                   </div>
                   <p className="text-sm text-slate-500 mt-1.5">{plan.tagline}</p>
 
                   <div className="mt-6 pb-5 border-b border-slate-100">
-                    <div className="font-mono text-3xl sm:text-4xl font-extrabold text-slate-900">
+                    <div className="font-mono text-3xl sm:text-4xl font-extrabold text-slate-900 tabular-nums">
                       {formatPKR(price)}
-                      <span className="text-sm font-sans font-medium text-slate-500">
-                        /{cycle === 'yearly' ? 'year' : 'month'}
-                      </span>
+                      <span className="text-sm font-sans font-medium text-slate-500">/month</span>
                     </div>
                     <div className="text-xs font-semibold text-teal-700 mt-1.5">
                       {plan.doctorLimit} · {plan.staffLimit}
-                      {cycle === 'yearly' ? ` · ~${formatPKR(Math.round(price / 12))}/mo` : ''}
                     </div>
                   </div>
 
@@ -121,7 +118,7 @@ export const PricingPage: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => navigate(`/checkout?plan=${plan.id}&cycle=${cycle}`)}
+                    onClick={() => navigate(`/checkout?plan=${plan.id}`)}
                     className={`w-full inline-flex items-center justify-center gap-2 py-3.5 rounded-lg font-semibold text-sm cursor-pointer min-h-[48px] transition-colors ${
                       plan.popular
                         ? 'bg-teal-700 hover:bg-teal-800 text-white'

@@ -24,6 +24,8 @@ import { BillingPage } from './pages/BillingPage';
 import { StaffPage } from './pages/StaffPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { ClinicWebsitePage } from './pages/ClinicWebsitePage';
+import { TokenStatusPage } from './pages/TokenStatusPage';
 
 const PUBLIC_SALES_ROUTES = new Set(['/', '/pricing', '/checkout']);
 
@@ -35,10 +37,12 @@ const AppRoutes: React.FC = () => {
 
   const isSalesPage = PUBLIC_SALES_ROUTES.has(route.path);
   const isPlatformAdminRoute = route.path === '/platform-admin';
+  const isPublicClinicRoute =
+    route.path === '/clinic/:slug' || route.path === '/clinic/:slug/token';
   const isAuthPage = route.path === '/login' || route.path === '/signup';
 
   useEffect(() => {
-    if (isSalesPage || isPlatformAdminRoute) return;
+    if (isSalesPage || isPlatformAdminRoute || isPublicClinicRoute) return;
     if (!user && !isAuthPage) {
       navigate('/login');
     } else if (user && isAuthPage) {
@@ -52,7 +56,7 @@ const AppRoutes: React.FC = () => {
     } else if (user && user.role === 'platform_admin' && !isPlatformAdminRoute) {
       navigate('/platform-admin');
     }
-  }, [user, isAuthPage, isSalesPage, isPlatformAdminRoute, route.path]);
+  }, [user, isAuthPage, isSalesPage, isPlatformAdminRoute, isPublicClinicRoute, route.path]);
 
   // Section 1: Public Sales Website
   if (route.path === '/') return <LandingPage />;
@@ -66,6 +70,20 @@ const AppRoutes: React.FC = () => {
     );
   }
   if (isPlatformAdminRoute) return <PlatformAdminPage />;
+  if (route.path === '/clinic/:slug') {
+    return (
+      <ClinicWebsitePage slug={route.param || ''} initialBook={route.query.book === '1'} />
+    );
+  }
+  if (route.path === '/clinic/:slug/token') {
+    return (
+      <TokenStatusPage
+        slug={route.param || ''}
+        initialPhone={route.query.phone}
+        initialToken={route.query.token}
+      />
+    );
+  }
 
   // Auth pages
   if (!user) {

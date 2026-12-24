@@ -1,39 +1,19 @@
 import { PagesFunction } from '../_types';
 import {
   cleanStr,
+  ensureUniqueClinicSlug,
   errorJson,
+  isSafeHttpUrl,
   isValidHexColor,
   isValidLogoDataUrl,
+  isValidPublicImageUrl,
   json,
+  makeId,
   parseJsonArray,
   parseJsonBody,
+  parseJsonObjectArray,
   requireAuth,
 } from '../_lib';
-
-interface SettingsRow {
-  clinic_name: string;
-  logo_initials: string;
-  owner_name: string;
-  email: string;
-  phone: string;
-  address: string;
-  city: string;
-  plan: string;
-  primary_color: string;
-  open_time: string;
-  close_time: string;
-  working_days: string;
-  default_consultation_fee: number;
-  follow_up_fee: number;
-  emergency_fee: number;
-  tax_percent: number;
-  receipt_footer: string;
-  registration_no: string;
-  logo_data_url: string;
-  guidance_video_url: string;
-  guidance_video_title: string;
-  guidance_video_file_key: string;
-}
 
 export const onRequestGet: PagesFunction = async ({ request, env }) => {
   const auth = await requireAuth(request, env);
@@ -41,40 +21,75 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
 
   const { clinicId } = auth.session;
   const row = await env.DB.prepare(
-    `SELECT clinic_name, logo_initials, owner_name, email, phone, address, city, plan, primary_color,
+    `SELECT clinic_name, slug, logo_initials, owner_name, email, phone, whatsapp_number, address, city, plan, primary_color,
             open_time, close_time, working_days, default_consultation_fee, follow_up_fee,
             emergency_fee, tax_percent, receipt_footer, registration_no, logo_data_url,
-            guidance_video_url, guidance_video_title, guidance_video_file_key
+            tagline, about, maps_url, cover_image_url, gallery_json, faqs_json, reviews_json,
+            website_enabled, custom_domain, guidance_video_url, guidance_video_title, guidance_video_file_key
      FROM settings WHERE clinic_id = ?`
   )
     .bind(clinicId)
-    .first<SettingsRow>();
+    .first<Record<string, unknown>>();
 
   if (!row) return errorJson('Settings not found.', 404);
 
+  const clinicRow = await env.DB.prepare(
+    'SELECT slug, plan, custom_domain, website_enabled FROM clinics WHERE id = ? LIMIT 1'
+  )
+    .bind(clinicId)
+    .first<{ slug: string | null; plan: string; custom_domain: string; website_enabled: number }>();
+
+  const { results: serviceRows } = await env.DB.prepare(
+    `SELECT id, name, description, price_pkr AS pricePkr, duration_min AS durationMin, active, sort_order AS sortOrder
+     FROM services WHERE clinic_id = ? ORDER BY sort_order ASC, name ASC`
+  )
+    .bind(clinicId)
+    .all<Record<string, unknown>>();
+
   return json({
     settings: {
-      clinicName: row.clinic_name,
-      logoInitials: row.logo_initials || 'MS',
-      logoDataUrl: row.logo_data_url || '',
-      primaryColor: row.primary_color || '#0F766E',
-      ownerName: row.owner_name,
-      email: row.email,
-      phone: row.phone,
-      address: row.address,
-      city: row.city,
-      plan: row.plan,
-      openTime: row.open_time,
-      closeTime: row.close_time,
+      clinicName: String(row.clinic_name || ''),
+      slug: String(clinicRow?.slug || row.slug || ''),
+      logoInitials: String(row.logo_initials || 'MS'),
+      logoDataUrl: String(row.logo_data_url || ''),
+      primaryColor: String(row.primary_color || '#0F766E'),
+      ownerName: String(row.owner_name || ''),
+      email: String(row.email || ''),
+      phone: String(row.phone || ''),
+      whatsappNumber: String(row.whatsapp_number || ''),
+      address: String(row.address || ''),
+      city: String(row.city || ''),
+      plan: String(clinicRow?.plan || row.plan || 'Growth'),
+      openTime: String(row.open_time || '09:00'),
+      closeTime: String(row.close_time || '21:00'),
       workingDays: parseJsonArray(row.working_days),
-      defaultConsultationFee: Number(row.default_consultation_fee),
-      followUpFee: Number(row.follow_up_fee),
-      emergencyFee: Number(row.emergency_fee),
+      defaultConsultationFee: Number(row.default_consultation_fee || 2000),
+      followUpFee: Number(row.follow_up_fee || 1000),
+      emergencyFee: Number(row.emergency_fee || 3500),
       taxPercent: Number(row.tax_percent || 0),
-      receiptFooter: row.receipt_footer,
-      registrationNo: row.registration_no,
-      guidanceVideoUrl: row.guidance_video_url || '',
-      guidanceVideoTitle: row.guidance_video_title || 'Getting Started with MediSaaS',
+      receiptFooter: String(row.receipt_footer || ''),
+      registrationNo: String(row.registration_no || ''),
+      tagline: String(row.tagline || ''),
+      about: String(row.about || ''),
+      mapsUrl: String(row.maps_url || ''),
+      coverImageUrl: String(row.cover_image_url || ''),
+      gallery: parseJsonObjectArray<{ id: string; url: string; caption?: string }>(row.gallery_json),
+      faqs: parseJsonObjectArray<{ q: string; a: string }>(row.faqs_json),
+      reviews: parseJsonObjectArray<{ author: string; rating: number; text: string; isDemo?: boolean }>(
+        row.reviews_json
+      ),
+      websiteEnabled: Boolean(Number(clinicRow?.website_enabled ?? row.website_enabled ?? 1)),
+      customDomain: String(clinicRow?.custom_domain ?? row.custom_domain ?? ''),
+      services: (serviceRows || []).map((s) => ({
+        id: String(s.id),
+        name: String(s.name),
+        description: String(s.description || ''),
+        pricePkr: Number(s.pricePkr || 0),
+        durationMin: Number(s.durationMin || 20),
+        active: Boolean(Number(s.active ?? 1)),
+      })),
+      guidanceVideoUrl: String(row.guidance_video_url || ''),
+      guidanceVideoTitle: String(row.guidance_video_title || 'Getting Started with MediSaaS'),
       guidanceVideoHasFile: Boolean(row.guidance_video_file_key),
     },
   });
@@ -88,14 +103,23 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
   if (!body) return errorJson('Invalid JSON payload.', 400);
 
   const { clinicId } = auth.session;
+  const currentClinic = await env.DB.prepare('SELECT plan, slug FROM clinics WHERE id = ? LIMIT 1')
+    .bind(clinicId)
+    .first<{ plan: string; slug: string | null }>();
+
   const clinicName = cleanStr(body.clinicName, 120);
   const logoInitials = (cleanStr(body.logoInitials, 3) || 'MS').toUpperCase();
   const ownerName = cleanStr(body.ownerName, 100);
   const email = cleanStr(body.email, 120);
   const phone = cleanStr(body.phone, 40);
-  const address = cleanStr(body.address, 200);
+  const whatsappNumber = cleanStr(body.whatsappNumber, 30);
+  const address = cleanStr(body.address, 240);
   const city = cleanStr(body.city, 60);
-  const plan = ['Starter', 'Growth', 'Pro'].includes(String(body.plan)) ? String(body.plan) : 'Growth';
+  // Prevent non-platform admins from self-upgrading plan tier
+  const plan =
+    auth.session.role === 'platform_admin' && ['Starter', 'Growth', 'Pro'].includes(String(body.plan))
+      ? String(body.plan)
+      : currentClinic?.plan || 'Growth';
   const primaryColor = isValidHexColor(body.primaryColor) ? String(body.primaryColor).trim() : '#0F766E';
   const openTime = cleanStr(body.openTime, 10) || '09:00';
   const closeTime = cleanStr(body.closeTime, 10) || '21:00';
@@ -106,6 +130,15 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
   const taxPercent = Math.max(0, Math.min(50, Number(body.taxPercent) || 0));
   const receiptFooter = cleanStr(body.receiptFooter, 350);
   const registrationNo = cleanStr(body.registrationNo, 60);
+  const tagline = cleanStr(body.tagline, 180);
+  const about = cleanStr(body.about, 1200);
+  const mapsUrl = cleanStr(body.mapsUrl, 500);
+  const coverImageUrl = typeof body.coverImageUrl === 'string' ? body.coverImageUrl.trim() : '';
+  const customDomain = cleanStr(body.customDomain, 120)
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '');
+  const websiteEnabled = body.websiteEnabled === undefined ? 1 : body.websiteEnabled ? 1 : 0;
   const guidanceVideoUrl = cleanStr(body.guidanceVideoUrl, 500);
   const guidanceVideoTitle = cleanStr(body.guidanceVideoTitle, 160) || 'Getting Started with MediSaaS';
   const rawLogo = typeof body.logoDataUrl === 'string' ? body.logoDataUrl.trim() : '';
@@ -113,24 +146,72 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
   if (!isValidLogoDataUrl(rawLogo)) {
     return errorJson('Logo must be a valid PNG, JPG, or WebP image under 2 MB.', 400);
   }
+  if (!isValidPublicImageUrl(coverImageUrl)) {
+    return errorJson('Cover image must be a valid image URL or PNG/JPG/WebP upload.', 400);
+  }
+  if (mapsUrl && !isSafeHttpUrl(mapsUrl)) {
+    return errorJson('Maps link must start with https:// or http://.', 400);
+  }
   if (!clinicName) return errorJson('Clinic name is required.', 400);
 
-  await env.DB.batch([
+  const desiredSlug = cleanStr(body.slug, 60) || currentClinic?.slug || clinicName;
+  const slug = await ensureUniqueClinicSlug(env, desiredSlug, clinicId);
+
+  const gallery = Array.isArray(body.gallery)
+    ? body.gallery
+        .slice(0, 12)
+        .map((g: Record<string, unknown>, idx: number) => ({
+          id: cleanStr(g?.id, 40) || `gal_${idx + 1}`,
+          url: typeof g?.url === 'string' ? g.url.trim() : '',
+          caption: cleanStr(g?.caption, 120),
+        }))
+        .filter((g) => g.url && isValidPublicImageUrl(g.url))
+    : [];
+
+  const faqs = Array.isArray(body.faqs)
+    ? body.faqs
+        .slice(0, 12)
+        .map((f: Record<string, unknown>) => ({
+          q: cleanStr(f?.q, 200),
+          a: cleanStr(f?.a, 500),
+        }))
+        .filter((f) => f.q && f.a)
+    : undefined;
+
+  const reviews = Array.isArray(body.reviews)
+    ? body.reviews
+        .slice(0, 12)
+        .map((r: Record<string, unknown>) => ({
+          author: cleanStr(r?.author, 80),
+          rating: Math.max(1, Math.min(5, Math.round(Number(r?.rating) || 5))),
+          text: cleanStr(r?.text, 350),
+          isDemo: Boolean(r?.isDemo),
+        }))
+        .filter((r) => r.author && r.text)
+    : undefined;
+
+  const stmts = [
     env.DB.prepare(
       `UPDATE settings
-       SET clinic_name = ?, logo_initials = ?, logo_data_url = ?, primary_color = ?, owner_name = ?, email = ?, phone = ?, address = ?, city = ?, plan = ?,
+       SET clinic_name = ?, slug = ?, logo_initials = ?, logo_data_url = ?, primary_color = ?,
+           owner_name = ?, email = ?, phone = ?, whatsapp_number = ?, address = ?, city = ?, plan = ?,
            open_time = ?, close_time = ?, working_days = ?, default_consultation_fee = ?, follow_up_fee = ?,
            emergency_fee = ?, tax_percent = ?, receipt_footer = ?, registration_no = ?,
+           tagline = ?, about = ?, maps_url = ?, cover_image_url = ?, gallery_json = ?,
+           faqs_json = COALESCE(?, faqs_json), reviews_json = COALESCE(?, reviews_json),
+           website_enabled = ?, custom_domain = ?,
            guidance_video_url = ?, guidance_video_title = ?, updated_at = datetime('now')
        WHERE clinic_id = ?`
     ).bind(
       clinicName,
+      slug,
       logoInitials,
       rawLogo,
       primaryColor,
       ownerName,
       email,
       phone,
+      whatsappNumber,
       address,
       city,
       plan,
@@ -143,14 +224,61 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
       taxPercent,
       receiptFooter,
       registrationNo,
+      tagline,
+      about,
+      mapsUrl,
+      coverImageUrl,
+      JSON.stringify(gallery),
+      faqs !== undefined ? JSON.stringify(faqs) : null,
+      reviews !== undefined ? JSON.stringify(reviews) : null,
+      websiteEnabled,
+      customDomain,
       guidanceVideoUrl,
       guidanceVideoTitle,
       clinicId
     ),
     env.DB.prepare(
-      'UPDATE clinics SET name = ?, owner_name = ?, city = ?, plan = ?, primary_color = ?, logo_data_url = ? WHERE id = ?'
-    ).bind(clinicName, ownerName, city, plan, primaryColor, rawLogo, clinicId),
-  ]);
+      `UPDATE clinics
+       SET name = ?, slug = ?, owner_name = ?, city = ?, address = ?, phone = ?, plan = ?,
+           primary_color = ?, logo_data_url = ?, custom_domain = ?, website_enabled = ?,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    ).bind(
+      clinicName,
+      slug,
+      ownerName,
+      city,
+      address,
+      phone,
+      plan,
+      primaryColor,
+      rawLogo,
+      customDomain,
+      websiteEnabled,
+      clinicId
+    ),
+  ];
 
-  return json({ ok: true });
+  // Sync clinic services list if provided
+  if (Array.isArray(body.services)) {
+    stmts.push(env.DB.prepare('DELETE FROM services WHERE clinic_id = ?').bind(clinicId));
+    body.services.slice(0, 30).forEach((raw: Record<string, unknown>, idx: number) => {
+      const name = cleanStr(raw?.name, 100);
+      if (!name) return;
+      const id = cleanStr(raw?.id, 60) || makeId('srv');
+      const description = cleanStr(raw?.description, 260);
+      const pricePkr = Math.max(0, Math.round(Number(raw?.pricePkr) || 0));
+      const durationMin = Math.max(5, Math.min(180, Math.round(Number(raw?.durationMin) || 20)));
+      const active = raw?.active === undefined ? 1 : raw?.active ? 1 : 0;
+      stmts.push(
+        env.DB.prepare(
+          `INSERT INTO services (id, clinic_id, name, description, price_pkr, duration_min, active, sort_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(id, clinicId, name, description, pricePkr, durationMin, active, idx + 1)
+      );
+    });
+  }
+
+  await env.DB.batch(stmts);
+  return json({ ok: true, slug });
 };

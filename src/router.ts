@@ -26,6 +26,16 @@ function parseHash(): ParsedRoute {
     return { raw: pathOnly, path: '/patient/:id', param: id, query };
   }
 
+  if (pathOnly.startsWith('/clinic/')) {
+    const rest = pathOnly.slice('/clinic/'.length);
+    const parts = rest.split('/').filter(Boolean);
+    const slug = decodeURIComponent(parts[0] || '').toLowerCase();
+    if (parts[1] === 'token') {
+      return { raw: pathOnly, path: '/clinic/:slug/token', param: slug, query };
+    }
+    return { raw: pathOnly, path: '/clinic/:slug', param: slug, query };
+  }
+
   return { raw: pathOnly, path: pathOnly || '/', query };
 }
 

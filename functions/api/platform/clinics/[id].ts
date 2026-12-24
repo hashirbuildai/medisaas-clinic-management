@@ -1,6 +1,7 @@
 import { PagesFunction } from '../../_types';
 import {
   cleanStr,
+  ensureUniqueClinicSlug,
   errorJson,
   hashPassword,
   isValidHexColor,
@@ -26,14 +27,15 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
   if (!body) return errorJson('Invalid JSON payload.', 400);
 
   const existing = await env.DB.prepare(
-    `SELECT id, name, owner_name, email, phone, city, plan, billing_cycle, status,
-            primary_color, logo_data_url, expires_at
+    `SELECT id, name, slug, owner_name, email, phone, city, plan, billing_cycle, status,
+            primary_color, logo_data_url, custom_domain, COALESCE(website_enabled, 1) AS website_enabled, expires_at
      FROM clinics WHERE id = ?`
   )
     .bind(clinicId)
     .first<{
       id: string;
       name: string;
+      slug: string | null;
       owner_name: string;
       email: string;
       phone: string;
@@ -43,6 +45,8 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
       status: string;
       primary_color: string;
       logo_data_url: string;
+      custom_domain: string;
+      website_enabled: number;
       expires_at: string | null;
     }>();
   if (!existing) return errorJson('Clinic not found.', 404);
@@ -98,10 +102,13 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
     return json({ ok: true, status: nextStatus });
   }
 
-  // Action 3: Edit clinic metadata & branding
+  // Action 3: Edit clinic metadata, website slug/domain & branding
   const hasEditField =
     body.name !== undefined ||
     body.clinicName !== undefined ||
+    body.slug !== undefined ||
+    body.customDomain !== undefined ||
+    body.websiteEnabled !== undefined ||
     body.ownerName !== undefined ||
     body.email !== undefined ||
     body.phone !== undefined ||
@@ -125,10 +132,7 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
   const plan = ['Starter', 'Growth', 'Pro'].includes(String(body.plan))
     ? String(body.plan)
     : existing.plan;
-  const billingCycle =
-    body.billingCycle === 'yearly' || body.billingCycle === 'monthly'
-      ? body.billingCycle
-      : existing.billing_cycle;
+  const billingCycle = 'monthly';
   const primaryColor = isValidHexColor(body.primaryColor)
     ? String(body.primaryColor).trim()
     : existing.primary_color;
@@ -146,6 +150,23 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
       : existing.expires_at;
   const guidanceVideoUrl =
     body.guidanceVideoUrl !== undefined ? cleanStr(body.guidanceVideoUrl, 500) : undefined;
+  const customDomain =
+    body.customDomain !== undefined
+      ? cleanStr(body.customDomain, 120)
+          .toLowerCase()
+          .replace(/^https?:\/\//, '')
+          .replace(/\/.*$/, '')
+      : String(existing.custom_domain || '');
+  const websiteEnabled =
+    body.websiteEnabled !== undefined
+      ? body.websiteEnabled
+        ? 1
+        : 0
+      : Number(existing.website_enabled ?? 1);
+  const slug =
+    body.slug !== undefined || !existing.slug
+      ? await ensureUniqueClinicSlug(env, cleanStr(body.slug, 60) || existing.slug || name, clinicId)
+      : existing.slug;
 
   if (!isValidLogoDataUrl(logoDataUrl)) {
     return errorJson('Logo must be a valid PNG, JPG, or WebP image under 2 MB.', 400);
@@ -164,12 +185,13 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
   const stmts = [
     env.DB.prepare(
       `UPDATE clinics
-       SET name = ?, owner_name = ?, email = ?, phone = ?, city = ?, plan = ?,
-           billing_cycle = ?, primary_color = ?, logo_data_url = ?, expires_at = ?,
-           updated_at = datetime('now')
+       SET name = ?, slug = ?, owner_name = ?, email = ?, phone = ?, city = ?, plan = ?,
+           billing_cycle = ?, primary_color = ?, logo_data_url = ?, custom_domain = ?,
+           website_enabled = ?, expires_at = ?, updated_at = datetime('now')
        WHERE id = ?`
     ).bind(
       name,
+      slug,
       ownerName,
       email,
       phone,
@@ -178,18 +200,21 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
       billingCycle,
       primaryColor,
       logoDataUrl,
+      customDomain,
+      websiteEnabled,
       expiresAt,
       clinicId
     ),
     guidanceVideoUrl !== undefined
       ? env.DB.prepare(
           `UPDATE settings
-           SET clinic_name = ?, logo_initials = ?, owner_name = ?, email = ?, phone = ?,
-               city = ?, plan = ?, primary_color = ?, logo_data_url = ?, guidance_video_url = ?,
-               updated_at = datetime('now')
+           SET clinic_name = ?, slug = ?, logo_initials = ?, owner_name = ?, email = ?, phone = ?,
+               city = ?, plan = ?, primary_color = ?, logo_data_url = ?, custom_domain = ?,
+               website_enabled = ?, guidance_video_url = ?, updated_at = datetime('now')
            WHERE clinic_id = ?`
         ).bind(
           name,
+          slug,
           initials,
           ownerName,
           email,
@@ -198,17 +223,20 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
           plan,
           primaryColor,
           logoDataUrl,
+          customDomain,
+          websiteEnabled,
           guidanceVideoUrl,
           clinicId
         )
       : env.DB.prepare(
           `UPDATE settings
-           SET clinic_name = ?, logo_initials = ?, owner_name = ?, email = ?, phone = ?,
-               city = ?, plan = ?, primary_color = ?, logo_data_url = ?,
-               updated_at = datetime('now')
+           SET clinic_name = ?, slug = ?, logo_initials = ?, owner_name = ?, email = ?, phone = ?,
+               city = ?, plan = ?, primary_color = ?, logo_data_url = ?, custom_domain = ?,
+               website_enabled = ?, updated_at = datetime('now')
            WHERE clinic_id = ?`
         ).bind(
           name,
+          slug,
           initials,
           ownerName,
           email,
@@ -217,6 +245,8 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
           plan,
           primaryColor,
           logoDataUrl,
+          customDomain,
+          websiteEnabled,
           clinicId
         ),
   ];
@@ -228,6 +258,7 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
     clinic: {
       id: clinicId,
       name,
+      slug,
       ownerName,
       email,
       phone,
@@ -237,6 +268,8 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
       status: normalizeClinicStatus(existing.status),
       primaryColor,
       logoDataUrl,
+      customDomain,
+      websiteEnabled: Boolean(websiteEnabled),
       expiresAt,
       guidanceVideoUrl,
     },

@@ -34,7 +34,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
   const city = cleanStr(form.get('city'), 60);
   const planRaw = cleanStr(form.get('plan'), 20);
   const plan = ALLOWED_PLANS.has(planRaw) ? planRaw : 'Growth';
-  const billingCycle = form.get('billingCycle') === 'yearly' ? 'yearly' : 'monthly';
+  const billingCycle = 'monthly';
   const methodRaw = cleanStr(form.get('paymentMethod'), 30);
   const paymentMethod = ALLOWED_METHODS.has(methodRaw) ? methodRaw : 'Bank Transfer';
   const transactionId = cleanStr(form.get('transactionId'), 80);

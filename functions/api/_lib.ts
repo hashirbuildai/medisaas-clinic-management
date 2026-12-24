@@ -318,9 +318,9 @@ export const DEFAULT_PLANS: DbPlanDto[] = [
     id: 'Starter',
     tier: 'Starter',
     name: 'Starter',
-    monthlyPkr: 4999,
+    monthlyPkr: 2999,
     yearlyPkr: null,
-    tagline: 'Essential digital desk for solo practitioners and small clinics.',
+    tagline: 'Essential clinic desk software for solo practitioners.',
     doctorLimit: '1 Doctor',
     staffLimit: 'Up to 3 Staff',
     features: [
@@ -338,9 +338,9 @@ export const DEFAULT_PLANS: DbPlanDto[] = [
     id: 'Growth',
     tier: 'Growth',
     name: 'Growth',
-    monthlyPkr: 9999,
+    monthlyPkr: 6999,
     yearlyPkr: null,
-    tagline: 'Complete clinic operations with files, reports, and staff roles.',
+    tagline: 'Full clinic software with lab files, reports, and staff roles.',
     doctorLimit: 'Up to 5 Doctors',
     staffLimit: 'Up to 15 Staff',
     features: [
@@ -359,17 +359,18 @@ export const DEFAULT_PLANS: DbPlanDto[] = [
     id: 'Pro',
     tier: 'Pro',
     name: 'Pro',
-    monthlyPkr: 19999,
+    monthlyPkr: 15000,
     yearlyPkr: null,
-    tagline: 'Multi-branch ready platform for busy medical centers.',
+    tagline: 'Complete software + your own AI Clinic Website & Booking Assistant.',
     doctorLimit: 'Unlimited Doctors',
     staffLimit: 'Unlimited Staff',
     features: [
-      'Unlimited doctors & staff accounts',
-      'Everything in Growth',
+      'Everything in Growth (unlimited doctors & staff)',
+      'Public AI Clinic Website (#/clinic/your-name)',
+      'AI Booking Assistant with auto tokens',
+      'Live patient token status tracking link',
+      'Custom domain ready & priority support',
       'Multi-branch ready architecture',
-      'Custom clinic branding & guidance video',
-      'Priority onboarding & phone support',
     ],
     popular: false,
     active: true,
@@ -377,29 +378,26 @@ export const DEFAULT_PLANS: DbPlanDto[] = [
   },
 ];
 
-export function computePlanPrice(plan: string, cycle: string): number {
-  const monthly = plan === 'Starter' ? 4999 : plan === 'Pro' ? 19999 : 9999;
-  return cycle === 'yearly' ? monthly * 10 : monthly;
+export function computePlanPrice(plan: string, _cycle = 'monthly'): number {
+  if (plan === 'Starter') return 2999;
+  if (plan === 'Pro') return 15000;
+  return 6999;
 }
 
-export async function getPlanPriceFromDb(env: Env, plan: string, cycle: string): Promise<number> {
+export async function getPlanPriceFromDb(env: Env, plan: string, _cycle = 'monthly'): Promise<number> {
   try {
     const row = await env.DB.prepare(
-      'SELECT monthly_pkr, yearly_pkr FROM plans WHERE id = ? LIMIT 1'
+      'SELECT monthly_pkr FROM plans WHERE id = ? LIMIT 1'
     )
       .bind(plan)
-      .first<{ monthly_pkr: number; yearly_pkr: number | null }>();
+      .first<{ monthly_pkr: number }>();
     if (row && Number.isFinite(Number(row.monthly_pkr)) && Number(row.monthly_pkr) > 0) {
-      if (cycle === 'yearly') {
-        const customYearly = row.yearly_pkr !== null ? Number(row.yearly_pkr) : 0;
-        return customYearly > 0 ? Math.round(customYearly) : Math.round(Number(row.monthly_pkr) * 10);
-      }
       return Math.round(Number(row.monthly_pkr));
     }
   } catch {
     // Fall back to defaults if plans table is not yet migrated
   }
-  return computePlanPrice(plan, cycle);
+  return computePlanPrice(plan, 'monthly');
 }
 
 export async function storeBinary(
@@ -472,6 +470,124 @@ export function isValidLogoDataUrl(raw: string): boolean {
   );
 }
 
+export function isValidPublicImageUrl(raw: string): boolean {
+  const s = (raw || '').trim();
+  if (!s) return true;
+  if (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s) && s.length <= 3_500_000) {
+    return true;
+  }
+  if (s.startsWith('/src/assets/') || s.startsWith('/api/public/media/')) {
+    return !s.includes('..');
+  }
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function slugifyClinicName(name: string): string {
+  const cleaned = String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return cleaned || 'clinic';
+}
+
+export async function ensureUniqueClinicSlug(
+  env: Env,
+  desired: string,
+  excludeClinicId?: string
+): Promise<string> {
+  const base = slugifyClinicName(desired);
+  let candidate = base;
+  for (let i = 0; i < 20; i++) {
+    const row = excludeClinicId
+      ? await env.DB.prepare('SELECT id FROM clinics WHERE lower(slug) = ? AND id != ? LIMIT 1')
+          .bind(candidate, excludeClinicId)
+          .first()
+      : await env.DB.prepare('SELECT id FROM clinics WHERE lower(slug) = ? LIMIT 1')
+          .bind(candidate)
+          .first();
+    if (!row) return candidate;
+    candidate = `${base}-${i + 2}`;
+  }
+  return `${base}-${Date.now().toString(36).slice(-4)}`;
+}
+
+export function normalizePhoneDigits(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.startsWith('92') && digits.length >= 12) return '0' + digits.slice(2);
+  return digits;
+}
+
+export function isValidPhone(raw: string): boolean {
+  const digits = normalizePhoneDigits(raw);
+  return digits.length >= 10 && digits.length <= 13;
+}
+
+export function publicCorsHeaders(request: Request): Record<string, string> {
+  const origin = request.headers.get('Origin') || '*';
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Requested-With',
+    'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
+  };
+}
+
+export function publicJson(
+  data: unknown,
+  request: Request,
+  status = 200
+): Response {
+  return json(data, status, publicCorsHeaders(request));
+}
+
+export function publicOptions(request: Request): Response {
+  return new Response(null, { status: 204, headers: publicCorsHeaders(request) });
+}
+
+export async function checkPublicRateLimit(
+  env: Env,
+  bucketKey: string,
+  maxRequests: number,
+  windowSeconds: number
+): Promise<boolean> {
+  if (!env.SESSIONS) return true;
+  try {
+    const nowWindow = Math.floor(Date.now() / 1000 / windowSeconds);
+    const key = `rl:${bucketKey}:${nowWindow}`;
+    const raw = await env.SESSIONS.get(key);
+    const count = raw ? Number(raw) : 0;
+    if (count >= maxRequests) return false;
+    await env.SESSIONS.put(key, String(count + 1), {
+      expirationTtl: Math.max(60, windowSeconds * 2),
+    });
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function isSafeHttpUrl(raw: string): boolean {
+  const s = (raw || '').trim();
+  if (!s) return true;
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function isProPlan(plan: string | undefined | null): boolean {
+  return String(plan || '').trim().toLowerCase() === 'pro';
+}
+
 export async function parseJsonBody<T = Record<string, unknown>>(request: Request): Promise<T | null> {
   try {
     return (await request.json()) as T;
@@ -491,6 +607,17 @@ export function parseJsonArray(raw: unknown): string[] {
   try {
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function parseJsonObjectArray<T>(raw: unknown): T[] {
+  if (Array.isArray(raw)) return raw as T[];
+  if (typeof raw !== 'string') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
   } catch {
     return [];
   }

@@ -2,6 +2,7 @@ import { PagesFunction } from '../../_types';
 import {
   cleanStr,
   computeExpiryDate,
+  ensureUniqueClinicSlug,
   errorJson,
   hashPassword,
   isValidHexColor,
@@ -20,9 +21,10 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
   if ('response' in auth) return auth.response;
 
   const { results } = await env.DB.prepare(
-    `SELECT c.id, c.name, c.owner_name AS ownerName, c.email, c.phone, c.city, c.plan,
+    `SELECT c.id, c.name, c.slug, c.owner_name AS ownerName, c.email, c.phone, c.city, c.plan,
             c.billing_cycle AS billingCycle, c.status, c.primary_color AS primaryColor,
-            c.logo_data_url AS logoDataUrl, c.expires_at AS expiresAt,
+            c.logo_data_url AS logoDataUrl, c.custom_domain AS customDomain,
+            COALESCE(c.website_enabled, 1) AS websiteEnabled, c.expires_at AS expiresAt,
             c.removed_at AS removedAt, c.created_at AS createdAt,
             (SELECT s.guidance_video_url FROM settings s WHERE s.clinic_id = c.id LIMIT 1) AS guidanceVideoUrl,
             (SELECT u.username FROM users u WHERE u.clinic_id = c.id AND lower(u.role) = 'super_admin' ORDER BY u.created_at ASC LIMIT 1) AS superAdminUsername,
@@ -36,6 +38,9 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
 
   const clinics = results.map((row) => ({
     ...row,
+    slug: String(row.slug || ''),
+    customDomain: String(row.customDomain || ''),
+    websiteEnabled: Boolean(Number(row.websiteEnabled ?? 1)),
     status: normalizeClinicStatus(String(row.status || 'active')),
     usersCount: Number(row.usersCount || 0),
     patientsCount: Number(row.patientsCount || 0),
@@ -57,15 +62,20 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
   const phone = cleanStr(body.phone, 40);
   const city = cleanStr(body.city, 60);
   const plan = ['Starter', 'Growth', 'Pro'].includes(String(body.plan)) ? String(body.plan) : 'Growth';
-  const billingCycle = body.billingCycle === 'yearly' ? 'yearly' : 'monthly';
+  const billingCycle = 'monthly';
   const primaryColor = isValidHexColor(body.primaryColor) ? String(body.primaryColor).trim() : '#0F766E';
   const rawLogo = typeof body.logoDataUrl === 'string' ? body.logoDataUrl.trim() : '';
   const username = cleanStr(body.username, 60).toLowerCase().replace(/[^a-z0-9._-]/g, '');
   const tempPassword = typeof body.tempPassword === 'string' ? body.tempPassword : '';
   const guidanceVideoUrl = cleanStr(body.guidanceVideoUrl, 500);
+  const customDomain = cleanStr(body.customDomain, 120)
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '');
+  const requestedSlug = cleanStr(body.slug, 60) || clinicName;
   const expiresAt = isValidIsoDate(body.expiresAt)
     ? String(body.expiresAt).trim()
-    : computeExpiryDate(billingCycle);
+    : computeExpiryDate('monthly');
 
   if (!clinicName || !ownerName || !email || !phone || !city) {
     return errorJson('Clinic name, owner, email, phone, and city are required.', 400);
@@ -91,6 +101,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
   }
 
   const clinicId = makeId('clinic');
+  const slug = await ensureUniqueClinicSlug(env, requestedSlug);
   const userId = makeId('usr');
   const staffId = makeId('stf');
   const initials =
@@ -104,11 +115,12 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
 
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO clinics (id, name, owner_name, email, phone, address, city, plan, billing_cycle, status, primary_color, logo_data_url, expires_at)
-       VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, 'active', ?, ?, ?)`
+      `INSERT INTO clinics (id, name, slug, owner_name, email, phone, address, city, plan, billing_cycle, status, primary_color, logo_data_url, custom_domain, website_enabled, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, 'active', ?, ?, ?, 1, ?)`
     ).bind(
       clinicId,
       clinicName,
+      slug,
       ownerName,
       email,
       phone,
@@ -117,23 +129,27 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       billingCycle,
       primaryColor,
       rawLogo,
+      customDomain,
       expiresAt
     ),
     env.DB.prepare(
       `INSERT INTO settings (
-         clinic_id, clinic_name, logo_initials, owner_name, email, phone, address, city, plan, primary_color, logo_data_url, guidance_video_url, guidance_video_title
-       ) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`
+         clinic_id, clinic_name, slug, logo_initials, owner_name, email, phone, whatsapp_number, address, city, plan, primary_color, logo_data_url, custom_domain, website_enabled, guidance_video_url, guidance_video_title
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 1, ?, ?)`
     ).bind(
       clinicId,
       clinicName,
+      slug,
       initials,
       ownerName,
       email,
+      phone,
       phone,
       city,
       plan,
       primaryColor,
       rawLogo,
+      customDomain,
       guidanceVideoUrl,
       `${clinicName} — Getting Started Guide`
     ),
@@ -153,6 +169,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       clinic: {
         id: clinicId,
         name: clinicName,
+        slug,
         ownerName,
         email,
         phone,
@@ -162,6 +179,8 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         status: 'active',
         primaryColor,
         logoDataUrl: rawLogo,
+        customDomain,
+        websiteEnabled: true,
         guidanceVideoUrl,
         expiresAt,
         superAdminUsername: username,
@@ -170,7 +189,14 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         patientsCount: 0,
         createdAt: today,
       },
-      credentials: { username, email, tempPassword },
+      credentials: {
+        username,
+        email,
+        tempPassword,
+        slug,
+        websitePath: `#/clinic/${slug}`,
+        aiBookingPath: `#/clinic/${slug}?book=1`,
+      },
     },
     201
   );

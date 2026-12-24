@@ -9,7 +9,8 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
   const { results } = await env.DB.prepare(
     `SELECT id, patient_id AS patientId, patient_name AS patientName,
             doctor_id AS doctorId, doctor_name AS doctorName,
-            date, time, reason, token_number AS tokenNumber, status, created_at AS createdAt
+            date, time, reason, token_number AS tokenNumber, status,
+            COALESCE(source, 'desk') AS source, created_at AS createdAt
      FROM appointments WHERE clinic_id = ? ORDER BY date DESC, token_number ASC`
   )
     .bind(clinicId)
@@ -30,6 +31,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
   const date = cleanStr(body.date, 20) || todayISO();
   const time = cleanStr(body.time, 10) || '10:00';
   const reason = cleanStr(body.reason, 250);
+  const source = body.source === 'website_ai' || body.source === 'website' ? body.source : 'desk';
 
   if (!patientId || !doctorId || !reason) {
     return errorJson('Patient, doctor, and reason are required.', 400);
@@ -58,9 +60,9 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
 
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO appointments (id, clinic_id, patient_id, patient_name, doctor_id, doctor_name, date, time, reason, token_number, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Waiting', ?)`
-    ).bind(id, clinicId, patient.id, patient.name, doctor.id, doctor.name, date, time, reason, tokenNumber, today),
+      `INSERT INTO appointments (id, clinic_id, patient_id, patient_name, doctor_id, doctor_name, date, time, reason, token_number, status, source, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Waiting', ?, ?)`
+    ).bind(id, clinicId, patient.id, patient.name, doctor.id, doctor.name, date, time, reason, tokenNumber, source, today),
     env.DB.prepare('UPDATE patients SET last_visit = ? WHERE id = ? AND clinic_id = ?').bind(
       date,
       patient.id,
@@ -81,6 +83,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         reason,
         tokenNumber,
         status: 'Waiting',
+        source,
         createdAt: today,
       },
     },

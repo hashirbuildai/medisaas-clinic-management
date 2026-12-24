@@ -13,7 +13,7 @@ export interface PlanConfig {
   tier: PlanTier;
   name: string;
   monthlyPkr: number;
-  yearlyPkr: number | null; // null = auto 10x monthly (2 months free)
+  yearlyPkr: number | null; // unused (monthly-only pricing)
   doctorLimit: string;
   staffLimit: string;
   tagline: string;
@@ -98,9 +98,44 @@ export interface SubscriptionRequest {
   isDemo?: boolean;
 }
 
+export interface ClinicService {
+  id: string;
+  name: string;
+  description: string;
+  pricePkr: number;
+  durationMin?: number;
+  duration?: string;
+  active?: boolean;
+}
+
+export interface ClinicGalleryItem {
+  id: string;
+  url: string;
+  caption?: string;
+}
+
+export interface ClinicFaq {
+  id?: string;
+  q: string;
+  a: string;
+}
+
+export interface ClinicReview {
+  id?: string;
+  author: string;
+  rating: number;
+  text?: string;
+  comment?: string;
+  date?: string;
+  isDemo?: boolean;
+}
+
+export type AppointmentSource = 'desk' | 'website' | 'website_ai';
+
 export interface ClientClinic {
   id: string;
   name: string;
+  slug?: string;
   ownerName: string;
   email: string;
   phone: string;
@@ -110,6 +145,8 @@ export interface ClientClinic {
   status: ClinicStatus;
   primaryColor: string;
   logoDataUrl?: string;
+  customDomain?: string;
+  websiteEnabled?: boolean;
   guidanceVideoUrl?: string;
   superAdminUsername?: string;
   superAdminEmail?: string;
@@ -122,12 +159,14 @@ export interface ClientClinic {
 
 export interface ClinicSettings {
   clinicName: string;
+  slug?: string;
   logoInitials: string;
   logoDataUrl?: string;
   primaryColor?: string;
   ownerName: string;
   email: string;
   phone: string;
+  whatsappNumber?: string;
   address: string;
   city: string;
   plan: PlanTier;
@@ -140,6 +179,16 @@ export interface ClinicSettings {
   taxPercent: number;
   receiptFooter: string;
   registrationNo: string;
+  tagline?: string;
+  about?: string;
+  mapsUrl?: string;
+  coverImageUrl?: string;
+  gallery?: ClinicGalleryItem[];
+  faqs?: ClinicFaq[];
+  reviews?: ClinicReview[];
+  services?: ClinicService[];
+  websiteEnabled?: boolean;
+  customDomain?: string;
   guidanceVideoUrl?: string;
   guidanceVideoTitle?: string;
   guidanceVideoHasFile?: boolean;
@@ -197,6 +246,7 @@ export interface Doctor {
   name: string;
   specialty: string;
   qualification: string;
+  bio?: string;
   fee: number;
   room: string;
   phone: string;
@@ -206,6 +256,7 @@ export interface Doctor {
   endTime: string;
   avatarUrl?: string;
   available: boolean;
+  showOnWebsite?: boolean;
   maxTokensPerDay: number;
 }
 
@@ -220,6 +271,7 @@ export interface Appointment {
   reason: string;
   tokenNumber: number;
   status: AppointmentStatus;
+  source?: AppointmentSource;
   createdAt: string;
 }
 

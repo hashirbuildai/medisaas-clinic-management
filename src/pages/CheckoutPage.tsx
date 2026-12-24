@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { SalesLayout } from '../components/SalesLayout';
 import { useStore } from '../store';
-import { BillingCycle, ManualPaymentMethod, PlanTier, SubscriptionRequest } from '../types';
+import { ManualPaymentMethod, PlanTier, SubscriptionRequest } from '../types';
 import { computePlanPrice, formatPKR } from '../utils';
 import { FormField, btnPrimary, btnSecondary, inputClass } from '../components/UI';
 import { navigate } from '../router';
@@ -43,7 +43,7 @@ const PAYMENT_DETAILS: Record<
 export const CheckoutPage: React.FC<{
   initialPlan?: string;
   initialCycle?: string;
-}> = ({ initialPlan, initialCycle }) => {
+}> = ({ initialPlan }) => {
   const { state, submitSubscriptionRequest, showToast, dataMode } = useStore();
   const activePlans = state.plans.filter((p) => p.active);
   const selectablePlans = activePlans.length > 0 ? activePlans : state.plans;
@@ -51,10 +51,8 @@ export const CheckoutPage: React.FC<{
     initialPlan === 'Starter' || initialPlan === 'Pro' || initialPlan === 'Growth'
       ? initialPlan
       : selectablePlans[0]?.id || 'Growth';
-  const safeCycle: BillingCycle = initialCycle === 'monthly' ? 'monthly' : 'yearly';
 
   const [plan, setPlan] = useState<PlanTier>(safePlan);
-  const [billingCycle, setBillingCycle] = useState<BillingCycle>(safeCycle);
   const [clinicName, setClinicName] = useState('');
   const [ownerName, setOwnerName] = useState('');
   const [email, setEmail] = useState('');
@@ -70,7 +68,7 @@ export const CheckoutPage: React.FC<{
   const fileRef = useRef<HTMLInputElement>(null);
 
   const selectedPlanObj = state.plans.find((p) => p.id === plan);
-  const amountPkr = computePlanPrice(plan, billingCycle, state.plans);
+  const amountPkr = computePlanPrice(plan, 'monthly', state.plans);
   const payInfo = PAYMENT_DETAILS[paymentMethod];
 
   const handleCopyAccount = async () => {
@@ -120,7 +118,7 @@ export const CheckoutPage: React.FC<{
       phone,
       city,
       plan,
-      billingCycle,
+      billingCycle: 'monthly',
       paymentMethod,
       transactionId,
       notes,
@@ -170,9 +168,9 @@ export const CheckoutPage: React.FC<{
                 <span className="font-semibold text-slate-900 truncate">{submittedRequest.clinicName}</span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-500">Plan & Cycle</span>
+                <span className="text-slate-500">Plan</span>
                 <span className="font-semibold text-teal-700">
-                  {submittedRequest.plan} ({submittedRequest.billingCycle})
+                  {submittedRequest.plan} (Monthly)
                 </span>
               </div>
               <div className="flex justify-between gap-2">
@@ -301,7 +299,7 @@ export const CheckoutPage: React.FC<{
                     >
                       {selectablePlans.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} — {p.doctorLimit} ({formatPKR(computePlanPrice(p.id, billingCycle, state.plans))}/{billingCycle === 'yearly' ? 'yr' : 'mo'})
+                          {p.name} — {p.doctorLimit} ({formatPKR(computePlanPrice(p.id, 'monthly', state.plans))}/mo)
                         </option>
                       ))}
                     </select>
@@ -422,35 +420,20 @@ export const CheckoutPage: React.FC<{
             <aside className="lg:col-span-5 lg:sticky lg:top-24 bg-white rounded-xl border border-slate-200 p-5 sm:p-6 space-y-5">
               <h2 className="text-base font-bold text-slate-900">Order Summary</h2>
 
-              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg border border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setBillingCycle('monthly')}
-                  className={`py-2 rounded-md text-sm font-semibold cursor-pointer min-h-[40px] ${
-                    billingCycle === 'monthly' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                  }`}
-                >
-                  Monthly
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBillingCycle('yearly')}
-                  className={`py-2 rounded-md text-sm font-semibold cursor-pointer min-h-[40px] ${
-                    billingCycle === 'yearly' ? 'bg-teal-700 text-white shadow-sm' : 'text-slate-600'
-                  }`}
-                >
-                  Yearly (-2 mo)
-                </button>
-              </div>
-
               <div className="space-y-2.5 text-sm border-y border-slate-100 py-4">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Selected Plan</span>
                   <span className="font-bold text-slate-900">{selectedPlanObj?.name || plan}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Billing Cycle</span>
-                  <span className="capitalize font-medium text-slate-800">{billingCycle}</span>
+                  <span className="text-slate-500">Billing</span>
+                  <span className="font-medium text-slate-800">Monthly (no lock-in)</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Public AI Website</span>
+                  <span className={`font-semibold ${plan === 'Pro' ? 'text-emerald-700' : 'text-slate-500'}`}>
+                    {plan === 'Pro' ? 'Included' : 'Pro plan only'}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Payment Method</span>
@@ -458,8 +441,8 @@ export const CheckoutPage: React.FC<{
                 </div>
                 <div className="flex justify-between pt-2 border-t border-slate-100 text-base">
                   <span className="font-bold text-slate-900">Total Payable</span>
-                  <span className="font-mono font-extrabold text-teal-700">
-                    {formatPKR(amountPkr)}
+                  <span className="font-mono font-extrabold text-teal-700 tabular-nums">
+                    {formatPKR(amountPkr)}/mo
                   </span>
                 </div>
               </div>

@@ -17,8 +17,9 @@ When the `/api` backend is not reachable (for example, during local static previ
 | **Doctor** | `doctor@medisaas.demo` | `demo123` | Personal queue focus, patients, prescriptions, vitals, reports |
 | **Receptionist** | `reception@medisaas.demo` | `demo123` | Dashboard, patients, appointments, doctors, billing |
 
-### Two-Section Routes
-- **Sales Website (Public)**: `#/` (landing page), `#/pricing` (editable PKR plans: Starter Rs 4,999/mo, Growth Rs 9,999/mo, Pro Rs 19,999/mo; yearly = 10× monthly / 2 months free), `#/checkout` (manual Bank / JazzCash / EasyPaisa + screenshot upload), `#/platform-admin` (orders, clinics, provisioning & **Plans & Pricing** editor).
+### Two-Section Routes (+ Public Clinic Websites)
+- **Sales Website (Public)**: `#/` (landing page), `#/pricing` (editable monthly PKR plans: **Starter Rs 2,999/mo**, **Growth Rs 6,999/mo**, **Pro Rs 15,000/mo**), `#/checkout` (manual Bank / JazzCash / EasyPaisa + screenshot upload), `#/platform-admin` (orders, clinics, provisioning & **Plans & Pricing** editor).
+- **Public Clinic Website (Pro Plan only)**: `#/clinic/:slug` (demo: `#/clinic/shifa-care`) with services, doctors, gallery, timings, map, FAQ, reviews, **AI Booking Assistant** chat widget, and live token status at `#/clinic/:slug/token`. Non-Pro clinics show an upgrade notice instead of booking.
 - **Clinic Software**: `#/login`, `#/change-credentials`, `#/guidance`, `#/dashboard`, `#/patients`, `#/patient/:id`, `#/appointments`, `#/doctors`, `#/billing`, `#/staff`, `#/reports`, `#/settings`.
 
 ---
@@ -67,7 +68,7 @@ After your first Cloudflare Pages deploy, you can initialize the database in one
 https://<your-site>.pages.dev/api/setup
 ```
 
-It idempotently creates all tables/indexes and seeds initial plans (`4999` / `9999` / `19999`), demo clinics, demo users, and demo orders without deleting any existing data. You can also verify bindings anytime at `/api/health`.
+It idempotently creates all tables/indexes and upserts plans (**Starter `2999` / Growth `6999` / Pro `15000`**, monthly only), sets the demo clinic (`shifa-care`) to **Pro**, and seeds demo users, orders, doctors, services, gallery, FAQs, and appointments without deleting any clinic data. You can also verify bindings anytime at `/api/health`.
 
 Alternatively, apply `schema.sql` directly via Wrangler:
 
@@ -118,7 +119,7 @@ All endpoints enforce `httpOnly` cookie session auth (stored in KV), parameteriz
 - `POST /api/auth/change-credentials` — Forced first-login username & strong password update
 - `POST /api/auth/guidance-seen` — Mark guidance video watched/skipped per user
 - `GET /api/plans` — Public live plan pricing & features catalog (`?includeInactive=1` requires `platform_admin`)
-- `PUT /api/plans` — Update plan names, monthly/yearly PKR prices, limits, features, popular & active flags (`platform_admin` only; existing orders keep their original amount)
+- `PUT /api/plans` — Update plan names, monthly PKR prices, limits, features, popular & active flags (`platform_admin` only; existing orders keep their original amount)
 - `POST /api/subscription-requests` — Public manual payment request with screenshot upload (KV/R2); uses live plan pricing from D1
 - `GET /api/platform/requests` — List subscription requests (`platform_admin` only)
 - `GET /api/platform/requests/:id/screenshot` — View/download payment proof screenshot (`?download=1`, `platform_admin` only)
@@ -138,3 +139,15 @@ All endpoints enforce `httpOnly` cookie session auth (stored in KV), parameteriz
 - `GET /api/files/:id/download` — Stream private document from KV `FILES_KV` (or optional R2 `FILES`, `?inline=1` for preview) with `X-Content-Type-Options: nosniff`
 - `DELETE /api/files/:id` — Delete document from KV `FILES_KV` / R2 `FILES` + D1 (`super_admin`, `admin`, `doctor`)
 - `GET /api/reports/summary` (`super_admin`, `admin`, `doctor`)
+
+### Public Clinic Website & AI Booking APIs (CORS enabled, rate-limited, no auth)
+
+- `GET /api/public/clinic/:slug` — Public clinic profile, services, doctors, gallery, FAQs, reviews (Pro-gated; zero PII)
+- `GET /api/public/clinic/:slug/slots?doctor_id=&date=` — Open 30-min appointment slots per doctor & date
+- `POST /api/public/clinic/:slug/book` — Consent-gated online booking; creates/matches patient by phone, auto-assigns token number, sets `source='website_ai'`
+- `GET /api/public/clinic/:slug/token-status?phone=&token=` — Strict phone + token lookup returning only status + numeric `patientsAhead` count
+- `POST /api/settings/media` & `GET /api/public/media/:clinicId/:name` — Upload/serve public clinic cover, gallery, and doctor portrait images (JPG/PNG/WebP ≤5 MB)
+
+## Standalone Clinic Website Template (`clinic-website/`)
+
+A ready-to-deploy Cloudflare Pages project is included under `clinic-website/` so any Pro clinic can host its public website on its own custom domain while syncing live with `https://medisaas-clinic.pages.dev`. See `clinic-website/README.md` for environment variables and custom domain DNS setup.

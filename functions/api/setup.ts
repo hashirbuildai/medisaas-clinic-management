@@ -1,10 +1,11 @@
 import { errorJson, json } from './_lib';
-import { PagesFunction } from './_types';
+import { D1Database, PagesFunction } from './_types';
 
 const SCHEMA_TABLES: string[] = [
   `CREATE TABLE IF NOT EXISTS clinics (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
+    slug TEXT,
     owner_name TEXT NOT NULL,
     email TEXT NOT NULL,
     phone TEXT NOT NULL,
@@ -15,6 +16,8 @@ const SCHEMA_TABLES: string[] = [
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'hold', 'banned', 'removed', 'suspended')),
     primary_color TEXT NOT NULL DEFAULT '#0F766E',
     logo_data_url TEXT NOT NULL DEFAULT '',
+    custom_domain TEXT NOT NULL DEFAULT '',
+    website_enabled INTEGER NOT NULL DEFAULT 1,
     expires_at TEXT,
     removed_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -41,10 +44,12 @@ const SCHEMA_TABLES: string[] = [
   `CREATE TABLE IF NOT EXISTS settings (
     clinic_id TEXT PRIMARY KEY,
     clinic_name TEXT NOT NULL,
+    slug TEXT NOT NULL DEFAULT '',
     logo_initials TEXT NOT NULL DEFAULT 'MS',
     owner_name TEXT NOT NULL,
     email TEXT NOT NULL,
     phone TEXT NOT NULL,
+    whatsapp_number TEXT NOT NULL DEFAULT '',
     address TEXT NOT NULL DEFAULT '',
     city TEXT NOT NULL DEFAULT 'Lahore',
     plan TEXT NOT NULL DEFAULT 'Growth',
@@ -59,12 +64,32 @@ const SCHEMA_TABLES: string[] = [
     receipt_footer TEXT NOT NULL DEFAULT 'Thank you for visiting. Please bring this receipt on your next follow-up visit.',
     registration_no TEXT NOT NULL DEFAULT '',
     logo_data_url TEXT NOT NULL DEFAULT '',
+    tagline TEXT NOT NULL DEFAULT '',
+    about TEXT NOT NULL DEFAULT '',
+    maps_url TEXT NOT NULL DEFAULT '',
+    cover_image_url TEXT NOT NULL DEFAULT '',
+    gallery_json TEXT NOT NULL DEFAULT '[]',
+    faqs_json TEXT NOT NULL DEFAULT '[]',
+    reviews_json TEXT NOT NULL DEFAULT '[]',
+    website_enabled INTEGER NOT NULL DEFAULT 1,
+    custom_domain TEXT NOT NULL DEFAULT '',
     guidance_video_url TEXT NOT NULL DEFAULT '',
     guidance_video_title TEXT NOT NULL DEFAULT 'Getting Started with MediSaaS',
     guidance_video_file_key TEXT NOT NULL DEFAULT '',
     guidance_video_file_type TEXT NOT NULL DEFAULT '',
     guidance_video_file_name TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
+  )`,
+  `CREATE TABLE IF NOT EXISTS services (
+    id TEXT PRIMARY KEY,
+    clinic_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    price_pkr INTEGER NOT NULL DEFAULT 0,
+    duration_min INTEGER NOT NULL DEFAULT 20,
+    active INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
   )`,
   `CREATE TABLE IF NOT EXISTS subscription_requests (
@@ -110,6 +135,7 @@ const SCHEMA_TABLES: string[] = [
     name TEXT NOT NULL,
     specialty TEXT NOT NULL,
     qualification TEXT NOT NULL DEFAULT 'MBBS',
+    bio TEXT NOT NULL DEFAULT '',
     fee INTEGER NOT NULL DEFAULT 2000,
     room TEXT NOT NULL DEFAULT 'Room 101',
     phone TEXT NOT NULL DEFAULT '',
@@ -119,6 +145,7 @@ const SCHEMA_TABLES: string[] = [
     end_time TEXT NOT NULL DEFAULT '15:00',
     avatar_url TEXT,
     available INTEGER NOT NULL DEFAULT 1,
+    show_on_website INTEGER NOT NULL DEFAULT 1,
     max_tokens_per_day INTEGER NOT NULL DEFAULT 25,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
@@ -153,6 +180,7 @@ const SCHEMA_TABLES: string[] = [
     reason TEXT NOT NULL,
     token_number INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'Waiting' CHECK (status IN ('Waiting', 'In Consultation', 'Completed', 'Cancelled')),
+    source TEXT NOT NULL DEFAULT 'desk',
     created_at TEXT NOT NULL,
     FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
     FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
@@ -255,6 +283,8 @@ const SCHEMA_TABLES: string[] = [
 
 const SCHEMA_INDEXES: string[] = [
   'CREATE INDEX IF NOT EXISTS idx_clinics_status ON clinics(status)',
+  'CREATE UNIQUE INDEX IF NOT EXISTS idx_clinics_slug ON clinics(slug)',
+  'CREATE INDEX IF NOT EXISTS idx_services_clinic ON services(clinic_id)',
   'CREATE INDEX IF NOT EXISTS idx_users_clinic ON users(clinic_id)',
   'CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)',
   'CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)',
@@ -272,49 +302,216 @@ const SCHEMA_INDEXES: string[] = [
   'CREATE INDEX IF NOT EXISTS idx_files_patient ON files(clinic_id, patient_id)',
 ];
 
+const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
+  { table: 'clinics', column: 'slug', ddl: 'TEXT' },
+  { table: 'clinics', column: 'custom_domain', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'clinics', column: 'website_enabled', ddl: 'INTEGER NOT NULL DEFAULT 1' },
+  { table: 'settings', column: 'slug', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'settings', column: 'whatsapp_number', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'settings', column: 'tagline', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'settings', column: 'about', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'settings', column: 'maps_url', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'settings', column: 'cover_image_url', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'settings', column: 'gallery_json', ddl: "TEXT NOT NULL DEFAULT '[]'" },
+  { table: 'settings', column: 'faqs_json', ddl: "TEXT NOT NULL DEFAULT '[]'" },
+  { table: 'settings', column: 'reviews_json', ddl: "TEXT NOT NULL DEFAULT '[]'" },
+  { table: 'settings', column: 'website_enabled', ddl: 'INTEGER NOT NULL DEFAULT 1' },
+  { table: 'settings', column: 'custom_domain', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'doctors', column: 'bio', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'doctors', column: 'show_on_website', ddl: 'INTEGER NOT NULL DEFAULT 1' },
+  { table: 'appointments', column: 'source', ddl: "TEXT NOT NULL DEFAULT 'desk'" },
+];
+
+const SHIFA_GALLERY_JSON = JSON.stringify([
+  { id: 'gal_1', url: '/src/assets/images/clinic_auth_interior_1798117795408.jpg', caption: 'Main reception & waiting lounge — Gulberg III' },
+  { id: 'gal_2', url: '/src/assets/images/doctor_tariq_portrait_1798117795678.jpg', caption: 'Internal Medicine consultation desk' },
+  { id: 'gal_3', url: '/src/assets/images/doctor_ayesha_portrait_1798117796094.jpg', caption: 'Dedicated Pediatrics wing' },
+  { id: 'gal_4', url: '/src/assets/images/doctor_usman_portrait_1798117796397.jpg', caption: 'Cardiology & ECG assessment unit' },
+]);
+
+const SHIFA_FAQS_JSON = JSON.stringify([
+  { q: 'How do I book an appointment online?', a: 'Use the AI Booking Assistant button on this page to pick a doctor, date, and time slot. You will receive a live token number immediately.' },
+  { q: 'How can I check my live token status?', a: 'Open Check Token Status, enter your phone number and token number, and view whether you are Waiting, In Consultation, or Completed—plus how many patients are ahead.' },
+  { q: 'Do you accept walk-in patients?', a: 'Yes, walk-in patients are welcome during clinic hours (09:00–21:00, Mon–Sat). Online booking reserves your spot ahead of time.' },
+  { q: 'What payment methods are accepted?', a: 'We accept Cash, JazzCash, EasyPaisa, and debit/credit cards at the reception counter.' },
+]);
+
+const SHIFA_REVIEWS_JSON = JSON.stringify([
+  { author: 'Usman H.', rating: 5, text: 'Booked my father’s cardiology token online in under a minute. Zero waiting confusion at the desk.', isDemo: true },
+  { author: 'Sana R.', rating: 5, text: 'Dr. Hira is wonderful with children. Checking how many patients were ahead from home saved us 40 minutes.', isDemo: true },
+  { author: 'Bilal K.', rating: 5, text: 'Clean clinic, polite reception staff, and very clear printed prescriptions and PKR receipts.', isDemo: true },
+]);
+
+async function ensureColumns(db: D1Database): Promise<void> {
+  const tableCols = new Map<string, Set<string>>();
+  for (const m of COLUMN_MIGRATIONS) {
+    if (!tableCols.has(m.table)) {
+      const info = await db.prepare(`PRAGMA table_info(${m.table})`).all<{ name: string }>();
+      tableCols.set(
+        m.table,
+        new Set((info.results || []).map((c) => c.name))
+      );
+    }
+    const cols = tableCols.get(m.table)!;
+    if (!cols.has(m.column)) {
+      await db.prepare(`ALTER TABLE ${m.table} ADD COLUMN ${m.column} ${m.ddl}`).run();
+      cols.add(m.column);
+    }
+  }
+}
+
+const PLAN_UPSERTS: string[] = [
+  `INSERT INTO plans (
+    id, name, monthly_pkr, yearly_pkr, tagline, doctor_limit, staff_limit, features_json, popular, active, sort_order, updated_at
+  ) VALUES (
+    'Starter', 'Starter', 2999, NULL,
+    'Essential clinic desk software for solo practitioners.',
+    '1 Doctor', 'Up to 3 Staff',
+    '["1 Doctor profile & schedule","Patient records & visit history","Token queue & appointments","PKR billing & printable receipts","WhatsApp-ready clinic support"]',
+    0, 1, 1, datetime('now')
+  )
+  ON CONFLICT(id) DO UPDATE SET
+    monthly_pkr = 2999,
+    yearly_pkr = NULL,
+    tagline = excluded.tagline,
+    doctor_limit = excluded.doctor_limit,
+    staff_limit = excluded.staff_limit,
+    features_json = excluded.features_json,
+    popular = excluded.popular,
+    active = 1,
+    sort_order = 1,
+    updated_at = datetime('now')`,
+
+  `INSERT INTO plans (
+    id, name, monthly_pkr, yearly_pkr, tagline, doctor_limit, staff_limit, features_json, popular, active, sort_order, updated_at
+  ) VALUES (
+    'Growth', 'Growth', 6999, NULL,
+    'Full clinic software with lab files, reports, and staff roles.',
+    'Up to 5 Doctors', 'Up to 15 Staff',
+    '["Up to 5 Doctors with live queues","Everything in Starter","Digital prescriptions & vitals","Patient lab & scan file uploads","Monthly revenue & doctor reports","Staff roles & admin permissions"]',
+    1, 1, 2, datetime('now')
+  )
+  ON CONFLICT(id) DO UPDATE SET
+    monthly_pkr = 6999,
+    yearly_pkr = NULL,
+    tagline = excluded.tagline,
+    doctor_limit = excluded.doctor_limit,
+    staff_limit = excluded.staff_limit,
+    features_json = excluded.features_json,
+    popular = excluded.popular,
+    active = 1,
+    sort_order = 2,
+    updated_at = datetime('now')`,
+
+  `INSERT INTO plans (
+    id, name, monthly_pkr, yearly_pkr, tagline, doctor_limit, staff_limit, features_json, popular, active, sort_order, updated_at
+  ) VALUES (
+    'Pro', 'Pro', 15000, NULL,
+    'Complete software + your own AI Clinic Website & Booking Assistant.',
+    'Unlimited Doctors', 'Unlimited Staff',
+    '["Everything in Growth (unlimited doctors & staff)","Public AI Clinic Website (#/clinic/your-name)","AI Booking Assistant with auto tokens","Live patient token status tracking link","Custom domain ready & priority support","Multi-branch ready architecture"]',
+    0, 1, 3, datetime('now')
+  )
+  ON CONFLICT(id) DO UPDATE SET
+    monthly_pkr = 15000,
+    yearly_pkr = NULL,
+    tagline = excluded.tagline,
+    doctor_limit = excluded.doctor_limit,
+    staff_limit = excluded.staff_limit,
+    features_json = excluded.features_json,
+    popular = excluded.popular,
+    active = 1,
+    sort_order = 3,
+    updated_at = datetime('now')`,
+];
+
 const SEED_STATEMENTS: string[] = [
-  `INSERT OR IGNORE INTO clinics (id, name, owner_name, email, phone, address, city, plan, billing_cycle, status, primary_color, expires_at) VALUES
-  ('platform', 'MediSaaS Platform HQ', 'Platform Owner', 'platform@medisaas.demo', '0300-0000000', 'Gulberg III', 'Lahore', 'Pro', 'yearly', 'active', '#0F766E', date('now', '+10 years')),
-  ('clinic_demo_1', 'Shifa Care Medical Center', 'Imran Qadir', 'super@medisaas.demo', '042-35781920', '24-B Gulberg III, Main Boulevard', 'Lahore', 'Growth', 'yearly', 'active', '#0F766E', date('now', '+300 days')),
-  ('clinic_demo_2', 'Al-Noor Family Clinic', 'Dr. Adeel Siddiqui', 'adeel@alnoor.demo', '021-34561122', 'Block 10, Gulshan-e-Iqbal', 'Karachi', 'Starter', 'monthly', 'active', '#0369A1', date('now', '+18 days')),
-  ('clinic_demo_3', 'Margalla Ortho Care', 'Dr. Kamran Aziz', 'kamran@margallaortho.demo', '051-2288334', 'F-10 Markaz', 'Islamabad', 'Pro', 'monthly', 'hold', '#1D4ED8', date('now', '-3 days'))`,
+  `INSERT OR IGNORE INTO clinics (id, name, slug, owner_name, email, phone, address, city, plan, billing_cycle, status, primary_color, custom_domain, website_enabled, expires_at) VALUES
+  ('platform', 'MediSaaS Platform HQ', 'platform', 'Platform Owner', 'platform@medisaas.demo', '0300-0000000', 'Gulberg III', 'Lahore', 'Pro', 'monthly', 'active', '#0F766E', '', 0, date('now', '+10 years')),
+  ('clinic_demo_1', 'Shifa Care Medical Center', 'shifa-care', 'Imran Qadir', 'super@medisaas.demo', '042-35781920', '24-B Gulberg III, Main Boulevard', 'Lahore', 'Pro', 'monthly', 'active', '#0F766E', 'shifacare.pk', 1, date('now', '+300 days')),
+  ('clinic_demo_2', 'Al-Noor Family Clinic', 'al-noor-family', 'Dr. Adeel Siddiqui', 'adeel@alnoor.demo', '021-34561122', 'Block 10, Gulshan-e-Iqbal', 'Karachi', 'Starter', 'monthly', 'active', '#0369A1', '', 1, date('now', '+18 days')),
+  ('clinic_demo_3', 'Margalla Ortho Care', 'margalla-ortho', 'Dr. Kamran Aziz', 'kamran@margallaortho.demo', '051-2288334', 'F-10 Markaz', 'Islamabad', 'Growth', 'monthly', 'hold', '#1D4ED8', '', 1, date('now', '-3 days'))`,
+
+  // Ensure demo clinic 1 stays on Pro with slug shifa-care so public website + AI booking work
+  `UPDATE clinics SET slug = 'shifa-care', plan = 'Pro', billing_cycle = 'monthly', website_enabled = 1 WHERE id = 'clinic_demo_1'`,
+  `UPDATE clinics SET slug = 'al-noor-family' WHERE id = 'clinic_demo_2' AND (slug IS NULL OR slug = '')`,
+  `UPDATE clinics SET slug = 'margalla-ortho' WHERE id = 'clinic_demo_3' AND (slug IS NULL OR slug = '')`,
+  `UPDATE clinics SET slug = 'platform' WHERE id = 'platform' AND (slug IS NULL OR slug = '')`,
 
   `INSERT OR IGNORE INTO settings (
-    clinic_id, clinic_name, logo_initials, owner_name, email, phone, address, city, plan, primary_color,
+    clinic_id, clinic_name, slug, logo_initials, owner_name, email, phone, whatsapp_number, address, city, plan, primary_color,
     open_time, close_time, working_days, default_consultation_fee, follow_up_fee,
-    emergency_fee, tax_percent, receipt_footer, registration_no, guidance_video_title
+    emergency_fee, tax_percent, receipt_footer, registration_no, tagline, about, maps_url, cover_image_url,
+    gallery_json, faqs_json, reviews_json, website_enabled, custom_domain, guidance_video_title
   ) VALUES
   (
-    'platform', 'MediSaaS Platform HQ', 'MS', 'Platform Owner', 'platform@medisaas.demo', '0300-0000000',
+    'platform', 'MediSaaS Platform HQ', 'platform', 'MS', 'Platform Owner', 'platform@medisaas.demo', '0300-0000000', '923000000000',
     'Gulberg III', 'Lahore', 'Pro', '#0F766E', '09:00', '21:00',
     '["Mon","Tue","Wed","Thu","Fri","Sat"]', 2000, 1000, 3500, 0,
-    'MediSaaS Clinic Management Platform', 'PLATFORM', 'Getting Started with MediSaaS'
+    'MediSaaS Clinic Management Platform', 'PLATFORM', '', '', '', '', '[]', '[]', '[]', 0, '', 'Getting Started with MediSaaS'
   ),
   (
-    'clinic_demo_1', 'Shifa Care Medical Center', 'SC', 'Imran Qadir', 'super@medisaas.demo', '042-35781920',
-    '24-B Gulberg III, Main Boulevard', 'Lahore', 'Growth', '#0F766E', '09:00', '21:00',
+    'clinic_demo_1', 'Shifa Care Medical Center', 'shifa-care', 'SC', 'Imran Qadir', 'super@medisaas.demo', '042-35781920', '923004411220',
+    '24-B Gulberg III, Main Boulevard', 'Lahore', 'Pro', '#0F766E', '09:00', '21:00',
     '["Mon","Tue","Wed","Thu","Fri","Sat"]', 2000, 1000, 3500, 0,
     'Thank you for visiting Shifa Care. Please bring this receipt on your next follow-up visit within 7 days.',
-    'PHC-LHR-88412', 'Shifa Care Quick Staff Orientation'
+    'PHC-LHR-88412',
+    'Multi-specialty outpatient care with instant online token booking.',
+    'Shifa Care Medical Center serves families across Gulberg III and central Lahore with FCPS-qualified specialists in General Medicine, Pediatrics, Cardiology, and Dermatology. Book your consultation online with live token tracking and transparent PKR fees.',
+    'https://maps.google.com/?q=Gulberg+III+Main+Boulevard+Lahore',
+    '/src/assets/images/clinic_auth_interior_1798117795408.jpg',
+    '${SHIFA_GALLERY_JSON.replace(/'/g, "''")}',
+    '${SHIFA_FAQS_JSON.replace(/'/g, "''")}',
+    '${SHIFA_REVIEWS_JSON.replace(/'/g, "''")}',
+    1, 'shifacare.pk', 'Shifa Care Quick Staff Orientation'
   ),
   (
-    'clinic_demo_2', 'Al-Noor Family Clinic', 'AN', 'Dr. Adeel Siddiqui', 'adeel@alnoor.demo', '021-34561122',
+    'clinic_demo_2', 'Al-Noor Family Clinic', 'al-noor-family', 'AN', 'Dr. Adeel Siddiqui', 'adeel@alnoor.demo', '021-34561122', '923001122334',
     'Block 10, Gulshan-e-Iqbal', 'Karachi', 'Starter', '#0369A1', '10:00', '22:00',
     '["Mon","Tue","Wed","Thu","Fri","Sat"]', 1500, 800, 2500, 0,
-    'Thank you for visiting Al-Noor Family Clinic.', 'SHCC-KHI-44109', 'Getting Started with MediSaaS'
+    'Thank you for visiting Al-Noor Family Clinic.', 'SHCC-KHI-44109',
+    'Trusted family healthcare in Gulshan-e-Iqbal.', '', '', '', '[]', '[]', '[]', 1, '', 'Getting Started with MediSaaS'
   ),
   (
-    'clinic_demo_3', 'Margalla Ortho Care', 'MO', 'Dr. Kamran Aziz', 'kamran@margallaortho.demo', '051-2288334',
-    'F-10 Markaz', 'Islamabad', 'Pro', '#1D4ED8', '09:00', '20:00',
+    'clinic_demo_3', 'Margalla Ortho Care', 'margalla-ortho', 'MO', 'Dr. Kamran Aziz', 'kamran@margallaortho.demo', '051-2288334', '923335566778',
+    'F-10 Markaz', 'Islamabad', 'Growth', '#1D4ED8', '09:00', '20:00',
     '["Mon","Tue","Wed","Thu","Fri","Sat"]', 3000, 1500, 4500, 0,
-    'Thank you for visiting Margalla Ortho Care.', 'IHRA-ISB-55210', 'Getting Started with MediSaaS'
+    'Thank you for visiting Margalla Ortho Care.', 'IHRA-ISB-55210',
+    'Orthopedic & joint care clinic in F-10 Markaz.', '', '', '', '[]', '[]', '[]', 1, '', 'Getting Started with MediSaaS'
   )`,
 
-  `INSERT OR IGNORE INTO doctors (id, clinic_id, name, specialty, qualification, fee, room, phone, email, days, start_time, end_time, available, max_tokens_per_day) VALUES
-  ('doc_1', 'clinic_demo_1', 'Dr. Tariq Khan', 'General Physician', 'MBBS, FCPS (Medicine)', 2000, 'Room 101', '0300-4411220', 'doctor@medisaas.demo', '["Mon","Tue","Wed","Thu","Fri","Sat"]', '09:00', '14:00', 1, 30),
-  ('doc_2', 'clinic_demo_1', 'Dr. Hira Khan', 'Pediatrician', 'MBBS, FCPS (Pediatrics)', 2500, 'Room 102', '0321-8899114', 'hira.khan@medisaas.demo', '["Mon","Tue","Wed","Thu","Fri"]', '10:00', '16:00', 1, 25),
-  ('doc_3', 'clinic_demo_1', 'Dr. Usman Farooq', 'Cardiologist', 'MBBS, MD (Cardiology)', 3500, 'Room 201', '0333-5544229', 'usman.farooq@medisaas.demo', '["Mon","Wed","Fri","Sat"]', '15:00', '20:00', 1, 20),
-  ('doc_4', 'clinic_demo_1', 'Dr. Sana Qureshi', 'Dermatologist', 'MBBS, FCPS (Dermatology)', 3000, 'Room 202', '0345-6677881', 'sana.qureshi@medisaas.demo', '["Tue","Thu","Sat"]', '11:00', '17:00', 0, 22)`,
+  `UPDATE settings SET
+    slug = 'shifa-care',
+    plan = 'Pro',
+    whatsapp_number = CASE WHEN whatsapp_number = '' THEN '923004411220' ELSE whatsapp_number END,
+    tagline = CASE WHEN tagline = '' THEN 'Multi-specialty outpatient care with instant online token booking.' ELSE tagline END,
+    about = CASE WHEN about = '' THEN 'Shifa Care Medical Center serves families across Gulberg III and central Lahore with FCPS-qualified specialists in General Medicine, Pediatrics, Cardiology, and Dermatology. Book your consultation online with live token tracking and transparent PKR fees.' ELSE about END,
+    maps_url = CASE WHEN maps_url = '' THEN 'https://maps.google.com/?q=Gulberg+III+Main+Boulevard+Lahore' ELSE maps_url END,
+    cover_image_url = CASE WHEN cover_image_url = '' THEN '/src/assets/images/clinic_auth_interior_1798117795408.jpg' ELSE cover_image_url END,
+    gallery_json = CASE WHEN gallery_json = '[]' OR gallery_json = '' THEN '${SHIFA_GALLERY_JSON.replace(/'/g, "''")}' ELSE gallery_json END,
+    faqs_json = CASE WHEN faqs_json = '[]' OR faqs_json = '' THEN '${SHIFA_FAQS_JSON.replace(/'/g, "''")}' ELSE faqs_json END,
+    reviews_json = CASE WHEN reviews_json = '[]' OR reviews_json = '' THEN '${SHIFA_REVIEWS_JSON.replace(/'/g, "''")}' ELSE reviews_json END,
+    website_enabled = 1
+  WHERE clinic_id = 'clinic_demo_1'`,
+
+  `INSERT OR IGNORE INTO services (id, clinic_id, name, description, price_pkr, duration_min, active, sort_order) VALUES
+  ('srv_1', 'clinic_demo_1', 'General Physician OPD', 'Fever, diabetes, hypertension, thyroid, and routine adult checkups.', 2000, 15, 1, 1),
+  ('srv_2', 'clinic_demo_1', 'Pediatrics & Child Care', 'Newborn checkups, vaccinations, growth monitoring, and seasonal illness.', 2500, 20, 1, 2),
+  ('srv_3', 'clinic_demo_1', 'Cardiology & 12-Lead ECG', 'Heart evaluation, blood pressure management, and in-clinic ECG.', 3500, 25, 1, 3),
+  ('srv_4', 'clinic_demo_1', 'Dermatology & Skin Care', 'Acne, eczema, hair loss, allergy testing, and minor skin procedures.', 3000, 20, 1, 4),
+  ('srv_5', 'clinic_demo_1', 'Lab Sample Collection', 'HbA1c, CBC, lipid profile, thyroid panel, and fasting glucose.', 1200, 10, 1, 5),
+  ('srv_6', 'clinic_demo_1', 'Emergency & IV Stabilization', 'Priority walk-in triage, nebulization, dressing, and IV drip.', 3500, 30, 1, 6)`,
+
+  `INSERT OR IGNORE INTO doctors (id, clinic_id, name, specialty, qualification, bio, fee, room, phone, email, days, start_time, end_time, avatar_url, available, show_on_website, max_tokens_per_day) VALUES
+  ('doc_1', 'clinic_demo_1', 'Dr. Tariq Khan', 'General Physician', 'MBBS, FCPS (Medicine)', '14+ years managing diabetes, hypertension, thyroid disorders, and preventive adult medicine.', 2000, 'Room 101', '0300-4411220', 'doctor@medisaas.demo', '["Mon","Tue","Wed","Thu","Fri","Sat"]', '09:00', '14:00', '/src/assets/images/doctor_tariq_portrait_1798117795678.jpg', 1, 1, 30),
+  ('doc_2', 'clinic_demo_1', 'Dr. Hira Khan', 'Pediatrician', 'MBBS, FCPS (Pediatrics)', 'Dedicated child specialist focused on pediatric asthma, immunization, and family nutrition.', 2500, 'Room 102', '0321-8899114', 'hira.khan@medisaas.demo', '["Mon","Tue","Wed","Thu","Fri"]', '10:00', '16:00', '/src/assets/images/doctor_ayesha_portrait_1798117796094.jpg', 1, 1, 25),
+  ('doc_3', 'clinic_demo_1', 'Dr. Usman Farooq', 'Cardiologist', 'MBBS, MD (Cardiology)', 'Senior consultant cardiologist experienced in ECG interpretation, chest pain triage, and heart risk control.', 3500, 'Room 201', '0333-5544229', 'usman.farooq@medisaas.demo', '["Mon","Wed","Fri","Sat"]', '15:00', '20:00', '/src/assets/images/doctor_usman_portrait_1798117796397.jpg', 1, 1, 20),
+  ('doc_4', 'clinic_demo_1', 'Dr. Sana Qureshi', 'Dermatologist', 'MBBS, FCPS (Dermatology)', 'Board-certified dermatologist treating acne, eczema, pigmentation, and clinical hair restoration.', 3000, 'Room 202', '0345-6677881', 'sana.qureshi@medisaas.demo', '["Tue","Thu","Sat"]', '11:00', '17:00', '/src/assets/images/doctor_hina_portrait_1798117795066.jpg', 1, 1, 22)`,
+
+  `UPDATE doctors SET avatar_url = '/src/assets/images/doctor_tariq_portrait_1798117795678.jpg', bio = CASE WHEN bio = '' THEN '14+ years managing diabetes, hypertension, thyroid disorders, and preventive adult medicine.' ELSE bio END, show_on_website = 1 WHERE id = 'doc_1'`,
+  `UPDATE doctors SET avatar_url = '/src/assets/images/doctor_ayesha_portrait_1798117796094.jpg', bio = CASE WHEN bio = '' THEN 'Dedicated child specialist focused on pediatric asthma, immunization, and family nutrition.' ELSE bio END, show_on_website = 1 WHERE id = 'doc_2'`,
+  `UPDATE doctors SET avatar_url = '/src/assets/images/doctor_usman_portrait_1798117796397.jpg', bio = CASE WHEN bio = '' THEN 'Senior consultant cardiologist experienced in ECG interpretation, chest pain triage, and heart risk control.' ELSE bio END, show_on_website = 1 WHERE id = 'doc_3'`,
+  `UPDATE doctors SET avatar_url = '/src/assets/images/doctor_hina_portrait_1798117795066.jpg', bio = CASE WHEN bio = '' THEN 'Board-certified dermatologist treating acne, eczema, pigmentation, and clinical hair restoration.' ELSE bio END, show_on_website = 1 WHERE id = 'doc_4'`,
 
   `INSERT OR IGNORE INTO users (id, clinic_id, name, username, email, password_hash, role, doctor_id, must_change_password, guidance_seen, active) VALUES
   ('usr_platform', 'platform', 'Platform Admin', 'platform.admin', 'platform@medisaas.demo', 'pbkdf2$100000$423d26691c9a3345bf48649022823daa$2047fe8a9aeaf56bc1eeb7c646e52f0558eca78671f5c39bbeba68ddbe623b35', 'platform_admin', NULL, 0, 1, 1),
@@ -324,54 +521,29 @@ const SEED_STATEMENTS: string[] = [
   ('usr_doctor', 'clinic_demo_1', 'Dr. Tariq Khan', 'dr.tariq', 'doctor@medisaas.demo', 'pbkdf2$100000$551b79546a8ed04ac8e63317b5a80982$38e1b32e1e20e09f6650fe2cf73739ef3235213c49d7dff39b9945fbef23a189', 'doctor', 'doc_1', 0, 1, 1),
   ('usr_reception', 'clinic_demo_1', 'Amna Rasheed', 'amna.desk', 'reception@medisaas.demo', 'pbkdf2$100000$2fd43dc32d235d9bfddac9ef677ae266$0a129d03860fa3885a8fd5be8d261449da7dbfcb2648898887a1ba755dea5c39', 'receptionist', NULL, 0, 0, 1)`,
 
-  `INSERT OR IGNORE INTO plans (
-    id, name, monthly_pkr, yearly_pkr, tagline, doctor_limit, staff_limit, features_json, popular, active, sort_order
-  ) VALUES
-  (
-    'Starter', 'Starter', 4999, NULL,
-    'Essential digital desk for solo practitioners and small clinics.',
-    '1 Doctor', 'Up to 3 Staff',
-    '["1 Doctor profile & schedule","Patient records & visit history","Token queue & appointments","PKR billing & printable receipts","WhatsApp-ready clinic support"]',
-    0, 1, 1
-  ),
-  (
-    'Growth', 'Growth', 9999, NULL,
-    'Complete clinic operations with files, reports, and staff roles.',
-    'Up to 5 Doctors', 'Up to 15 Staff',
-    '["Up to 5 Doctors with live queues","Everything in Starter","Digital prescriptions & vitals","Patient lab & scan file uploads","Monthly revenue & doctor reports","Staff roles & admin permissions"]',
-    1, 1, 2
-  ),
-  (
-    'Pro', 'Pro', 19999, NULL,
-    'Multi-branch ready platform for busy medical centers.',
-    'Unlimited Doctors', 'Unlimited Staff',
-    '["Unlimited doctors & staff accounts","Everything in Growth","Multi-branch ready architecture","Custom clinic branding & guidance video","Priority onboarding & phone support"]',
-    0, 1, 3
-  )`,
-
   `INSERT OR IGNORE INTO subscription_requests (
     id, reference_no, clinic_name, owner_name, email, phone, city, plan, billing_cycle,
     amount_pkr, payment_method, transaction_id, notes, status, reviewed_by, reviewed_at, created_clinic_id, created_at
   ) VALUES
   (
     'req_demo_1', 'REQ-2026-1001', 'Rehman Heart & Medical Clinic', 'Dr. Salman Rehman',
-    'salman@rehmanclinic.pk', '0300-7744112', 'Rawalpindi', 'Growth', 'yearly',
-    99990, 'Bank Transfer', 'HBL-88492014', 'Paid yearly Growth plan via HBL online transfer. Please activate ASAP.', 'Pending', NULL, NULL, NULL, datetime('now')
+    'salman@rehmanclinic.pk', '0300-7744112', 'Rawalpindi', 'Pro', 'monthly',
+    15000, 'Bank Transfer', 'HBL-88492014', 'Monthly Pro plan with AI Clinic Website & Booking Assistant.', 'Pending', NULL, NULL, NULL, datetime('now')
   ),
   (
     'req_demo_2', 'REQ-2026-1002', 'City Care Poly Clinic', 'Faisal Mahmood',
-    'faisal@citycare.pk', '0321-5519820', 'Faisalabad', 'Pro', 'monthly',
-    19999, 'JazzCash', 'JC-29104488', 'JazzCash transfer completed from 0301-5519820.', 'Pending', NULL, NULL, NULL, datetime('now', '-1 days')
+    'faisal@citycare.pk', '0321-5519820', 'Faisalabad', 'Growth', 'monthly',
+    6999, 'JazzCash', 'JC-29104488', 'JazzCash transfer completed from 0301-5519820.', 'Pending', NULL, NULL, NULL, datetime('now', '-1 days')
   ),
   (
     'req_demo_3', 'REQ-2026-1000', 'Al-Noor Family Clinic', 'Dr. Adeel Siddiqui',
     'adeel@alnoor.demo', '021-34561122', 'Karachi', 'Starter', 'monthly',
-    4999, 'EasyPaisa', 'EP-66120983', 'Approved & provisioned Starter portal.', 'Approved', 'Platform Admin', datetime('now', '-24 days'), 'clinic_demo_2', datetime('now', '-25 days')
+    2999, 'EasyPaisa', 'EP-66120983', 'Approved & provisioned Starter portal.', 'Approved', 'Platform Admin', datetime('now', '-24 days'), 'clinic_demo_2', datetime('now', '-25 days')
   ),
   (
     'req_demo_4', 'REQ-2026-0999', 'Indus Valley Health', 'Tariq Mahmood',
     'tariq@indusvalley.pk', '0333-4499110', 'Multan', 'Growth', 'monthly',
-    9999, 'Bank Transfer', 'MEZ-00019283', 'Payment slip amount did not match Growth plan.', 'Rejected', 'Platform Admin', datetime('now', '-12 days'), NULL, datetime('now', '-13 days')
+    6999, 'Bank Transfer', 'MEZ-00019283', 'Payment slip amount did not match Growth plan.', 'Rejected', 'Platform Admin', datetime('now', '-12 days'), NULL, datetime('now', '-13 days')
   )`,
 
   `INSERT OR IGNORE INTO staff (id, clinic_id, name, email, phone, role, shift, joined_date, active, doctor_id) VALUES
@@ -392,12 +564,12 @@ const SEED_STATEMENTS: string[] = [
   ('pat_5', 'clinic_demo_1', 'MR-2405', 'Kamran Malik', 37, 'Male', '0345-9081234', '33100-7483920-5', 'A-', 'Faisalabad', 'Aspirin', 'Gastritis', date('now', '-14 days'), date('now')),
   ('pat_6', 'clinic_demo_1', 'MR-2406', 'Sadia Mehmood', 34, 'Female', '0302-6612398', '35202-3318290-6', 'B+', 'Lahore', 'None', 'Hypothyroidism', date('now', '-12 days'), date('now'))`,
 
-  `INSERT OR IGNORE INTO appointments (id, clinic_id, patient_id, patient_name, doctor_id, doctor_name, date, time, reason, token_number, status, created_at) VALUES
-  ('apt_1', 'clinic_demo_1', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', date('now'), '09:15', 'Diabetes & BP follow-up', 1, 'Completed', date('now')),
-  ('apt_2', 'clinic_demo_1', 'pat_5', 'Kamran Malik', 'doc_1', 'Dr. Tariq Khan', date('now'), '09:45', 'Persistent acidity & nausea', 2, 'In Consultation', date('now')),
-  ('apt_3', 'clinic_demo_1', 'pat_6', 'Sadia Mehmood', 'doc_1', 'Dr. Tariq Khan', date('now'), '10:15', 'Thyroid lab review', 3, 'Waiting', date('now')),
-  ('apt_4', 'clinic_demo_1', 'pat_3', 'Hamza Raza', 'doc_2', 'Dr. Hira Khan', date('now'), '10:30', 'Wheezing & cough', 1, 'Waiting', date('now')),
-  ('apt_5', 'clinic_demo_1', 'pat_4', 'Fatima Noor', 'doc_3', 'Dr. Usman Farooq', date('now'), '15:15', 'ECG review', 1, 'Waiting', date('now'))`,
+  `INSERT OR IGNORE INTO appointments (id, clinic_id, patient_id, patient_name, doctor_id, doctor_name, date, time, reason, token_number, status, source, created_at) VALUES
+  ('apt_1', 'clinic_demo_1', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', date('now'), '09:15', 'Diabetes & BP follow-up', 1, 'Completed', 'desk', date('now')),
+  ('apt_2', 'clinic_demo_1', 'pat_5', 'Kamran Malik', 'doc_1', 'Dr. Tariq Khan', date('now'), '09:45', 'Persistent acidity & nausea', 2, 'In Consultation', 'desk', date('now')),
+  ('apt_3', 'clinic_demo_1', 'pat_6', 'Sadia Mehmood', 'doc_1', 'Dr. Tariq Khan', date('now'), '10:15', 'Thyroid lab review', 3, 'Waiting', 'website_ai', date('now')),
+  ('apt_4', 'clinic_demo_1', 'pat_3', 'Hamza Raza', 'doc_2', 'Dr. Hira Khan', date('now'), '10:30', 'Wheezing & cough', 1, 'Waiting', 'website_ai', date('now')),
+  ('apt_5', 'clinic_demo_1', 'pat_4', 'Fatima Noor', 'doc_3', 'Dr. Usman Farooq', date('now'), '15:15', 'ECG review', 1, 'Waiting', 'desk', date('now'))`,
 
   `INSERT OR IGNORE INTO prescriptions (id, clinic_id, patient_id, doctor_id, doctor_name, date, diagnosis, notes, items_json) VALUES
   ('rx_1', 'clinic_demo_1', 'pat_1', 'doc_1', 'Dr. Tariq Khan', date('now'), 'Type 2 Diabetes Mellitus', 'Repeat HbA1c in 3 months.', '[{"medicine":"Tab. Glucophage 500mg","dosage":"1-0-1","duration":"30 days","instructions":"After meals"}]'),
@@ -429,7 +601,9 @@ export const onRequestGet: PagesFunction = async ({ env }) => {
 
   try {
     await env.DB.batch(SCHEMA_TABLES.map((sql) => env.DB.prepare(sql)));
+    await ensureColumns(env.DB);
     await env.DB.batch(SCHEMA_INDEXES.map((sql) => env.DB.prepare(sql)));
+    await env.DB.batch(PLAN_UPSERTS.map((sql) => env.DB.prepare(sql)));
     await env.DB.batch(SEED_STATEMENTS.map((sql) => env.DB.prepare(sql)));
 
     const { results } = await env.DB.prepare(
@@ -437,7 +611,7 @@ export const onRequestGet: PagesFunction = async ({ env }) => {
     ).all<{ name: string }>();
 
     const tables = (results || []).map((row) => row.name);
-    return json({ ok: true, tables, seeded: true });
+    return json({ ok: true, tables, seeded: true, plansUpdated: { Starter: 2999, Growth: 6999, Pro: 15000 } });
   } catch (err) {
     console.error('Database setup failed:', err);
     return json(

@@ -4,6 +4,7 @@ import {
   Patient,
   Doctor,
   Appointment,
+  AppointmentSource,
   AppointmentStatus,
   Prescription,
   VitalRecord,
@@ -34,8 +35,11 @@ import {
   generateId,
   getClinicAccessBlockMessage,
   isClinicAdminRole,
+  isProPlan,
   normalizeClinicStatus,
+  normalizePhoneDigits,
   normalizeRole,
+  slugifyClinicName,
   todayISO,
 } from './utils';
 import { apiRequest } from './api';
@@ -46,8 +50,8 @@ import {
   fileToDataUrl,
 } from './fileDb';
 
-const STORAGE_KEY = 'medisaas_clinic_data_v2';
-const LEGACY_STORAGE_KEY = 'medisaas_clinic_data_v1';
+const STORAGE_KEY = 'medisaas_clinic_data_v3';
+const LEGACY_STORAGE_KEYS = ['medisaas_clinic_data_v2', 'medisaas_clinic_data_v1'];
 
 export type DataMode = 'checking' | 'api' | 'demo';
 
@@ -76,7 +80,7 @@ export interface SubmitSubscriptionInput {
   phone: string;
   city: string;
   plan: PlanTier;
-  billingCycle: BillingCycle;
+  billingCycle?: BillingCycle;
   paymentMethod: ManualPaymentMethod;
   transactionId: string;
   notes?: string;
@@ -85,6 +89,7 @@ export interface SubmitSubscriptionInput {
 
 export interface ProvisionClinicInput {
   clinicName: string;
+  slug?: string;
   ownerName: string;
   email: string;
   phone: string;
@@ -93,6 +98,8 @@ export interface ProvisionClinicInput {
   billingCycle?: BillingCycle;
   primaryColor: string;
   logoDataUrl?: string;
+  customDomain?: string;
+  websiteEnabled?: boolean;
   guidanceVideoUrl?: string;
   expiresAt?: string;
   username: string;
@@ -101,26 +108,58 @@ export interface ProvisionClinicInput {
 
 export interface EditClinicInput {
   name: string;
+  slug?: string;
   ownerName: string;
   email: string;
   phone: string;
   city: string;
   plan: PlanTier;
-  billingCycle: BillingCycle;
+  billingCycle?: BillingCycle;
   primaryColor: string;
   logoDataUrl?: string;
+  customDomain?: string;
+  websiteEnabled?: boolean;
   guidanceVideoUrl?: string;
   expiresAt?: string;
 }
 
 export interface IssuedCredentials {
   clinicName: string;
+  slug?: string;
   ownerName: string;
   username: string;
   email: string;
   phone: string;
   tempPassword: string;
   plan: PlanTier;
+  websitePath?: string;
+  aiBookingPath?: string;
+}
+
+export interface PublicDemoBookingInput {
+  doctorId: string;
+  date: string;
+  time: string;
+  patientName: string;
+  phone: string;
+  reason?: string;
+  source?: AppointmentSource;
+}
+
+export interface PublicDemoBookingResult {
+  ok: boolean;
+  error?: string;
+  booking?: {
+    tokenNumber: number;
+    doctorName: string;
+    doctorRoom: string;
+    feePkr: number;
+    date: string;
+    time: string;
+    status: AppointmentStatus;
+    phone: string;
+    patientName: string;
+  };
 }
 
 interface StoreContextValue {
@@ -154,11 +193,13 @@ interface StoreContextValue {
     date: string;
     time: string;
     reason: string;
+    source?: AppointmentSource;
   }) => Appointment | null;
   updateAppointmentStatus: (id: string, status: AppointmentStatus) => void;
   callNextToken: (doctorId?: string, date?: string) => Appointment | null;
   // Doctors
   addDoctor: (doc: Omit<Doctor, 'id'>) => void;
+  updateDoctor: (id: string, updates: Partial<Omit<Doctor, 'id'>>) => Promise<{ ok: boolean; error?: string }>;
   toggleDoctorAvailability: (id: string) => void;
   // Billing
   createBill: (input: {
@@ -223,8 +264,10 @@ interface StoreContextValue {
     newTempPassword: string
   ) => Promise<{ ok: boolean; credentials?: IssuedCredentials; error?: string }>;
   updatePlans: (plans: PlanConfig[]) => Promise<{ ok: boolean; error?: string }>;
-  // Settings
+  // Settings & Media
   updateSettings: (updates: Partial<ClinicSettings>) => void;
+  uploadPublicMedia: (file: File) => Promise<{ ok: boolean; url?: string; error?: string }>;
+  bookPublicDemoAppointment: (slug: string, input: PublicDemoBookingInput) => PublicDemoBookingResult;
   resetDemoData: () => void;
 }
 
@@ -234,53 +277,95 @@ function normalizeSettings(raw: Partial<ClinicSettings> | undefined, fallback: C
   return {
     ...fallback,
     ...(raw || {}),
+    slug: raw?.slug || fallback.slug || slugifyClinicName(raw?.clinicName || fallback.clinicName || 'clinic'),
     logoInitials: (raw?.logoInitials || fallback.logoInitials || 'MS').slice(0, 3).toUpperCase(),
     primaryColor: raw?.primaryColor || fallback.primaryColor || '#0F766E',
     taxPercent: Number.isFinite(Number(raw?.taxPercent)) ? Number(raw?.taxPercent) : 0,
     guidanceVideoTitle:
       raw?.guidanceVideoTitle || fallback.guidanceVideoTitle || 'Getting Started with MediSaaS',
+    services: Array.isArray(raw?.services) ? raw.services : fallback.services || [],
+    gallery: Array.isArray(raw?.gallery) ? raw.gallery : fallback.gallery || [],
+    faqs: Array.isArray(raw?.faqs) ? raw.faqs : fallback.faqs || [],
+    reviews: Array.isArray(raw?.reviews) ? raw.reviews : fallback.reviews || [],
+    websiteEnabled:
+      raw?.websiteEnabled !== undefined ? Boolean(raw.websiteEnabled) : Boolean(fallback.websiteEnabled),
   };
 }
 
 function loadInitialState(): ClinicDataState {
   const seed = createSeedData();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
+    const rawCurrent = localStorage.getItem(STORAGE_KEY);
+    const raw =
+      rawCurrent ||
+      LEGACY_STORAGE_KEYS.map((k) => localStorage.getItem(k)).find(Boolean) ||
+      null;
     if (raw) {
       const parsed = JSON.parse(raw) as ClinicDataState;
       if (parsed && Array.isArray(parsed.patients) && parsed.settings) {
+        const isLegacy = !rawCurrent;
         const mergedAccounts = [...(Array.isArray(parsed.accounts) ? parsed.accounts : [])].map((a) => ({
           ...a,
           role: normalizeRole(a.role),
+          plan: isLegacy && a.clinicId === 'clinic_demo_1' ? ('Pro' as PlanTier) : a.plan,
         }));
         for (const seedAcc of seed.accounts) {
           if (!mergedAccounts.some((a) => a.email.toLowerCase() === seedAcc.email.toLowerCase())) {
             mergedAccounts.push(seedAcc);
           }
         }
+        const mergedClinics = Array.isArray(parsed.clientClinics)
+          ? parsed.clientClinics.map((c) => {
+              const baseSlug = c.slug || slugifyClinicName(c.name);
+              const nextPlan = isLegacy && c.id === 'clinic_demo_1' ? ('Pro' as PlanTier) : c.plan;
+              return {
+                ...c,
+                slug: c.id === 'clinic_demo_1' ? c.slug || 'shifa-care' : baseSlug,
+                plan: nextPlan,
+                billingCycle: 'monthly' as BillingCycle,
+                status: normalizeClinicStatus(c.status),
+                websiteEnabled:
+                  c.websiteEnabled !== undefined ? Boolean(c.websiteEnabled) : isProPlan(nextPlan),
+                usersCount: c.usersCount ?? 1,
+                patientsCount: c.patientsCount ?? 0,
+              };
+            })
+          : seed.clientClinics;
+        const mergedDoctors = Array.isArray(parsed.doctors)
+          ? parsed.doctors.map((d) => {
+              const seedDoc = seed.doctors.find((sd) => sd.id === d.id);
+              return {
+                ...d,
+                bio: d.bio ?? seedDoc?.bio ?? '',
+                showOnWebsite: d.showOnWebsite !== undefined ? Boolean(d.showOnWebsite) : true,
+              };
+            })
+          : seed.doctors;
+        const nextPlans =
+          !isLegacy && Array.isArray(parsed.plans) && parsed.plans.length > 0
+            ? parsed.plans.map((p) => ({ ...p, yearlyPkr: null }))
+            : PLAN_CATALOG.map((p) => ({ ...p, features: [...p.features] }));
+        const normalizedSettings = normalizeSettings(parsed.settings, seed.settings);
+        if (isLegacy) {
+          normalizedSettings.plan = 'Pro';
+          normalizedSettings.slug = normalizedSettings.slug || 'shifa-care';
+          normalizedSettings.websiteEnabled = true;
+        }
         return {
           ...parsed,
+          doctors: mergedDoctors,
           files: Array.isArray(parsed.files) ? parsed.files : seed.files,
           staff: Array.isArray(parsed.staff)
             ? parsed.staff.map((s) => ({ ...s, role: normalizeRole(s.role) }))
             : seed.staff,
           accounts: mergedAccounts,
-          subscriptionRequests: Array.isArray(parsed.subscriptionRequests)
-            ? parsed.subscriptionRequests
-            : seed.subscriptionRequests,
-          clientClinics: Array.isArray(parsed.clientClinics)
-            ? parsed.clientClinics.map((c) => ({
-                ...c,
-                status: normalizeClinicStatus(c.status),
-                usersCount: c.usersCount ?? 1,
-                patientsCount: c.patientsCount ?? 0,
-              }))
-            : seed.clientClinics,
-          plans:
-            Array.isArray(parsed.plans) && parsed.plans.length > 0
-              ? parsed.plans
-              : PLAN_CATALOG.map((p) => ({ ...p, features: [...p.features] })),
-          settings: normalizeSettings(parsed.settings, seed.settings),
+          subscriptionRequests:
+            !isLegacy && Array.isArray(parsed.subscriptionRequests)
+              ? parsed.subscriptionRequests
+              : seed.subscriptionRequests,
+          clientClinics: mergedClinics,
+          plans: nextPlans,
+          settings: normalizedSettings,
           currentUser: parsed.currentUser
             ? { ...parsed.currentUser, role: normalizeRole(parsed.currentUser.role) }
             : null,
@@ -830,7 +915,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const bookAppointment = useCallback(
-    (input: { patientId: string; doctorId: string; date: string; time: string; reason: string }) => {
+    (input: {
+      patientId: string;
+      doctorId: string;
+      date: string;
+      time: string;
+      reason: string;
+      source?: AppointmentSource;
+    }) => {
       const patient = state.patients.find((p) => p.id === input.patientId);
       const doctor = state.doctors.find((d) => d.id === input.doctorId);
       if (!patient || !doctor) return null;
@@ -851,6 +943,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         reason: input.reason.trim(),
         tokenNumber: maxToken + 1,
         status: 'Waiting',
+        source: input.source || 'desk',
         createdAt: todayISO(),
       };
 
@@ -864,7 +957,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (dataMode === 'api') {
         void apiRequest<{ appointment: Appointment }>('/api/appointments', {
           method: 'POST',
-          body: JSON.stringify(input),
+          body: JSON.stringify({ ...input, source: input.source || 'desk' }),
         }).then((res) => {
           if (res.ok && res.data?.appointment) {
             setState((prev) => ({
@@ -984,6 +1077,38 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         });
       }
       showToast(`${newDoc.name} added to doctors directory`);
+    },
+    [dataMode, showToast]
+  );
+
+  const updateDoctor = useCallback(
+    async (
+      id: string,
+      updates: Partial<Omit<Doctor, 'id'>>
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest<{ doctor?: Doctor }>(`/api/doctors/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(updates),
+        });
+        if (!res.ok) {
+          showToast(res.error || 'Could not update doctor.', 'error');
+          return { ok: false, error: res.error || 'Could not update doctor.' };
+        }
+        setState((prev) => ({
+          ...prev,
+          doctors: prev.doctors.map((d) =>
+            d.id === id ? { ...d, ...updates, ...(res.data?.doctor || {}) } : d
+          ),
+        }));
+      } else {
+        setState((prev) => ({
+          ...prev,
+          doctors: prev.doctors.map((d) => (d.id === id ? { ...d, ...updates } : d)),
+        }));
+      }
+      showToast('Doctor profile updated');
+      return { ok: true };
     },
     [dataMode, showToast]
   );
@@ -1385,7 +1510,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           fd.append('phone', input.phone);
           fd.append('city', input.city);
           fd.append('plan', input.plan);
-          fd.append('billingCycle', input.billingCycle);
+          fd.append('billingCycle', 'monthly');
           fd.append('paymentMethod', input.paymentMethod);
           fd.append('transactionId', input.transactionId);
           fd.append('notes', input.notes || '');
@@ -1430,8 +1555,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         phone: input.phone.trim(),
         city: input.city.trim(),
         plan: input.plan,
-        billingCycle: input.billingCycle,
-        amountPkr: computePlanPrice(input.plan, input.billingCycle, state.plans),
+        billingCycle: 'monthly',
+        amountPkr: computePlanPrice(input.plan, 'monthly', state.plans),
         paymentMethod: input.paymentMethod,
         transactionId: input.transactionId.trim(),
         screenshotName,
@@ -1471,17 +1596,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       reqId: string,
       input: ProvisionClinicInput
     ): Promise<{ ok: boolean; credentials?: IssuedCredentials; error?: string }> => {
+      const requestedSlug = slugifyClinicName(input.slug || input.clinicName);
       if (dataMode === 'api') {
         const res = await apiRequest<{
           clinic: ClientClinic;
-          credentials: { username: string; email: string; tempPassword: string };
+          credentials: {
+            username: string;
+            email: string;
+            tempPassword: string;
+            websitePath?: string;
+            aiBookingPath?: string;
+          };
         }>(`/api/platform/requests/${encodeURIComponent(reqId)}/approve`, {
           method: 'POST',
-          body: JSON.stringify(input),
+          body: JSON.stringify({ ...input, slug: requestedSlug, billingCycle: 'monthly' }),
         });
         if (!res.ok || !res.data?.clinic) {
           return { ok: false, error: res.error || 'Could not approve request.' };
         }
+        const finalSlug = res.data.clinic.slug || requestedSlug;
         setState((prev) => ({
           ...prev,
           clientClinics: [res.data!.clinic, ...prev.clientClinics],
@@ -1496,32 +1629,44 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ok: true,
           credentials: {
             clinicName: input.clinicName,
+            slug: finalSlug,
             ownerName: input.ownerName,
             username: res.data.credentials.username,
             email: res.data.credentials.email,
             phone: input.phone,
             tempPassword: res.data.credentials.tempPassword,
             plan: input.plan,
+            websitePath: res.data.credentials.websitePath || `#/clinic/${finalSlug}`,
+            aiBookingPath: res.data.credentials.aiBookingPath || `#/clinic/${finalSlug}?book=1`,
           },
         };
       }
 
       const clinicId = generateId('clinic');
-      const billingCycle = input.billingCycle || 'monthly';
+      const existingSlugs = new Set(state.clientClinics.map((c) => c.slug));
+      let uniqueSlug = requestedSlug;
+      let counter = 2;
+      while (existingSlugs.has(uniqueSlug)) {
+        uniqueSlug = `${requestedSlug}-${counter++}`;
+      }
       const newClinic: ClientClinic = {
         id: clinicId,
         name: input.clinicName.trim(),
+        slug: uniqueSlug,
         ownerName: input.ownerName.trim(),
         email: input.email.trim().toLowerCase(),
         phone: input.phone.trim(),
         city: input.city.trim(),
         plan: input.plan,
-        billingCycle,
+        billingCycle: 'monthly',
         status: 'active',
         primaryColor: input.primaryColor || '#0F766E',
         logoDataUrl: input.logoDataUrl || '',
+        customDomain: input.customDomain?.trim() || '',
+        websiteEnabled:
+          input.websiteEnabled !== undefined ? input.websiteEnabled : isProPlan(input.plan),
         guidanceVideoUrl: input.guidanceVideoUrl?.trim() || '',
-        expiresAt: input.expiresAt || computeExpiryDate(billingCycle),
+        expiresAt: input.expiresAt || computeExpiryDate('monthly'),
         superAdminUsername: input.username.trim().toLowerCase(),
         superAdminEmail: input.email.trim().toLowerCase(),
         usersCount: 1,
@@ -1566,16 +1711,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ok: true,
         credentials: {
           clinicName: newClinic.name,
+          slug: uniqueSlug,
           ownerName: newClinic.ownerName,
           username: newClinic.superAdminUsername || newClinic.email,
           email: newClinic.email,
           phone: newClinic.phone,
           tempPassword: input.tempPassword,
           plan: newClinic.plan,
+          websitePath: `#/clinic/${uniqueSlug}`,
+          aiBookingPath: `#/clinic/${uniqueSlug}?book=1`,
         },
       };
     },
-    [dataMode, showToast]
+    [dataMode, state.clientClinics, showToast]
   );
 
   const rejectSubscriptionRequest = useCallback(
@@ -1607,17 +1755,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     async (
       input: ProvisionClinicInput
     ): Promise<{ ok: boolean; credentials?: IssuedCredentials; error?: string }> => {
+      const requestedSlug = slugifyClinicName(input.slug || input.clinicName);
       if (dataMode === 'api') {
         const res = await apiRequest<{
           clinic: ClientClinic;
-          credentials: { username: string; email: string; tempPassword: string };
+          credentials: {
+            username: string;
+            email: string;
+            tempPassword: string;
+            websitePath?: string;
+            aiBookingPath?: string;
+          };
         }>('/api/platform/clinics', {
           method: 'POST',
-          body: JSON.stringify(input),
+          body: JSON.stringify({ ...input, slug: requestedSlug, billingCycle: 'monthly' }),
         });
         if (!res.ok || !res.data?.clinic) {
           return { ok: false, error: res.error || 'Could not create clinic.' };
         }
+        const finalSlug = res.data.clinic.slug || requestedSlug;
         setState((prev) => ({
           ...prev,
           clientClinics: [res.data!.clinic, ...prev.clientClinics],
@@ -1627,32 +1783,44 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ok: true,
           credentials: {
             clinicName: input.clinicName,
+            slug: finalSlug,
             ownerName: input.ownerName,
             username: res.data.credentials.username,
             email: res.data.credentials.email,
             phone: input.phone,
             tempPassword: res.data.credentials.tempPassword,
             plan: input.plan,
+            websitePath: res.data.credentials.websitePath || `#/clinic/${finalSlug}`,
+            aiBookingPath: res.data.credentials.aiBookingPath || `#/clinic/${finalSlug}?book=1`,
           },
         };
       }
 
       const clinicId = generateId('clinic');
-      const billingCycle = input.billingCycle || 'monthly';
+      const existingSlugs = new Set(state.clientClinics.map((c) => c.slug));
+      let uniqueSlug = requestedSlug;
+      let counter = 2;
+      while (existingSlugs.has(uniqueSlug)) {
+        uniqueSlug = `${requestedSlug}-${counter++}`;
+      }
       const newClinic: ClientClinic = {
         id: clinicId,
         name: input.clinicName.trim(),
+        slug: uniqueSlug,
         ownerName: input.ownerName.trim(),
         email: input.email.trim().toLowerCase(),
         phone: input.phone.trim(),
         city: input.city.trim(),
         plan: input.plan,
-        billingCycle,
+        billingCycle: 'monthly',
         status: 'active',
         primaryColor: input.primaryColor || '#0F766E',
         logoDataUrl: input.logoDataUrl || '',
+        customDomain: input.customDomain?.trim() || '',
+        websiteEnabled:
+          input.websiteEnabled !== undefined ? input.websiteEnabled : isProPlan(input.plan),
         guidanceVideoUrl: input.guidanceVideoUrl?.trim() || '',
-        expiresAt: input.expiresAt || computeExpiryDate(billingCycle),
+        expiresAt: input.expiresAt || computeExpiryDate('monthly'),
         superAdminUsername: input.username.trim().toLowerCase(),
         superAdminEmail: input.email.trim().toLowerCase(),
         usersCount: 1,
@@ -1686,16 +1854,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ok: true,
         credentials: {
           clinicName: newClinic.name,
+          slug: uniqueSlug,
           ownerName: newClinic.ownerName,
           username: newClinic.superAdminUsername || newClinic.email,
           email: newClinic.email,
           phone: newClinic.phone,
           tempPassword: input.tempPassword,
           plan: newClinic.plan,
+          websitePath: `#/clinic/${uniqueSlug}`,
+          aiBookingPath: `#/clinic/${uniqueSlug}?book=1`,
         },
       };
     },
-    [dataMode, showToast]
+    [dataMode, state.clientClinics, showToast]
   );
 
   const updateClientClinic = useCallback(
@@ -1703,12 +1874,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       clinicId: string,
       input: EditClinicInput
     ): Promise<{ ok: boolean; error?: string }> => {
+      const cleanSlug = input.slug ? slugifyClinicName(input.slug) : undefined;
       if (dataMode === 'api') {
         const res = await apiRequest<{ ok: boolean; clinic?: Partial<ClientClinic> }>(
           `/api/platform/clinics/${encodeURIComponent(clinicId)}`,
           {
             method: 'PATCH',
-            body: JSON.stringify(input),
+            body: JSON.stringify({ ...input, slug: cleanSlug, billingCycle: 'monthly' }),
           }
         );
         if (!res.ok) {
@@ -1722,19 +1894,40 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             ? {
                 ...c,
                 name: input.name.trim(),
+                slug: cleanSlug || c.slug,
                 ownerName: input.ownerName.trim(),
                 email: input.email.trim().toLowerCase(),
                 phone: input.phone.trim(),
                 city: input.city.trim(),
                 plan: input.plan,
-                billingCycle: input.billingCycle,
+                billingCycle: 'monthly',
                 primaryColor: input.primaryColor || c.primaryColor,
                 logoDataUrl: input.logoDataUrl ?? c.logoDataUrl,
+                customDomain: input.customDomain !== undefined ? input.customDomain.trim() : c.customDomain,
+                websiteEnabled:
+                  input.websiteEnabled !== undefined ? input.websiteEnabled : c.websiteEnabled,
                 guidanceVideoUrl: input.guidanceVideoUrl ?? c.guidanceVideoUrl,
                 expiresAt: input.expiresAt || c.expiresAt,
               }
             : c
         ),
+        settings:
+          prev.currentUser?.clinicId === clinicId
+            ? {
+                ...prev.settings,
+                clinicName: input.name.trim(),
+                slug: cleanSlug || prev.settings.slug,
+                plan: input.plan,
+                customDomain:
+                  input.customDomain !== undefined
+                    ? input.customDomain.trim()
+                    : prev.settings.customDomain,
+                websiteEnabled:
+                  input.websiteEnabled !== undefined
+                    ? input.websiteEnabled
+                    : prev.settings.websiteEnabled,
+              }
+            : prev.settings,
         accounts: prev.accounts.map((a) =>
           a.clinicId === clinicId
             ? {
@@ -1880,10 +2073,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const normalized = plans.map((p, idx) => ({
         ...p,
         monthlyPkr: Math.max(1, Math.round(Number(p.monthlyPkr) || 1)),
-        yearlyPkr:
-          p.yearlyPkr !== null && p.yearlyPkr !== undefined && Number(p.yearlyPkr) > 0
-            ? Math.round(Number(p.yearlyPkr))
-            : null,
+        yearlyPkr: null,
         sortOrder: p.sortOrder || idx + 1,
         features: p.features.map((f) => f.trim()).filter(Boolean),
       }));
@@ -1924,14 +2114,168 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             body: JSON.stringify(merged),
           });
         }
+        const activeClinicId = prev.currentUser?.clinicId || 'clinic_demo_1';
         return {
           ...prev,
           settings: merged,
+          clientClinics: prev.clientClinics.map((c) =>
+            c.id === activeClinicId
+              ? {
+                  ...c,
+                  name: merged.clinicName,
+                  slug: merged.slug || c.slug,
+                  primaryColor: merged.primaryColor || c.primaryColor,
+                  logoDataUrl: merged.logoDataUrl ?? c.logoDataUrl,
+                  customDomain:
+                    merged.customDomain !== undefined ? merged.customDomain : c.customDomain,
+                  websiteEnabled:
+                    merged.websiteEnabled !== undefined
+                      ? merged.websiteEnabled
+                      : c.websiteEnabled,
+                }
+              : c
+          ),
         };
       });
       showToast('Clinic settings saved');
     },
     [dataMode, showToast]
+  );
+
+  const uploadPublicMedia = useCallback(
+    async (file: File): Promise<{ ok: boolean; url?: string; error?: string }> => {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+        return { ok: false, error: 'Image must be JPG, PNG, or WebP.' };
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        return { ok: false, error: 'Image must be under 5 MB.' };
+      }
+
+      if (dataMode === 'api') {
+        try {
+          const fd = new FormData();
+          fd.append('file', file);
+          const res = await fetch('/api/settings/media', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'X-Requested-With': 'MediSaaS' },
+            body: fd,
+          });
+          const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+          if (!res.ok || !data.url) {
+            return { ok: false, error: data.error || 'Could not upload image.' };
+          }
+          return { ok: true, url: data.url };
+        } catch {
+          return { ok: false, error: 'Upload server unavailable.' };
+        }
+      }
+
+      try {
+        const dataUrl = await fileToDataUrl(file);
+        return { ok: true, url: dataUrl };
+      } catch {
+        return { ok: false, error: 'Could not read image file.' };
+      }
+    },
+    [dataMode]
+  );
+
+  const bookPublicDemoAppointment = useCallback(
+    (slug: string, input: PublicDemoBookingInput): PublicDemoBookingResult => {
+      const targetClinic = state.clientClinics.find((c) => c.slug === slug);
+      const clinicPlan = targetClinic?.plan || state.settings.plan;
+      const enabled =
+        targetClinic !== undefined
+          ? targetClinic.websiteEnabled !== false
+          : state.settings.websiteEnabled !== false;
+
+      if (!isProPlan(clinicPlan) || !enabled) {
+        return { ok: false, error: 'Online booking is only available for active Pro plan clinics.' };
+      }
+
+      const doctor = state.doctors.find((d) => d.id === input.doctorId);
+      if (!doctor) {
+        return { ok: false, error: 'Selected doctor was not found.' };
+      }
+
+      const phoneDigits = normalizePhoneDigits(input.phone);
+      if (phoneDigits.length < 10) {
+        return { ok: false, error: 'Please enter a valid phone number.' };
+      }
+
+      let patient = state.patients.find((p) => normalizePhoneDigits(p.phone) === phoneDigits);
+      let newPatient: Patient | null = null;
+      if (!patient) {
+        newPatient = {
+          id: generateId('pat'),
+          mrn: `MR-${2401 + state.patients.length}`,
+          name: input.patientName.trim(),
+          age: 30,
+          gender: 'Other',
+          phone: input.phone.trim(),
+          cnic: '',
+          bloodGroup: 'Unknown',
+          city: state.settings.city || 'Lahore',
+          allergies: 'None',
+          chronicConditions: 'None',
+          createdAt: todayISO(),
+          lastVisit: input.date,
+        };
+        patient = newPatient;
+      }
+
+      const existingSameDay = state.appointments.filter(
+        (a) => a.doctorId === doctor.id && a.date === input.date
+      );
+      if (
+        existingSameDay.some(
+          (a) => a.time === input.time && a.status !== 'Cancelled'
+        )
+      ) {
+        return { ok: false, error: 'This time slot was just taken. Please pick another slot.' };
+      }
+
+      const nextToken = existingSameDay.reduce((max, a) => Math.max(max, a.tokenNumber), 0) + 1;
+      const newApt: Appointment = {
+        id: generateId('apt'),
+        patientId: patient.id,
+        patientName: patient.name,
+        doctorId: doctor.id,
+        doctorName: doctor.name,
+        date: input.date,
+        time: input.time,
+        reason: input.reason?.trim() || 'Online website booking',
+        tokenNumber: nextToken,
+        status: 'Waiting',
+        source: input.source || 'website_ai',
+        createdAt: todayISO(),
+      };
+
+      setState((prev) => ({
+        ...prev,
+        patients: newPatient
+          ? [newPatient, ...prev.patients]
+          : prev.patients.map((p) => (p.id === patient!.id ? { ...p, lastVisit: input.date } : p)),
+        appointments: [newApt, ...prev.appointments],
+      }));
+
+      return {
+        ok: true,
+        booking: {
+          tokenNumber: nextToken,
+          doctorName: doctor.name,
+          doctorRoom: doctor.room,
+          feePkr: doctor.fee,
+          date: input.date,
+          time: input.time,
+          status: 'Waiting',
+          phone: input.phone.trim(),
+          patientName: patient.name,
+        },
+      };
+    },
+    [state.clientClinics, state.settings, state.doctors, state.patients, state.appointments]
   );
 
   const resetDemoData = useCallback(() => {
@@ -1970,6 +2314,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateAppointmentStatus,
         callNextToken,
         addDoctor,
+        updateDoctor,
         toggleDoctorAvailability,
         createBill,
         markBillPaid,
@@ -1993,6 +2338,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         resetClinicSuperAdminPassword,
         updatePlans,
         updateSettings,
+        uploadPublicMedia,
+        bookPublicDemoAppointment,
         resetDemoData,
       }}
     >

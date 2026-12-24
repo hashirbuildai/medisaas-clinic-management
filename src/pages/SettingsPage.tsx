@@ -1,9 +1,30 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Save, RotateCcw, Download, Users, ArrowRight, Upload, Trash2, PlayCircle, Video } from 'lucide-react';
+import {
+  Save,
+  RotateCcw,
+  Download,
+  Users,
+  ArrowRight,
+  Upload,
+  Trash2,
+  PlayCircle,
+  Video,
+  Globe,
+  Sparkles,
+  Plus,
+  ExternalLink,
+  Image as ImageIcon,
+} from 'lucide-react';
 import { useStore } from '../store';
 import { navigate } from '../router';
-import { PlanTier } from '../types';
-import { todayISO } from '../utils';
+import {
+  ClinicFaq,
+  ClinicGalleryItem,
+  ClinicReview,
+  ClinicService,
+  PlanTier,
+} from '../types';
+import { generateId, isProPlan, slugifyClinicName, todayISO } from '../utils';
 import { fileToDataUrl } from '../fileDb';
 import {
   FormField,
@@ -19,20 +40,41 @@ const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const BRAND_COLORS = ['#0F766E', '#0369A1', '#1D4ED8', '#0F172A', '#047857', '#7C3AED'];
 
 export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpenGuidance }) => {
-  const { state, dataMode, updateSettings, uploadGuidanceVideo, resetDemoData, showToast } = useStore();
+  const {
+    state,
+    dataMode,
+    updateSettings,
+    uploadPublicMedia,
+    uploadGuidanceVideo,
+    resetDemoData,
+    showToast,
+  } = useStore();
   const s = state.settings;
+  const isPro = isProPlan(s.plan);
 
   const [clinicName, setClinicName] = useState(s.clinicName);
+  const [slug, setSlug] = useState(s.slug || slugifyClinicName(s.clinicName));
   const [logoInitials, setLogoInitials] = useState(s.logoInitials || 'SC');
   const [logoDataUrl, setLogoDataUrl] = useState(s.logoDataUrl || '');
   const [primaryColor, setPrimaryColor] = useState(s.primaryColor || '#0F766E');
   const [ownerName, setOwnerName] = useState(s.ownerName);
   const [email, setEmail] = useState(s.email);
   const [phone, setPhone] = useState(s.phone);
+  const [whatsappNumber, setWhatsappNumber] = useState(s.whatsappNumber || '');
   const [address, setAddress] = useState(s.address);
   const [city, setCity] = useState(s.city);
   const [registrationNo, setRegistrationNo] = useState(s.registrationNo);
   const [plan, setPlan] = useState<PlanTier>(s.plan);
+  const [tagline, setTagline] = useState(s.tagline || '');
+  const [about, setAbout] = useState(s.about || '');
+  const [mapsUrl, setMapsUrl] = useState(s.mapsUrl || '');
+  const [customDomain, setCustomDomain] = useState(s.customDomain || '');
+  const [websiteEnabled, setWebsiteEnabled] = useState(s.websiteEnabled !== false);
+  const [coverImageUrl, setCoverImageUrl] = useState(s.coverImageUrl || '');
+  const [gallery, setGallery] = useState<ClinicGalleryItem[]>(s.gallery || []);
+  const [services, setServices] = useState<ClinicService[]>(s.services || []);
+  const [faqs, setFaqs] = useState<ClinicFaq[]>(s.faqs || []);
+  const [reviews, setReviews] = useState<ClinicReview[]>(s.reviews || []);
   const [openTime, setOpenTime] = useState(s.openTime);
   const [closeTime, setCloseTime] = useState(s.closeTime);
   const [workingDays, setWorkingDays] = useState<string[]>(s.workingDays);
@@ -46,22 +88,38 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
   );
   const [guidanceVideoUrl, setGuidanceVideoUrl] = useState(s.guidanceVideoUrl || '');
   const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [uploadingGallery, setUploadingGallery] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const logoInputRef = useRef<HTMLInputElement>(null);
+  const coverInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setClinicName(s.clinicName);
+    setSlug(s.slug || slugifyClinicName(s.clinicName));
     setLogoInitials(s.logoInitials || 'SC');
     setLogoDataUrl(s.logoDataUrl || '');
     setPrimaryColor(s.primaryColor || '#0F766E');
     setOwnerName(s.ownerName);
     setEmail(s.email);
     setPhone(s.phone);
+    setWhatsappNumber(s.whatsappNumber || '');
     setAddress(s.address);
     setCity(s.city);
     setRegistrationNo(s.registrationNo);
     setPlan(s.plan);
+    setTagline(s.tagline || '');
+    setAbout(s.about || '');
+    setMapsUrl(s.mapsUrl || '');
+    setCustomDomain(s.customDomain || '');
+    setWebsiteEnabled(s.websiteEnabled !== false);
+    setCoverImageUrl(s.coverImageUrl || '');
+    setGallery(s.gallery || []);
+    setServices(s.services || []);
+    setFaqs(s.faqs || []);
+    setReviews(s.reviews || []);
     setOpenTime(s.openTime);
     setCloseTime(s.closeTime);
     setWorkingDays(s.workingDays);
@@ -105,21 +163,67 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
     );
   };
 
+  const handleCoverUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadingCover(true);
+    const res = await uploadPublicMedia(file);
+    setUploadingCover(false);
+    if (!res.ok || !res.url) {
+      showToast(res.error || 'Could not upload cover image.', 'error');
+      return;
+    }
+    setCoverImageUrl(res.url);
+    showToast('Cover photo uploaded — click Save Settings to publish');
+    if (coverInputRef.current) coverInputRef.current.value = '';
+  };
+
+  const handleGalleryUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadingGallery(true);
+    const res = await uploadPublicMedia(file);
+    setUploadingGallery(false);
+    if (!res.ok || !res.url) {
+      showToast(res.error || 'Could not upload gallery photo.', 'error');
+      return;
+    }
+    setGallery((prev) => [
+      ...prev,
+      { id: generateId('gal'), url: res.url!, caption: file.name.replace(/\.[^.]+$/, '') },
+    ]);
+    showToast('Photo added to gallery — click Save Settings to publish');
+    if (galleryInputRef.current) galleryInputRef.current.value = '';
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanedInitials = (logoInitials.trim() || 'MS').slice(0, 3).toUpperCase();
+    const cleanSlug = slugifyClinicName(slug || clinicName || s.clinicName);
     updateSettings({
       clinicName: clinicName.trim() || s.clinicName,
+      slug: cleanSlug,
       logoInitials: cleanedInitials,
       logoDataUrl,
       primaryColor,
       ownerName: ownerName.trim() || s.ownerName,
       email: email.trim() || s.email,
       phone: phone.trim() || s.phone,
+      whatsappNumber: whatsappNumber.trim(),
       address: address.trim(),
       city: city.trim(),
       registrationNo: registrationNo.trim(),
-      plan,
+      plan: dataMode === 'api' ? s.plan : plan,
+      tagline: tagline.trim(),
+      about: about.trim(),
+      mapsUrl: mapsUrl.trim(),
+      customDomain: customDomain.trim(),
+      websiteEnabled,
+      coverImageUrl,
+      gallery,
+      services: services.filter((item) => item.name.trim()),
+      faqs: faqs.filter((item) => item.q.trim() && item.a.trim()),
+      reviews: reviews.filter(
+        (item) => item.author.trim() && (item.comment || item.text || '').trim()
+      ),
       openTime,
       closeTime,
       workingDays,
@@ -326,12 +430,13 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
             <FormField label="Subscription plan">
               <select
                 value={plan}
+                disabled={dataMode === 'api'}
                 onChange={(e) => setPlan(e.target.value as PlanTier)}
                 className={inputClass}
               >
-                <option value="Starter">Starter</option>
-                <option value="Growth">Growth</option>
-                <option value="Pro">Pro</option>
+                <option value="Starter">Starter (Rs 2,999/mo)</option>
+                <option value="Growth">Growth (Rs 6,999/mo)</option>
+                <option value="Pro">Pro (Rs 15,000/mo · AI Website)</option>
               </select>
             </FormField>
             <FormField label="Primary brand color">
@@ -351,6 +456,464 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
               </div>
             </FormField>
           </div>
+        </section>
+
+        {/* Public Clinic Website & AI Booking */}
+        <section className="bg-white rounded-xl border border-slate-200 p-5 sm:p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">
+                <Globe className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Public Clinic Website & AI Booking
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {isPro
+                    ? 'Active on your Pro plan. Changes publish immediately to your patient website.'
+                    : 'Pro plan exclusive feature — upgrade to launch your public AI clinic website.'}
+                </p>
+              </div>
+            </div>
+            {isPro && (
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => navigate(`/clinic/${slugifyClinicName(slug || clinicName)}`)}
+                  className={btnSecondary}
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  Open Live Website
+                </button>
+              </div>
+            )}
+          </div>
+
+          {!isPro ? (
+            <div className="rounded-xl bg-slate-900 text-white p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-300 uppercase tracking-wide">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Pro Plan Feature
+                </div>
+                <h3 className="text-lg font-bold">Upgrade to Pro for your AI clinic website</h3>
+                <p className="text-sm text-slate-300 max-w-xl">
+                  Give patients a mobile-ready clinic website, 24/7 AI Booking Assistant that issues real tokens into your queue, live token status tracker, and custom domain support for Rs 15,000/month.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/checkout?plan=Pro')}
+                className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-sm whitespace-nowrap shrink-0 cursor-pointer min-h-[46px]"
+              >
+                Upgrade to Pro
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-teal-50/70 border border-teal-200/80 px-4 py-3 text-sm">
+                <div className="min-w-0">
+                  <span className="text-teal-900 font-semibold">Live URL: </span>
+                  <span className="font-mono text-teal-800 break-all">
+                    #/clinic/{slugifyClinicName(slug || clinicName)}
+                  </span>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-teal-900 shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={websiteEnabled}
+                    onChange={(e) => setWebsiteEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-teal-700"
+                  />
+                  Website Live
+                </label>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                <FormField label="Website URL slug">
+                  <input
+                    type="text"
+                    value={slug}
+                    onChange={(e) => setSlug(slugifyClinicName(e.target.value))}
+                    placeholder="shifa-care"
+                    className={`${inputClass} font-mono`}
+                  />
+                </FormField>
+                <FormField label="Custom domain (optional)">
+                  <input
+                    type="text"
+                    value={customDomain}
+                    onChange={(e) => setCustomDomain(e.target.value)}
+                    placeholder="shifacare.pk"
+                    className={`${inputClass} font-mono`}
+                  />
+                </FormField>
+                <FormField label="WhatsApp number (with country code)">
+                  <input
+                    type="tel"
+                    value={whatsappNumber}
+                    onChange={(e) => setWhatsappNumber(e.target.value)}
+                    placeholder="923004411220"
+                    className={`${inputClass} font-mono`}
+                  />
+                </FormField>
+                <FormField label="Google Maps link (optional)">
+                  <input
+                    type="url"
+                    value={mapsUrl}
+                    onChange={(e) => setMapsUrl(e.target.value)}
+                    placeholder="https://maps.google.com/?q=..."
+                    className={inputClass}
+                  />
+                </FormField>
+              </div>
+
+              <FormField label="Hero tagline">
+                <input
+                  type="text"
+                  value={tagline}
+                  onChange={(e) => setTagline(e.target.value)}
+                  placeholder="Trusted Family Medicine, Pediatrics & Diagnostics in your city."
+                  className={inputClass}
+                />
+              </FormField>
+
+              <FormField label="About the clinic">
+                <textarea
+                  rows={3}
+                  value={about}
+                  onChange={(e) => setAbout(e.target.value)}
+                  placeholder="Tell patients about your specialists, diagnostics, and care philosophy..."
+                  className={inputClass}
+                />
+              </FormField>
+
+              {/* Cover Photo */}
+              <div className="space-y-2 pt-2 border-t border-slate-100">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold text-slate-900">Hero Cover Photo</div>
+                    <p className="text-xs text-slate-500">JPG, PNG, or WebP (max 5 MB)</p>
+                  </div>
+                  <div>
+                    <input
+                      ref={coverInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      onChange={(e) => void handleCoverUpload(e.target.files?.[0])}
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingCover}
+                      onClick={() => coverInputRef.current?.click()}
+                      className={btnSecondary}
+                    >
+                      <Upload className="w-4 h-4" />
+                      {uploadingCover ? 'Uploading...' : coverImageUrl ? 'Replace Cover' : 'Upload Cover'}
+                    </button>
+                  </div>
+                </div>
+                {coverImageUrl && (
+                  <img
+                    src={coverImageUrl}
+                    alt="Clinic cover preview"
+                    className="w-full h-40 object-cover rounded-lg border border-slate-200"
+                    referrerPolicy="no-referrer"
+                  />
+                )}
+              </div>
+
+              {/* Gallery Photos */}
+              <div className="space-y-3 pt-2 border-t border-slate-100">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold text-slate-900">Gallery Pictures ({gallery.length})</div>
+                    <p className="text-xs text-slate-500">Show your reception, consultation suites, and lab room.</p>
+                  </div>
+                  <div>
+                    <input
+                      ref={galleryInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      onChange={(e) => void handleGalleryUpload(e.target.files?.[0])}
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingGallery}
+                      onClick={() => galleryInputRef.current?.click()}
+                      className={btnSecondary}
+                    >
+                      <ImageIcon className="w-4 h-4" />
+                      {uploadingGallery ? 'Uploading...' : 'Add Gallery Photo'}
+                    </button>
+                  </div>
+                </div>
+                {gallery.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {gallery.map((item, idx) => (
+                      <div key={item.id} className="rounded-lg border border-slate-200 p-2.5 space-y-2 bg-slate-50">
+                        <img
+                          src={item.url}
+                          alt={item.caption || 'Gallery photo'}
+                          className="w-full h-28 object-cover rounded-md"
+                          referrerPolicy="no-referrer"
+                        />
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={item.caption}
+                            onChange={(e) =>
+                              setGallery((prev) =>
+                                prev.map((g, i) => (i === idx ? { ...g, caption: e.target.value } : g))
+                              )
+                            }
+                            placeholder="Photo caption"
+                            className={`${inputClass} py-1.5 text-xs min-h-[36px]`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setGallery((prev) => prev.filter((_, i) => i !== idx))}
+                            className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
+                            aria-label="Remove gallery photo"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Services CRUD */}
+              <div className="space-y-3 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold text-slate-900">Services & Fees ({services.length})</div>
+                    <p className="text-xs text-slate-500">Shown on your website and selectable in the AI Booking Assistant.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setServices((prev) => [
+                        ...prev,
+                        { id: generateId('svc'), name: '', pricePkr: 2000, duration: '20 mins', description: '' },
+                      ])
+                    }
+                    className={btnSecondary}
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Service
+                  </button>
+                </div>
+                <div className="space-y-2.5">
+                  {services.map((svc, idx) => (
+                    <div key={svc.id} className="rounded-lg border border-slate-200 p-3 bg-slate-50 space-y-2">
+                      <div className="grid sm:grid-cols-12 gap-2">
+                        <input
+                          type="text"
+                          value={svc.name}
+                          onChange={(e) =>
+                            setServices((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, name: e.target.value } : item))
+                            )
+                          }
+                          placeholder="Service name (e.g. ECG & Consultation)"
+                          className={`${inputClass} sm:col-span-6`}
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          value={svc.pricePkr}
+                          onChange={(e) =>
+                            setServices((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, pricePkr: Math.max(0, Number(e.target.value) || 0) } : item
+                              )
+                            )
+                          }
+                          placeholder="PKR"
+                          className={`${inputClass} font-mono sm:col-span-3`}
+                        />
+                        <div className="flex gap-2 sm:col-span-3">
+                          <input
+                            type="text"
+                            value={svc.duration}
+                            onChange={(e) =>
+                              setServices((prev) =>
+                                prev.map((item, i) => (i === idx ? { ...item, duration: e.target.value } : item))
+                              )
+                            }
+                            placeholder="20 mins"
+                            className={inputClass}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setServices((prev) => prev.filter((_, i) => i !== idx))}
+                            className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
+                            aria-label="Remove service"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        type="text"
+                        value={svc.description}
+                        onChange={(e) =>
+                          setServices((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, description: e.target.value } : item))
+                          )
+                        }
+                        placeholder="Short patient-friendly description"
+                        className={inputClass}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* FAQs */}
+              <div className="space-y-3 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-sm font-semibold text-slate-900">Website FAQs ({faqs.length})</div>
+                  <button
+                    type="button"
+                    onClick={() => setFaqs((prev) => [...prev, { id: generateId('faq'), q: '', a: '' }])}
+                    className={btnSecondary}
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add FAQ
+                  </button>
+                </div>
+                <div className="space-y-2.5">
+                  {faqs.map((faq, idx) => (
+                    <div key={faq.id} className="rounded-lg border border-slate-200 p-3 bg-slate-50 space-y-2">
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={faq.q}
+                          onChange={(e) =>
+                            setFaqs((prev) => prev.map((item, i) => (i === idx ? { ...item, q: e.target.value } : item)))
+                          }
+                          placeholder="Question"
+                          className={inputClass}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setFaqs((prev) => prev.filter((_, i) => i !== idx))}
+                          className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
+                          aria-label="Remove FAQ"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={faq.a}
+                        onChange={(e) =>
+                          setFaqs((prev) => prev.map((item, i) => (i === idx ? { ...item, a: e.target.value } : item)))
+                        }
+                        placeholder="Answer"
+                        className={inputClass}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Reviews */}
+              <div className="space-y-3 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold text-slate-900">Patient Reviews ({reviews.length})</div>
+                    <p className="text-xs text-slate-500">Demo reviews are clearly labelled for visitors.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setReviews((prev) => [
+                        ...prev,
+                        { id: generateId('rev'), author: '', rating: 5, comment: '', date: 'Dec 2026' },
+                      ])
+                    }
+                    className={btnSecondary}
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Review
+                  </button>
+                </div>
+                <div className="space-y-2.5">
+                  {reviews.map((rev, idx) => (
+                    <div key={rev.id} className="rounded-lg border border-slate-200 p-3 bg-slate-50 space-y-2">
+                      <div className="grid sm:grid-cols-12 gap-2">
+                        <input
+                          type="text"
+                          value={rev.author}
+                          onChange={(e) =>
+                            setReviews((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, author: e.target.value } : item))
+                            )
+                          }
+                          placeholder="Patient name"
+                          className={`${inputClass} sm:col-span-5`}
+                        />
+                        <select
+                          value={rev.rating}
+                          onChange={(e) =>
+                            setReviews((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, rating: Number(e.target.value) } : item))
+                            )
+                          }
+                          className={`${inputClass} sm:col-span-3`}
+                        >
+                          <option value={5}>5 Stars</option>
+                          <option value={4}>4 Stars</option>
+                          <option value={3}>3 Stars</option>
+                        </select>
+                        <div className="flex gap-2 sm:col-span-4">
+                          <input
+                            type="text"
+                            value={rev.date}
+                            onChange={(e) =>
+                              setReviews((prev) =>
+                                prev.map((item, i) => (i === idx ? { ...item, date: e.target.value } : item))
+                              )
+                            }
+                            placeholder="Dec 2026"
+                            className={inputClass}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setReviews((prev) => prev.filter((_, i) => i !== idx))}
+                            className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
+                            aria-label="Remove review"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        type="text"
+                        value={rev.comment}
+                        onChange={(e) =>
+                          setReviews((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, comment: e.target.value } : item))
+                          )
+                        }
+                        placeholder="Short review comment"
+                        className={inputClass}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Guidance Video Configuration */}

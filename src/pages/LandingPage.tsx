@@ -14,12 +14,12 @@ import {
   PlayCircle,
   Building2,
 } from 'lucide-react';
+import { Globe, Sparkles } from 'lucide-react';
 import { SalesLayout } from '../components/SalesLayout';
 import { CLINIC_AUTH_IMAGE, DOCTOR_AVATARS } from '../seed';
 import { navigate } from '../router';
 import { computePlanPrice, formatPKR } from '../utils';
 import { useStore } from '../store';
-import { BillingCycle } from '../types';
 
 const FEATURES = [
   {
@@ -68,7 +68,7 @@ const STEPS = [
   {
     num: '01',
     title: 'Choose Your Plan',
-    desc: 'Pick Starter, Growth, or Pro in PKR—save 2 full months when paying yearly.',
+    desc: 'Pick Starter, Growth, or Pro on simple monthly PKR billing—upgrade anytime for your AI clinic website.',
   },
   {
     num: '02',
@@ -78,12 +78,12 @@ const STEPS = [
   {
     num: '03',
     title: 'Admin Approval',
-    desc: 'Our team verifies your payment, brands your clinic portal (name, logo & color), and creates your Super Admin login.',
+    desc: 'Our team verifies your payment, brands your clinic portal, assigns your website slug (Pro), and creates your Super Admin login.',
   },
   {
     num: '04',
-    title: 'Get Software Link & Login',
-    desc: 'Receive your link + temporary password on WhatsApp, set your private password, watch the guidance video, and go live.',
+    title: 'Get Software & Website Links',
+    desc: 'Receive your clinic login link, live public website link (Pro), and temporary password on WhatsApp to go live immediately.',
   },
 ];
 
@@ -112,13 +112,12 @@ const FAQS = [
 
 export const LandingPage: React.FC = () => {
   const { state } = useStore();
-  const [billingCycle, setBillingCycle] = useState<BillingCycle>('yearly');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const activePlans = state.plans.filter((p) => p.active);
   const lowestMonthly =
     activePlans.length > 0
       ? Math.min(...activePlans.map((p) => p.monthlyPkr))
-      : 4999;
+      : 2999;
 
   return (
     <SalesLayout activePath="/">
@@ -152,10 +151,18 @@ export const LandingPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => navigate('/login')}
+                onClick={() => navigate('/clinic/shifa-care')}
                 className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-base transition-colors cursor-pointer min-h-[50px]"
               >
-                Open Software Demo
+                <Globe className="w-4 h-4 text-teal-300" />
+                Live AI Clinic Website Demo
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/login')}
+                className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-lg text-slate-200 hover:text-white font-semibold text-sm transition-colors cursor-pointer min-h-[50px]"
+              >
+                Software Demo →
               </button>
             </div>
             <div className="grid grid-cols-3 gap-4 sm:gap-8 pt-6 border-t border-white/10 max-w-lg text-sm">
@@ -310,75 +317,56 @@ export const LandingPage: React.FC = () => {
       {/* Pricing Preview */}
       <section className="py-16 sm:py-20 bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
             <div>
-              <p className="text-sm font-semibold text-teal-700">Transparent PKR Pricing</p>
+              <p className="text-sm font-semibold text-teal-700">Simple Monthly PKR Pricing</p>
               <h2 className="font-display text-3xl sm:text-4xl font-extrabold text-slate-900 mt-1.5 tracking-tight">
                 Plans built for every clinic size
               </h2>
             </div>
-
-            <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200 self-start">
-              <button
-                type="button"
-                onClick={() => setBillingCycle('monthly')}
-                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer min-h-[42px] ${
-                  billingCycle === 'monthly'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Monthly
-              </button>
-              <button
-                type="button"
-                onClick={() => setBillingCycle('yearly')}
-                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer min-h-[42px] ${
-                  billingCycle === 'yearly'
-                    ? 'bg-teal-700 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Yearly (2 Months Free)
-              </button>
-            </div>
+            <p className="text-sm text-slate-600 max-w-sm">
+              No hidden contracts or yearly lock-in. Pro adds your public clinic website, AI Booking Assistant, and live token tracker.
+            </p>
           </div>
 
           <div className={`grid gap-6 ${activePlans.length === 1 ? 'max-w-md mx-auto' : activePlans.length === 2 ? 'md:grid-cols-2 max-w-4xl mx-auto' : 'md:grid-cols-3'}`}>
             {activePlans.map((plan) => {
-              const price = computePlanPrice(plan.id, billingCycle, state.plans);
-              const yearlySavings = Math.max(0, plan.monthlyPkr * 12 - computePlanPrice(plan.id, 'yearly', state.plans));
+              const price = computePlanPrice(plan.id, 'monthly', state.plans);
+              const isPro = plan.id === 'Pro' || plan.tier === 'Pro';
               return (
                 <div
                   key={plan.id}
                   className={`rounded-2xl p-6 flex flex-col border ${
                     plan.popular
                       ? 'border-teal-600 ring-2 ring-teal-600/20 bg-white shadow-lg'
-                      : 'border-slate-200 bg-white'
+                      : isPro
+                        ? 'border-slate-900 bg-white shadow-md'
+                        : 'border-slate-200 bg-white'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="font-display text-xl font-extrabold text-slate-900">{plan.name}</h3>
                     {plan.popular && (
-                      <span className="px-2.5 py-1 rounded-md bg-teal-700 text-white text-[11px] font-bold uppercase tracking-wide">
+                      <span className="px-2.5 py-1 rounded-md bg-teal-700 text-white text-[11px] font-bold uppercase tracking-wide whitespace-nowrap">
                         Most Popular
+                      </span>
+                    )}
+                    {!plan.popular && isPro && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-900 text-teal-300 text-[11px] font-bold uppercase tracking-wide whitespace-nowrap">
+                        <Sparkles className="w-3 h-3" />
+                        AI Website
                       </span>
                     )}
                   </div>
                   <p className="text-sm text-slate-500 mt-1.5">{plan.tagline}</p>
 
                   <div className="mt-5 pb-5 border-b border-slate-100">
-                    <div className="font-mono text-3xl font-extrabold text-slate-900">
+                    <div className="font-mono text-3xl font-extrabold text-slate-900 tabular-nums">
                       {formatPKR(price)}
-                      <span className="text-sm font-sans font-medium text-slate-500">
-                        /{billingCycle === 'yearly' ? 'yr' : 'mo'}
-                      </span>
+                      <span className="text-sm font-sans font-medium text-slate-500">/mo</span>
                     </div>
                     <div className="text-xs font-semibold text-teal-700 mt-1">
                       {plan.doctorLimit} · {plan.staffLimit}
-                      {billingCycle === 'yearly' && yearlySavings > 0
-                        ? ` · Save ${formatPKR(yearlySavings)}`
-                        : ''}
                     </div>
                   </div>
 
@@ -393,7 +381,7 @@ export const LandingPage: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => navigate(`/checkout?plan=${plan.id}&cycle=${billingCycle}`)}
+                    onClick={() => navigate(`/checkout?plan=${plan.id}`)}
                     className={`w-full py-3 rounded-lg font-semibold text-sm transition-colors cursor-pointer min-h-[46px] ${
                       plan.popular
                         ? 'bg-teal-700 hover:bg-teal-800 text-white'
@@ -409,34 +397,35 @@ export const LandingPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Multi-tenant preview */}
+      {/* Public Clinic Website + Multi-tenant preview */}
       <section className="py-16 bg-slate-50 border-t border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid lg:grid-cols-2 gap-10 items-center">
           <div className="space-y-4">
             <div className="inline-flex items-center gap-2 text-sm font-semibold text-teal-700">
-              <Building2 className="w-4 h-4" />
-              Separate Tenant Per Clinic
+              <Sparkles className="w-4 h-4" />
+              Included on Pro · AI Clinic Website & Booking
             </div>
             <h2 className="font-display text-3xl font-extrabold text-slate-900 tracking-tight">
-              Your own logo, brand color, receipts, and Super Admin.
+              Your own public clinic website synced to your token queue.
             </h2>
             <p className="text-slate-600 leading-relaxed">
-              Every approved clinic receives an isolated workspace with custom branding shown on the sidebar, top bar, login screen, and printable receipts. Your Super Admin can add clinic Admins, Doctors, and Receptionists anytime.
+              On the Pro plan, every update to your doctors, fees, timings, services, or gallery publishes immediately to your public website—complete with an AI Booking Assistant that books slots directly into your desk queue and gives patients a live token status page.
             </p>
             <div className="flex flex-wrap gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => navigate('/checkout?plan=Growth&cycle=yearly')}
-                className="px-5 py-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm cursor-pointer min-h-[46px]"
+                onClick={() => navigate('/clinic/shifa-care')}
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm cursor-pointer min-h-[46px]"
               >
-                Activate Your Clinic
+                <Globe className="w-4 h-4" />
+                Visit Demo Clinic Website
               </button>
               <button
                 type="button"
-                onClick={() => navigate('/platform-admin')}
+                onClick={() => navigate('/checkout?plan=Pro')}
                 className="px-5 py-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-sm cursor-pointer min-h-[46px]"
               >
-                Preview Platform Admin
+                Get Pro Plan (Rs 15,000/mo)
               </button>
             </div>
           </div>
@@ -446,9 +435,9 @@ export const LandingPage: React.FC = () => {
               Sample Provisioned Clinics
             </div>
             {[
-              { name: 'Shifa Care Medical Center', city: 'Lahore', plan: 'Growth', color: '#0F766E', initials: 'SC' },
-              { name: 'Al-Noor Family Clinic', city: 'Karachi', plan: 'Starter', color: '#0369A1', initials: 'AN' },
-              { name: 'Rehman Heart & Medical', city: 'Rawalpindi', plan: 'Pro', color: '#1E293B', initials: 'RH' },
+              { name: 'Shifa Care Medical Center', city: 'Lahore', plan: 'Pro · AI Website', color: '#0F766E', initials: 'SC', slug: 'shifa-care' },
+              { name: 'Al-Noor Family Clinic', city: 'Karachi', plan: 'Starter', color: '#0369A1', initials: 'AN', slug: 'al-noor-family' },
+              { name: 'Margalla Ortho Care', city: 'Islamabad', plan: 'Growth', color: '#1E293B', initials: 'MO', slug: 'margalla-ortho' },
             ].map((c) => (
               <div key={c.name} className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="flex items-center gap-3 min-w-0">
@@ -460,12 +449,16 @@ export const LandingPage: React.FC = () => {
                   </div>
                   <div className="min-w-0">
                     <div className="font-bold text-slate-900 text-sm truncate">{c.name}</div>
-                    <div className="text-xs text-slate-500">{c.city} · Isolated D1/KV tenant</div>
+                    <div className="text-xs text-slate-500">{c.city} · #/clinic/{c.slug}</div>
                   </div>
                 </div>
-                <span className="text-xs font-semibold text-teal-800 bg-teal-50 px-2.5 py-1 rounded-md border border-teal-200/70 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => navigate(`/clinic/${c.slug}`)}
+                  className="text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 px-2.5 py-1.5 rounded-md border border-teal-200/70 shrink-0 cursor-pointer whitespace-nowrap"
+                >
                   {c.plan}
-                </span>
+                </button>
               </div>
             ))}
           </div>

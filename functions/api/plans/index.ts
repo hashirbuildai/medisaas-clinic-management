@@ -105,14 +105,7 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
       return errorJson(`Monthly price for ${name} must be between PKR 1 and PKR 5,000,000.`, 400);
     }
 
-    let yearlyPkr: number | null = null;
-    if (raw.yearlyPkr !== null && raw.yearlyPkr !== undefined && raw.yearlyPkr !== '') {
-      const y = Math.round(Number(raw.yearlyPkr));
-      if (!Number.isFinite(y) || y < 1 || y > 50_000_000) {
-        return errorJson(`Yearly price for ${name} must be a valid positive number or left blank for auto 10x.`, 400);
-      }
-      yearlyPkr = y;
-    }
+    const yearlyPkr: number | null = null;
 
     const tagline = cleanStr(raw.tagline, 200);
     const doctorLimit = cleanStr(raw.doctorLimit, 60) || '1 Doctor';

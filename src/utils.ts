@@ -7,11 +7,11 @@ export const PLAN_CATALOG: PlanConfig[] = [
     id: 'Starter',
     tier: 'Starter',
     name: 'Starter',
-    monthlyPkr: 4999,
+    monthlyPkr: 2999,
     yearlyPkr: null,
     doctorLimit: '1 Doctor',
     staffLimit: 'Up to 3 Staff',
-    tagline: 'Essential digital desk for solo practitioners and small clinics.',
+    tagline: 'Essential clinic desk software for solo practitioners.',
     popular: false,
     active: true,
     sortOrder: 1,
@@ -27,11 +27,11 @@ export const PLAN_CATALOG: PlanConfig[] = [
     id: 'Growth',
     tier: 'Growth',
     name: 'Growth',
-    monthlyPkr: 9999,
+    monthlyPkr: 6999,
     yearlyPkr: null,
     doctorLimit: 'Up to 5 Doctors',
     staffLimit: 'Up to 15 Staff',
-    tagline: 'Complete clinic operations with files, reports, and staff roles.',
+    tagline: 'Full clinic software with lab files, reports, and staff roles.',
     popular: true,
     active: true,
     sortOrder: 2,
@@ -48,35 +48,53 @@ export const PLAN_CATALOG: PlanConfig[] = [
     id: 'Pro',
     tier: 'Pro',
     name: 'Pro',
-    monthlyPkr: 19999,
+    monthlyPkr: 15000,
     yearlyPkr: null,
     doctorLimit: 'Unlimited Doctors',
     staffLimit: 'Unlimited Staff',
-    tagline: 'Multi-branch ready platform for busy medical centers.',
+    tagline: 'Complete software + your own AI Clinic Website & Booking Assistant.',
     popular: false,
     active: true,
     sortOrder: 3,
     features: [
-      'Unlimited doctors & staff accounts',
-      'Everything in Growth',
+      'Everything in Growth (unlimited doctors & staff)',
+      'Public AI Clinic Website (#/clinic/your-name)',
+      'AI Booking Assistant with auto tokens',
+      'Live patient token status tracking link',
+      'Custom domain ready & priority support',
       'Multi-branch ready architecture',
-      'Custom clinic branding & guidance video',
-      'Priority onboarding & phone support',
     ],
   },
 ];
 
 export function computePlanPrice(
   plan: PlanTier,
-  cycle: BillingCycle,
+  _cycle: BillingCycle = 'monthly',
   plans?: PlanConfig[]
 ): number {
   const list = plans && plans.length > 0 ? plans : PLAN_CATALOG;
   const spec = list.find((p) => p.id === plan || p.tier === plan) || PLAN_CATALOG[1];
-  if (cycle === 'yearly') {
-    return spec.yearlyPkr && spec.yearlyPkr > 0 ? spec.yearlyPkr : spec.monthlyPkr * 10;
-  }
   return spec.monthlyPkr;
+}
+
+export function isProPlan(plan: string | undefined | null): boolean {
+  return String(plan || '').trim().toLowerCase() === 'pro';
+}
+
+export function slugifyClinicName(name: string): string {
+  return (
+    String(name || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'clinic'
+  );
+}
+
+export function normalizePhoneDigits(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.startsWith('92') && digits.length >= 12) return '0' + digits.slice(2);
+  return digits;
 }
 
 export function normalizeClinicStatus(raw: string | undefined | null): 'active' | 'hold' | 'banned' | 'removed' {

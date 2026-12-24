@@ -32,8 +32,8 @@ import {
   Save,
 } from 'lucide-react';
 import { useStore, IssuedCredentials } from '../store';
+import { Globe, Sparkles } from 'lucide-react';
 import {
-  BillingCycle,
   ClientClinic,
   PlanConfig,
   PlanTier,
@@ -47,7 +47,9 @@ import {
   formatPKR,
   formatShortDate,
   generateTempPassword,
+  isProPlan,
   normalizeClinicStatus,
+  slugifyClinicName,
   todayISO,
 } from '../utils';
 import { fileToDataUrl } from '../fileDb';
@@ -66,7 +68,7 @@ function getWhatsAppUrl(phone: string, text: string): string {
 
 function getMonthlyEquivalent(plan: PlanTier, plans: PlanConfig[]): number {
   const spec = plans.find((p) => p.id === plan || p.tier === plan) || PLAN_CATALOG.find((p) => p.tier === plan);
-  return spec ? spec.monthlyPkr : 9999;
+  return spec ? spec.monthlyPkr : 6999;
 }
 
 export const PlatformAdminPage: React.FC = () => {
@@ -111,6 +113,7 @@ export const PlatformAdminPage: React.FC = () => {
   // Approve order modal
   const [approveTarget, setApproveTarget] = useState<SubscriptionRequest | null>(null);
   const [appClinicName, setAppClinicName] = useState('');
+  const [appSlug, setAppSlug] = useState('');
   const [appOwnerName, setAppOwnerName] = useState('');
   const [appEmail, setAppEmail] = useState('');
   const [appPhone, setAppPhone] = useState('');
@@ -128,13 +131,15 @@ export const PlatformAdminPage: React.FC = () => {
 
   // Dedicated Create New Super Admin / Clinic tab form
   const [newClinicName, setNewClinicName] = useState('');
+  const [newSlug, setNewSlug] = useState('');
   const [newOwnerName, setNewOwnerName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newCity, setNewCity] = useState('Lahore');
-  const [newPlan, setNewPlan] = useState<PlanTier>('Growth');
-  const [newBillingCycle, setNewBillingCycle] = useState<BillingCycle>('yearly');
-  const [newExpiresAt, setNewExpiresAt] = useState(() => computeExpiryDate('yearly'));
+  const [newPlan, setNewPlan] = useState<PlanTier>('Pro');
+  const [newCustomDomain, setNewCustomDomain] = useState('');
+  const [newWebsiteEnabled, setNewWebsiteEnabled] = useState(true);
+  const [newExpiresAt, setNewExpiresAt] = useState(() => computeExpiryDate('monthly'));
   const [newPrimaryColor, setNewPrimaryColor] = useState('#0F766E');
   const [newLogoDataUrl, setNewLogoDataUrl] = useState('');
   const [newGuidanceUrl, setNewGuidanceUrl] = useState('');
@@ -148,12 +153,14 @@ export const PlatformAdminPage: React.FC = () => {
   // Edit clinic modal
   const [editTarget, setEditTarget] = useState<ClientClinic | null>(null);
   const [editName, setEditName] = useState('');
+  const [editSlug, setEditSlug] = useState('');
   const [editOwner, setEditOwner] = useState('');
   const [editEmail, setEditEmail] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editCity, setEditCity] = useState('');
   const [editPlan, setEditPlan] = useState<PlanTier>('Growth');
-  const [editCycle, setEditCycle] = useState<BillingCycle>('monthly');
+  const [editCustomDomain, setEditCustomDomain] = useState('');
+  const [editWebsiteEnabled, setEditWebsiteEnabled] = useState(true);
   const [editExpiresAt, setEditExpiresAt] = useState('');
   const [editColor, setEditColor] = useState('#0F766E');
   const [editLogo, setEditLogo] = useState('');
@@ -273,13 +280,14 @@ export const PlatformAdminPage: React.FC = () => {
     }
   };
 
-  const getLoginLink = () => {
-    const base = window.location.origin + window.location.pathname;
-    return `${base}#/login`;
-  };
+  const getBaseUrl = () => window.location.origin + window.location.pathname;
+  const getLoginLink = () => `${getBaseUrl()}#/login`;
+  const getWebsiteLink = (slug?: string) => (slug ? `${getBaseUrl()}#/clinic/${slug}` : '');
 
-  const buildShareMessage = (cred: IssuedCredentials) =>
-    [
+  const buildShareMessage = (cred: IssuedCredentials) => {
+    const pro = isProPlan(cred.plan);
+    const websiteUrl = cred.slug ? getWebsiteLink(cred.slug) : '';
+    return [
       `Assalam-o-Alaikum ${cred.ownerName},`,
       ``,
       `Your MediSaaS clinic software for *${cred.clinicName}* (${cred.plan} Plan) is live!`,
@@ -288,22 +296,38 @@ export const PlatformAdminPage: React.FC = () => {
       `Username: ${cred.username}`,
       `Email: ${cred.email}`,
       `Temporary Password: ${cred.tempPassword}`,
+      ...(pro && websiteUrl
+        ? [
+            ``,
+            `Public Clinic Website: ${websiteUrl}`,
+            `AI Booking Link: ${websiteUrl}?book=1`,
+          ]
+        : [
+            ``,
+            `Note: Upgrade to Pro anytime to unlock your public clinic website & AI Booking Assistant.`,
+          ]),
       ``,
       `For security, you will be prompted to set your own username & strong password on your first login.`,
     ].join('\n');
+  };
 
-  const buildClinicLinkMessage = (clinic: ClientClinic) =>
-    [
+  const buildClinicLinkMessage = (clinic: ClientClinic) => {
+    const pro = isProPlan(clinic.plan);
+    const websiteUrl = getWebsiteLink(clinic.slug);
+    return [
       `Assalam-o-Alaikum ${clinic.ownerName},`,
       ``,
       `Here is your MediSaaS software login link for *${clinic.name}* (${clinic.plan} Plan):`,
       `Software Link: ${getLoginLink()}`,
       `Username: ${clinic.superAdminUsername || clinic.email}`,
       `Email: ${clinic.superAdminEmail || clinic.email}`,
+      pro && websiteUrl ? `Public Website: ${websiteUrl}` : '',
+      pro && websiteUrl ? `AI Booking Link: ${websiteUrl}?book=1` : '',
       clinic.expiresAt ? `Renewal Date: ${formatShortDate(clinic.expiresAt)}` : '',
     ]
       .filter(Boolean)
       .join('\n');
+  };
 
   const copyText = async (text: string, label: string) => {
     try {
@@ -356,13 +380,14 @@ export const PlatformAdminPage: React.FC = () => {
   };
 
   const openApproveModal = (req: SubscriptionRequest) => {
-    const slug = req.clinicName
+    const slugUser = req.clinicName
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '.')
       .replace(/^\.+|\.+$/g, '')
       .slice(0, 18);
     setApproveTarget(req);
     setAppClinicName(req.clinicName);
+    setAppSlug(slugifyClinicName(req.clinicName));
     setAppOwnerName(req.ownerName);
     setAppEmail(req.email);
     setAppPhone(req.phone);
@@ -370,9 +395,9 @@ export const PlatformAdminPage: React.FC = () => {
     setAppPlan(req.plan);
     setAppPrimaryColor('#0F766E');
     setAppLogoDataUrl('');
-    setAppExpiresAt(computeExpiryDate(req.billingCycle));
+    setAppExpiresAt(computeExpiryDate('monthly'));
     setAppGuidanceUrl('');
-    setAppUsername(`${slug || 'clinic'}.admin`);
+    setAppUsername(`${slugUser || 'clinic'}.admin`);
     setAppTempPassword(generateTempPassword());
     setAppError('');
   };
@@ -388,14 +413,16 @@ export const PlatformAdminPage: React.FC = () => {
     setAppSaving(true);
     const res = await approveSubscriptionRequest(approveTarget.id, {
       clinicName: appClinicName,
+      slug: slugifyClinicName(appSlug || appClinicName),
       ownerName: appOwnerName,
       email: appEmail,
       phone: appPhone,
       city: appCity,
       plan: appPlan,
-      billingCycle: approveTarget.billingCycle,
+      billingCycle: 'monthly',
       primaryColor: appPrimaryColor,
       logoDataUrl: appLogoDataUrl,
+      websiteEnabled: isProPlan(appPlan),
       guidanceVideoUrl: appGuidanceUrl.trim(),
       expiresAt: appExpiresAt,
       username: appUsername,
@@ -418,13 +445,15 @@ export const PlatformAdminPage: React.FC = () => {
 
   const resetCreateForm = () => {
     setNewClinicName('');
+    setNewSlug('');
     setNewOwnerName('');
     setNewEmail('');
     setNewPhone('');
     setNewCity('Lahore');
-    setNewPlan('Growth');
-    setNewBillingCycle('yearly');
-    setNewExpiresAt(computeExpiryDate('yearly'));
+    setNewPlan('Pro');
+    setNewCustomDomain('');
+    setNewWebsiteEnabled(true);
+    setNewExpiresAt(computeExpiryDate('monthly'));
     setNewPrimaryColor('#0F766E');
     setNewLogoDataUrl('');
     setNewGuidanceUrl('');
@@ -448,14 +477,17 @@ export const PlatformAdminPage: React.FC = () => {
     setNewSaving(true);
     const res = await createClientClinic({
       clinicName: newClinicName,
+      slug: slugifyClinicName(newSlug || newClinicName),
       ownerName: newOwnerName,
       email: newEmail,
       phone: newPhone,
       city: newCity,
       plan: newPlan,
-      billingCycle: newBillingCycle,
+      billingCycle: 'monthly',
       primaryColor: newPrimaryColor,
       logoDataUrl: newLogoDataUrl,
+      customDomain: newCustomDomain.trim(),
+      websiteEnabled: isProPlan(newPlan) ? newWebsiteEnabled : false,
       guidanceVideoUrl: newGuidanceUrl.trim(),
       expiresAt: newExpiresAt,
       username: newUsername,
@@ -472,13 +504,15 @@ export const PlatformAdminPage: React.FC = () => {
   const openEditModal = (clinic: ClientClinic) => {
     setEditTarget(clinic);
     setEditName(clinic.name);
+    setEditSlug(clinic.slug || slugifyClinicName(clinic.name));
     setEditOwner(clinic.ownerName);
     setEditEmail(clinic.email);
     setEditPhone(clinic.phone);
     setEditCity(clinic.city);
     setEditPlan(clinic.plan);
-    setEditCycle(clinic.billingCycle);
-    setEditExpiresAt(clinic.expiresAt ? clinic.expiresAt.slice(0, 10) : computeExpiryDate(clinic.billingCycle));
+    setEditCustomDomain(clinic.customDomain || '');
+    setEditWebsiteEnabled(clinic.websiteEnabled !== false && isProPlan(clinic.plan));
+    setEditExpiresAt(clinic.expiresAt ? clinic.expiresAt.slice(0, 10) : computeExpiryDate('monthly'));
     setEditColor(clinic.primaryColor || '#0F766E');
     setEditLogo(clinic.logoDataUrl || '');
     setEditGuidanceUrl(clinic.guidanceVideoUrl || '');
@@ -496,14 +530,17 @@ export const PlatformAdminPage: React.FC = () => {
     setEditSaving(true);
     const res = await updateClientClinic(editTarget.id, {
       name: editName,
+      slug: slugifyClinicName(editSlug || editName),
       ownerName: editOwner,
       email: editEmail,
       phone: editPhone,
       city: editCity,
       plan: editPlan,
-      billingCycle: editCycle,
+      billingCycle: 'monthly',
       primaryColor: editColor,
       logoDataUrl: editLogo,
+      customDomain: editCustomDomain.trim(),
+      websiteEnabled: isProPlan(editPlan) ? editWebsiteEnabled : false,
       guidanceVideoUrl: editGuidanceUrl.trim(),
       expiresAt: editExpiresAt,
     });
@@ -849,7 +886,7 @@ export const PlatformAdminPage: React.FC = () => {
                         <div>
                           <span className="text-slate-500 block sm:inline sm:mr-1">Plan:</span>
                           <strong className="text-teal-700">
-                            {req.plan} ({req.billingCycle})
+                            {req.plan} (Monthly)
                           </strong>
                         </div>
                         <div>
@@ -1021,7 +1058,7 @@ export const PlatformAdminPage: React.FC = () => {
                         <div>
                           <span className="text-slate-500 block">Plan</span>
                           <span className="font-bold text-slate-900">
-                            {clinic.plan} ({clinic.billingCycle})
+                            {clinic.plan} (Monthly)
                           </span>
                         </div>
                         <div className="min-w-0">
@@ -1065,6 +1102,35 @@ export const PlatformAdminPage: React.FC = () => {
                         </div>
                       </div>
 
+                      {/* Website Slug & Pro Gating Status */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white">
+                        <div className="min-w-0">
+                          <span className="text-slate-500 mr-1">Website:</span>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/clinic/${clinic.slug || slugifyClinicName(clinic.name)}`)}
+                            className="font-mono font-semibold text-teal-700 hover:underline cursor-pointer"
+                          >
+                            #/clinic/{clinic.slug || slugifyClinicName(clinic.name)}
+                          </button>
+                          {clinic.customDomain && (
+                            <span className="ml-2 text-slate-500 font-mono">
+                              ({clinic.customDomain})
+                            </span>
+                          )}
+                        </div>
+                        {isProPlan(clinic.plan) ? (
+                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 whitespace-nowrap">
+                            <Sparkles className="w-3.5 h-3.5" />
+                            {clinic.websiteEnabled === false ? 'AI Site Off' : 'AI Site Live'}
+                          </span>
+                        ) : (
+                          <span className="text-amber-700 font-semibold whitespace-nowrap">
+                            Upgrade to Pro for AI site
+                          </span>
+                        )}
+                      </div>
+
                       {/* Actions */}
                       <div className="flex flex-wrap gap-2 mt-auto pt-1">
                         <button
@@ -1077,7 +1143,15 @@ export const PlatformAdminPage: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => void copyText(buildClinicLinkMessage(clinic), 'Software link & login info')}
+                          onClick={() => navigate(`/clinic/${clinic.slug || slugifyClinicName(clinic.name)}`)}
+                          className={btnSecondary}
+                        >
+                          <Globe className="w-3.5 h-3.5" />
+                          Website
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void copyText(buildClinicLinkMessage(clinic), 'Software & website links')}
                           className={btnSecondary}
                         >
                           <Link2 className="w-3.5 h-3.5" />
@@ -1174,8 +1248,22 @@ export const PlatformAdminPage: React.FC = () => {
                   </div>
                   <div>
                     <span className="text-xs text-slate-500 block">Plan</span>
-                    <span className="font-bold text-slate-900">{createdSuccess.plan}</span>
+                    <span className="font-bold text-slate-900">{createdSuccess.plan} (Monthly)</span>
                   </div>
+                  {createdSuccess.slug && (
+                    <div className="sm:col-span-2">
+                      <span className="text-xs text-slate-500 block">
+                        Public Website Link {isProPlan(createdSuccess.plan) ? '(Active on Pro)' : '(Upgrade to Pro to unlock)'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/clinic/${createdSuccess.slug}`)}
+                        className="font-mono text-xs font-semibold text-teal-700 hover:underline break-all cursor-pointer"
+                      >
+                        {getWebsiteLink(createdSuccess.slug)}
+                      </button>
+                    </div>
+                  )}
                   <div>
                     <span className="text-xs text-slate-500 block">Super Admin Username</span>
                     <span className="font-mono font-bold text-slate-900">{createdSuccess.username}</span>
@@ -1255,17 +1343,27 @@ export const PlatformAdminPage: React.FC = () => {
                       value={newClinicName}
                       onChange={(e) => {
                         setNewClinicName(e.target.value);
+                        setNewSlug(slugifyClinicName(e.target.value));
                         if (!newUsername) {
-                          const slug = e.target.value
+                          const slugUser = e.target.value
                             .toLowerCase()
                             .replace(/[^a-z0-9]+/g, '.')
                             .replace(/^\.+|\.+$/g, '')
                             .slice(0, 18);
-                          if (slug) setNewUsername(`${slug}.admin`);
+                          if (slugUser) setNewUsername(`${slugUser}.admin`);
                         }
                       }}
                       placeholder="e.g. Al-Shifa Diagnostics"
                       className={inputClass}
+                    />
+                  </FormField>
+                  <FormField label="Website slug (auto-generated)">
+                    <input
+                      type="text"
+                      value={newSlug}
+                      onChange={(e) => setNewSlug(slugifyClinicName(e.target.value))}
+                      placeholder="al-shifa-diagnostics"
+                      className={`${inputClass} font-mono`}
                     />
                   </FormField>
                   <FormField label="Super Admin / Owner name" required>
@@ -1304,34 +1402,43 @@ export const PlatformAdminPage: React.FC = () => {
                       className={inputClass}
                     />
                   </FormField>
-                  <div className="grid grid-cols-2 gap-3">
-                    <FormField label="Plan" required>
-                      <select
-                        value={newPlan}
-                        onChange={(e) => setNewPlan(e.target.value as PlanTier)}
-                        className={inputClass}
-                      >
-                        <option value="Starter">Starter</option>
-                        <option value="Growth">Growth</option>
-                        <option value="Pro">Pro</option>
-                      </select>
-                    </FormField>
-                    <FormField label="Billing cycle" required>
-                      <select
-                        value={newBillingCycle}
-                        onChange={(e) => {
-                          const c = e.target.value as BillingCycle;
-                          setNewBillingCycle(c);
-                          setNewExpiresAt(computeExpiryDate(c));
-                        }}
-                        className={inputClass}
-                      >
-                        <option value="monthly">Monthly</option>
-                        <option value="yearly">Yearly</option>
-                      </select>
-                    </FormField>
-                  </div>
+                  <FormField label="Plan (Monthly Billing)" required>
+                    <select
+                      value={newPlan}
+                      onChange={(e) => {
+                        const p = e.target.value as PlanTier;
+                        setNewPlan(p);
+                        setNewWebsiteEnabled(isProPlan(p));
+                      }}
+                      className={inputClass}
+                    >
+                      <option value="Starter">Starter (Software only)</option>
+                      <option value="Growth">Growth (Software + Reports + Files)</option>
+                      <option value="Pro">Pro (Includes AI Clinic Website)</option>
+                    </select>
+                  </FormField>
+                  <FormField label="Custom domain (optional, Pro)">
+                    <input
+                      type="text"
+                      value={newCustomDomain}
+                      onChange={(e) => setNewCustomDomain(e.target.value)}
+                      placeholder="clinicname.pk"
+                      className={`${inputClass} font-mono`}
+                    />
+                  </FormField>
                 </div>
+
+                {isProPlan(newPlan) && (
+                  <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newWebsiteEnabled}
+                      onChange={(e) => setNewWebsiteEnabled(e.target.checked)}
+                      className="w-4 h-4 accent-teal-700"
+                    />
+                    Enable public clinic website & AI Booking Assistant immediately
+                  </label>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
                   <FormField label="Brand primary color">
@@ -1527,8 +1634,6 @@ export const PlatformAdminPage: React.FC = () => {
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               {planDrafts.map((plan, idx) => {
-                const effectiveYearly =
-                  plan.yearlyPkr && plan.yearlyPkr > 0 ? plan.yearlyPkr : plan.monthlyPkr * 10;
                 const updateField = (patch: Partial<PlanConfig>) => {
                   setPlanDrafts((prev) =>
                     prev.map((item, i) => (i === idx ? { ...item, ...patch } : item))
@@ -1592,39 +1697,25 @@ export const PlatformAdminPage: React.FC = () => {
                       />
                     </FormField>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <FormField label="Monthly price (PKR)" required>
-                        <input
-                          type="number"
-                          min={1}
-                          value={plan.monthlyPkr}
-                          onChange={(e) =>
-                            updateField({ monthlyPkr: Math.max(0, Number(e.target.value) || 0) })
-                          }
-                          className={`${inputClass} font-mono`}
-                        />
-                      </FormField>
-                      <FormField label="Yearly PKR (blank = 10×)">
-                        <input
-                          type="number"
-                          min={0}
-                          value={plan.yearlyPkr ?? ''}
-                          onChange={(e) => {
-                            const raw = e.target.value.trim();
-                            updateField({
-                              yearlyPkr: raw === '' ? null : Math.max(0, Number(raw) || 0),
-                            });
-                          }}
-                          placeholder={`Auto: ${plan.monthlyPkr * 10}`}
-                          className={`${inputClass} font-mono`}
-                        />
-                      </FormField>
-                    </div>
+                    <FormField label="Monthly price (PKR)" required>
+                      <input
+                        type="number"
+                        min={1}
+                        value={plan.monthlyPkr}
+                        onChange={(e) =>
+                          updateField({ monthlyPkr: Math.max(0, Number(e.target.value) || 0), yearlyPkr: null })
+                        }
+                        className={`${inputClass} font-mono`}
+                      />
+                    </FormField>
 
-                    <div className="rounded-lg bg-teal-50/70 border border-teal-200/70 px-3 py-2 text-xs text-teal-900">
-                      Preview: <strong className="font-mono">{formatPKR(plan.monthlyPkr)}/mo</strong> ·{' '}
-                      <strong className="font-mono">{formatPKR(effectiveYearly)}/yr</strong>{' '}
-                      {!plan.yearlyPkr ? '(auto 2 months free)' : '(custom yearly)'}
+                    <div className="rounded-lg bg-teal-50/70 border border-teal-200/70 px-3 py-2 text-xs text-teal-900 flex items-center justify-between gap-2">
+                      <span>
+                        Live price: <strong className="font-mono">{formatPKR(plan.monthlyPkr)}/mo</strong>
+                      </span>
+                      <span className="font-semibold">
+                        {plan.id === 'Pro' ? 'AI Website Included' : 'Software Only'}
+                      </span>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1732,6 +1823,9 @@ export const PlatformAdminPage: React.FC = () => {
             <FormField label="Clinic name" required>
               <input type="text" value={appClinicName} onChange={(e) => setAppClinicName(e.target.value)} className={inputClass} />
             </FormField>
+            <FormField label="Website slug">
+              <input type="text" value={appSlug} onChange={(e) => setAppSlug(slugifyClinicName(e.target.value))} className={`${inputClass} font-mono`} />
+            </FormField>
             <FormField label="Owner / Super Admin name" required>
               <input type="text" value={appOwnerName} onChange={(e) => setAppOwnerName(e.target.value)} className={inputClass} />
             </FormField>
@@ -1748,7 +1842,7 @@ export const PlatformAdminPage: React.FC = () => {
               <select value={appPlan} onChange={(e) => setAppPlan(e.target.value as PlanTier)} className={inputClass}>
                 <option value="Starter">Starter</option>
                 <option value="Growth">Growth</option>
-                <option value="Pro">Pro</option>
+                <option value="Pro">Pro (AI Clinic Website)</option>
               </select>
             </FormField>
             <FormField label="Expiry / Renewal date" required>
@@ -1840,6 +1934,9 @@ export const PlatformAdminPage: React.FC = () => {
             <FormField label="Clinic name" required>
               <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} className={inputClass} />
             </FormField>
+            <FormField label="Website slug">
+              <input type="text" value={editSlug} onChange={(e) => setEditSlug(slugifyClinicName(e.target.value))} className={`${inputClass} font-mono`} />
+            </FormField>
             <FormField label="Owner name" required>
               <input type="text" value={editOwner} onChange={(e) => setEditOwner(e.target.value)} className={inputClass} />
             </FormField>
@@ -1852,27 +1949,48 @@ export const PlatformAdminPage: React.FC = () => {
             <FormField label="City" required>
               <input type="text" value={editCity} onChange={(e) => setEditCity(e.target.value)} className={inputClass} />
             </FormField>
-            <div className="grid grid-cols-2 gap-3">
-              <FormField label="Plan" required>
-                <select value={editPlan} onChange={(e) => setEditPlan(e.target.value as PlanTier)} className={inputClass}>
-                  <option value="Starter">Starter</option>
-                  <option value="Growth">Growth</option>
-                  <option value="Pro">Pro</option>
-                </select>
-              </FormField>
-              <FormField label="Cycle" required>
-                <select value={editCycle} onChange={(e) => setEditCycle(e.target.value as BillingCycle)} className={inputClass}>
-                  <option value="monthly">Monthly</option>
-                  <option value="yearly">Yearly</option>
-                </select>
-              </FormField>
-            </div>
+            <FormField label="Plan (Monthly Billing)" required>
+              <select
+                value={editPlan}
+                onChange={(e) => {
+                  const p = e.target.value as PlanTier;
+                  setEditPlan(p);
+                  if (!isProPlan(p)) setEditWebsiteEnabled(false);
+                }}
+                className={inputClass}
+              >
+                <option value="Starter">Starter (Software only)</option>
+                <option value="Growth">Growth (Software + Reports + Files)</option>
+                <option value="Pro">Pro (AI Clinic Website + Booking)</option>
+              </select>
+            </FormField>
+            <FormField label="Custom domain (Pro)">
+              <input type="text" value={editCustomDomain} onChange={(e) => setEditCustomDomain(e.target.value)} placeholder="clinicname.pk" className={`${inputClass} font-mono`} />
+            </FormField>
             <FormField label="Expiry / Renewal date">
               <input type="date" value={editExpiresAt} onChange={(e) => setEditExpiresAt(e.target.value)} className={`${inputClass} font-mono`} />
             </FormField>
             <FormField label="Guidance video URL">
               <input type="url" value={editGuidanceUrl} onChange={(e) => setEditGuidanceUrl(e.target.value)} placeholder="https://youtube.com/..." className={inputClass} />
             </FormField>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm">
+            {isProPlan(editPlan) ? (
+              <label className="inline-flex items-center gap-2 cursor-pointer font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={editWebsiteEnabled}
+                  onChange={(e) => setEditWebsiteEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-teal-700"
+                />
+                Public clinic website & AI Booking Assistant enabled
+              </label>
+            ) : (
+              <span className="text-amber-800 text-xs font-semibold">
+                Upgrade this clinic to Pro to unlock its AI clinic website & AI booking assistant.
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
