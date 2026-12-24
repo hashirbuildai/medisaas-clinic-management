@@ -1,5 +1,27 @@
-import { ClinicDataState, Bill, Appointment } from './types';
+import { ClinicDataState, Bill, Appointment, PatientFile } from './types';
 import { offsetDateISO, todayISO } from './utils';
+
+function makeDemoDocSvg(title: string, subtitle: string, lines: string[], accent: string): string {
+  const escaped = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const lineSvg = lines
+    .map(
+      (text, i) =>
+        `<text x="48" y="${195 + i * 38}" font-family="system-ui, sans-serif" font-size="16" fill="#334155">${escaped(text)}</text>`
+    )
+    .join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="520" viewBox="0 0 760 520">
+    <rect width="760" height="520" fill="#F8FAFC"/>
+    <rect x="24" y="24" width="712" height="472" rx="14" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2"/>
+    <rect x="24" y="24" width="712" height="10" rx="4" fill="${accent}"/>
+    <text x="48" y="82" font-family="system-ui, sans-serif" font-size="24" font-weight="700" fill="#0F172A">${escaped(title)}</text>
+    <text x="48" y="112" font-family="monospace" font-size="14" fill="#64748B">${escaped(subtitle)}</text>
+    <line x1="48" y1="140" x2="712" y2="140" stroke="#E2E8F0" stroke-width="1.5"/>
+    ${lineSvg}
+    <rect x="48" y="420" width="210" height="36" rx="6" fill="#F0FDFA" stroke="#99F6E4"/>
+    <text x="64" y="444" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#0F766E">DEMO DOCUMENT PREVIEW</text>
+  </svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
 
 export const CLINIC_AUTH_IMAGE = '/src/assets/images/clinic_auth_interior_1798117795408.jpg';
 
@@ -1037,6 +1059,7 @@ export function createSeedData(): ClinicDataState {
     settings: {
       clinicName: 'Shifa Care Medical Center',
       logoInitials: 'SC',
+      logoDataUrl: '',
       ownerName: 'Imran Qadir',
       email: 'admin@medisaas.demo',
       phone: '042-35781920',
@@ -1060,6 +1083,80 @@ export function createSeedData(): ClinicDataState {
     vitals,
     bills,
     staff,
+    files: [
+      {
+        id: 'file_demo_1',
+        patientId: 'pat_1',
+        category: 'Lab Report',
+        title: 'HbA1c & Fasting Glucose Report (Demo)',
+        fileName: 'hba1c-report-demo.png',
+        contentType: 'image/png',
+        size: 248320,
+        uploadedBy: 'Dr. Tariq Khan',
+        createdAt: today,
+        isDemo: true,
+        demoDataUrl: makeDemoDocSvg(
+          'HbA1c & Fasting Glucose Lab Report',
+          'Patient: Muhammad Bilal Ahmed (MR-2401) · Sample Demo Record',
+          [
+            'HbA1c (Glycated Hemoglobin):   7.6 %   (Ref: < 5.7%)',
+            'Fasting Blood Glucose:         148 mg/dL (Ref: 70-100)',
+            'Total Cholesterol:             196 mg/dL (Desirable < 200)',
+            'Serum Creatinine:              0.9 mg/dL (Normal)',
+            'Pathologist Note: Follow up with physician for dose review.',
+          ],
+          '#0F766E'
+        ),
+      },
+      {
+        id: 'file_demo_2',
+        patientId: 'pat_1',
+        category: 'Prescription',
+        title: 'Signed OPD Prescription (Demo)',
+        fileName: 'opd-prescription-demo.png',
+        contentType: 'image/png',
+        size: 184320,
+        uploadedBy: 'Dr. Tariq Khan',
+        createdAt: offsetDateISO(-6),
+        isDemo: true,
+        demoDataUrl: makeDemoDocSvg(
+          'Shifa Care — OPD Prescription',
+          'Dr. Tariq Khan (FCPS Medicine) · Demo Copy',
+          [
+            'Rx 1: Tab. Glucophage 500mg — 1-0-1 after meals (30 days)',
+            'Rx 2: Tab. Co-Eziday 50/12.5mg — 1-0-0 morning (30 days)',
+            'Rx 3: Tab. Lipitor 10mg — 0-0-1 at bedtime (30 days)',
+            'Advice: Daily 30-min walk & low-sugar diet.',
+            'Next review: After 4 weeks with fasting glucose log.',
+          ],
+          '#0F172A'
+        ),
+      },
+      {
+        id: 'file_demo_3',
+        patientId: 'pat_1',
+        category: 'X-Ray-Scan',
+        title: 'Chest X-Ray PA View Summary (Demo)',
+        fileName: 'chest-xray-demo.jpg',
+        contentType: 'image/jpeg',
+        size: 612400,
+        uploadedBy: 'Rabia Bano',
+        createdAt: offsetDateISO(-18),
+        isDemo: true,
+        demoDataUrl: makeDemoDocSvg(
+          'Radiology Report — Chest X-Ray (PA)',
+          'Patient: Muhammad Bilal Ahmed · Demo Imaging Summary',
+          [
+            'Lung Fields: Clear bilaterally, no consolidation or effusion.',
+            'Cardiac Silhouette: Within normal limits.',
+            'Costophrenic Angles: Sharp bilaterally.',
+            'Impression: No acute cardiopulmonary abnormality detected.',
+            'Reported by: Radiology Desk (Demo Data).',
+          ],
+          '#0D9488'
+        ),
+      },
+    ] as PatientFile[],
     accounts,
     currentUser: null,
   };

@@ -10,3 +10,12 @@ database_id = "2c53f3fb-fc0a-4776-b469-38d0f18ce47f"
 [[kv_namespaces]]
 binding = "SESSIONS"
 id = "2d9d9903be8d4d218dabca2a4c587a7e"
+
+[[kv_namespaces]]
+binding = "FILES_KV"
+id = "5c8b3a57a1374176835d7c16e627f99f"
+
+# Optional R2 upgrade (only uncomment after activating R2 on your Cloudflare account)
+# [[r2_buckets]]
+# binding = "FILES"
+# bucket_name = "medisaas-files"

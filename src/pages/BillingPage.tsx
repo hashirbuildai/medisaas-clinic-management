@@ -565,15 +565,28 @@ export const BillingPage: React.FC = () => {
             </div>
 
             <div className="p-7 overflow-y-auto space-y-6">
-              <div className="flex items-start justify-between border-b border-slate-200 pb-5">
-                <div>
-                  <h2 className="text-xl font-bold text-slate-900">{state.settings.clinicName}</h2>
-                  <p className="text-xs text-slate-600 mt-1">
-                    {state.settings.address}, {state.settings.city}
-                  </p>
-                  <p className="text-xs text-slate-600 font-mono mt-0.5">
-                    Tel: {state.settings.phone} · Reg: {state.settings.registrationNo}
-                  </p>
+              <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-5">
+                <div className="flex items-start gap-3">
+                  {state.settings.logoDataUrl ? (
+                    <img
+                      src={state.settings.logoDataUrl}
+                      alt={state.settings.clinicName}
+                      className="w-12 h-12 rounded-lg object-contain border border-slate-200 bg-white p-1 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-11 h-11 rounded-lg bg-teal-700 text-white font-display font-bold text-sm flex items-center justify-center shrink-0">
+                      {(state.settings.logoInitials || 'MS').slice(0, 3).toUpperCase()}
+                    </div>
+                  )}
+                  <div>
+                    <h2 className="text-xl font-bold text-slate-900">{state.settings.clinicName}</h2>
+                    <p className="text-xs text-slate-600 mt-1">
+                      {state.settings.address}, {state.settings.city}
+                    </p>
+                    <p className="text-xs text-slate-600 font-mono mt-0.5">
+                      Tel: {state.settings.phone} · Reg: {state.settings.registrationNo}
+                    </p>
+                  </div>
                 </div>
                 <div className="text-right">
                   <div className="text-xs text-slate-500">Payment Receipt</div>

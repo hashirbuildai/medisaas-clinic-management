@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { Save, RotateCcw, Download, Users, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Save, RotateCcw, Download, Users, ArrowRight, Upload, Trash2 } from 'lucide-react';
 import { useStore } from '../store';
 import { navigate } from '../router';
 import { PlanTier } from '../types';
 import { todayISO } from '../utils';
+import { fileToDataUrl } from '../fileDb';
 import {
   FormField,
   Modal,
@@ -22,6 +23,7 @@ export const SettingsPage: React.FC = () => {
 
   const [clinicName, setClinicName] = useState(s.clinicName);
   const [logoInitials, setLogoInitials] = useState(s.logoInitials || 'SC');
+  const [logoDataUrl, setLogoDataUrl] = useState(s.logoDataUrl || '');
   const [ownerName, setOwnerName] = useState(s.ownerName);
   const [email, setEmail] = useState(s.email);
   const [phone, setPhone] = useState(s.phone);
@@ -38,10 +40,12 @@ export const SettingsPage: React.FC = () => {
   const [taxPercent, setTaxPercent] = useState(String(s.taxPercent || 0));
   const [receiptFooter, setReceiptFooter] = useState(s.receiptFooter);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setClinicName(s.clinicName);
     setLogoInitials(s.logoInitials || 'SC');
+    setLogoDataUrl(s.logoDataUrl || '');
     setOwnerName(s.ownerName);
     setEmail(s.email);
     setPhone(s.phone);
@@ -59,6 +63,31 @@ export const SettingsPage: React.FC = () => {
     setReceiptFooter(s.receiptFooter);
   }, [s]);
 
+  const handleLogoUpload = async (file: File | undefined) => {
+    if (!file) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      showToast('Logo must be a PNG, JPG, or WebP image.', 'error');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      showToast('Logo image must be under 2 MB.', 'error');
+      return;
+    }
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      setLogoDataUrl(dataUrl);
+      updateSettings({ logoDataUrl: dataUrl });
+    } catch {
+      showToast('Could not read logo image.', 'error');
+    }
+  };
+
+  const handleRemoveLogo = () => {
+    setLogoDataUrl('');
+    if (logoInputRef.current) logoInputRef.current.value = '';
+    updateSettings({ logoDataUrl: '' });
+  };
+
   const toggleDay = (day: string) => {
     setWorkingDays((prev) =>
       prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
@@ -71,6 +100,7 @@ export const SettingsPage: React.FC = () => {
     updateSettings({
       clinicName: clinicName.trim() || s.clinicName,
       logoInitials: cleanedInitials,
+      logoDataUrl,
       ownerName: ownerName.trim() || s.ownerName,
       email: email.trim() || s.email,
       phone: phone.trim() || s.phone,
@@ -148,16 +178,53 @@ export const SettingsPage: React.FC = () => {
       <form onSubmit={handleSave} className="space-y-5">
         {/* Clinic Profile & Logo */}
         <section className="bg-white rounded-xl border border-slate-200 p-5 sm:p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <h2 className="text-base font-bold text-slate-900">Clinic Profile & Logo</h2>
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-xl bg-teal-700 text-white font-display font-extrabold text-base flex items-center justify-center shrink-0">
-                {(logoInitials.trim() || 'MS').slice(0, 3).toUpperCase()}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+            <div className="flex items-center gap-3.5">
+              {logoDataUrl ? (
+                <img
+                  src={logoDataUrl}
+                  alt="Clinic logo"
+                  className="w-14 h-14 rounded-xl object-contain border border-slate-200 bg-white p-1 shrink-0"
+                />
+              ) : (
+                <div className="w-14 h-14 rounded-xl bg-teal-700 text-white font-display font-extrabold text-lg flex items-center justify-center shrink-0">
+                  {(logoInitials.trim() || 'MS').slice(0, 3).toUpperCase()}
+                </div>
+              )}
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Clinic Profile & Logo</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Shows in sidebar, top bar, and printed receipts (PNG, JPG, WebP, max 2 MB)
+                </p>
               </div>
-              <div className="text-xs text-slate-500">
-                <div className="font-semibold text-slate-800">{clinicName || 'Clinic Name'}</div>
-                <div>Logo preview</div>
-              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <input
+                ref={logoInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => void handleLogoUpload(e.target.files?.[0])}
+              />
+              <button
+                type="button"
+                onClick={() => logoInputRef.current?.click()}
+                className={btnSecondary}
+              >
+                <Upload className="w-4 h-4" />
+                {logoDataUrl ? 'Replace Logo' : 'Upload Logo'}
+              </button>
+              {logoDataUrl && (
+                <button
+                  type="button"
+                  onClick={handleRemoveLogo}
+                  className={btnDanger}
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Remove
+                </button>
+              )}
             </div>
           </div>
 

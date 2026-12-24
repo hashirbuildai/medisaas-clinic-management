@@ -19,6 +19,7 @@ interface SettingsRow {
   tax_percent: number;
   receipt_footer: string;
   registration_no: string;
+  logo_data_url: string;
 }
 
 export const onRequestGet: PagesFunction = async ({ request, env }) => {
@@ -29,7 +30,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
   const row = await env.DB.prepare(
     `SELECT clinic_name, logo_initials, owner_name, email, phone, address, city, plan,
             open_time, close_time, working_days, default_consultation_fee, follow_up_fee,
-            emergency_fee, tax_percent, receipt_footer, registration_no
+            emergency_fee, tax_percent, receipt_footer, registration_no, logo_data_url
      FROM settings WHERE clinic_id = ?`
   )
     .bind(clinicId)
@@ -41,6 +42,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
     settings: {
       clinicName: row.clinic_name,
       logoInitials: row.logo_initials || 'MS',
+      logoDataUrl: row.logo_data_url || '',
       ownerName: row.owner_name,
       email: row.email,
       phone: row.phone,
@@ -85,19 +87,27 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
   const taxPercent = Math.max(0, Math.min(50, Number(body.taxPercent) || 0));
   const receiptFooter = cleanStr(body.receiptFooter, 350);
   const registrationNo = cleanStr(body.registrationNo, 60);
+  const rawLogo = typeof body.logoDataUrl === 'string' ? body.logoDataUrl.trim() : '';
+  const isValidLogo =
+    rawLogo === '' ||
+    (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(rawLogo) && rawLogo.length <= 2_800_000);
+  if (!isValidLogo) {
+    return errorJson('Logo must be a valid PNG, JPG, or WebP image under 2 MB.', 400);
+  }
 
   if (!clinicName) return errorJson('Clinic name is required.', 400);
 
   await env.DB.batch([
     env.DB.prepare(
       `UPDATE settings
-       SET clinic_name = ?, logo_initials = ?, owner_name = ?, email = ?, phone = ?, address = ?, city = ?, plan = ?,
+       SET clinic_name = ?, logo_initials = ?, logo_data_url = ?, owner_name = ?, email = ?, phone = ?, address = ?, city = ?, plan = ?,
            open_time = ?, close_time = ?, working_days = ?, default_consultation_fee = ?, follow_up_fee = ?,
            emergency_fee = ?, tax_percent = ?, receipt_footer = ?, registration_no = ?, updated_at = datetime('now')
        WHERE clinic_id = ?`
     ).bind(
       clinicName,
       logoInitials,
+      rawLogo,
       ownerName,
       email,
       phone,

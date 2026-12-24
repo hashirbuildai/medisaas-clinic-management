@@ -38,6 +38,7 @@ export interface RegisteredAccount {
 export interface ClinicSettings {
   clinicName: string;
   logoInitials: string;
+  logoDataUrl?: string;
   ownerName: string;
   email: string;
   phone: string;
@@ -177,6 +178,22 @@ export interface ToastMessage {
   type: 'success' | 'error' | 'info';
 }
 
+export type FileCategory = 'Prescription' | 'Lab Report' | 'X-Ray-Scan' | 'CNIC-ID' | 'Other';
+
+export interface PatientFile {
+  id: string;
+  patientId: string;
+  category: FileCategory;
+  title: string;
+  fileName: string;
+  contentType: string;
+  size: number;
+  uploadedBy: string;
+  createdAt: string;
+  isDemo?: boolean;
+  demoDataUrl?: string;
+}
+
 export interface ClinicDataState {
   settings: ClinicSettings;
   patients: Patient[];
@@ -186,6 +203,7 @@ export interface ClinicDataState {
   vitals: VitalRecord[];
   bills: Bill[];
   staff: StaffMember[];
+  files: PatientFile[];
   accounts: RegisteredAccount[];
   currentUser: AuthUser | null;
 }

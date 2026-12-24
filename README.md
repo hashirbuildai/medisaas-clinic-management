@@ -18,27 +18,13 @@ When the `/api` backend is not reachable (for example, during local static previ
 
 ## Deploy to Cloudflare Pages (D1 + KV)
 
+No R2 activation or credit card is required. Patient documents are stored as binary `ArrayBuffer` values in Cloudflare KV (`FILES_KV`, namespace `medisaas-files`) with metadata in D1 (`files`). Cloudflare R2 (`FILES`) remains supported as an optional future upgrade if you ever activate R2.
+
 Make sure you have Wrangler installed (`npm install -g wrangler` or use `npx wrangler`) and are logged in (`npx wrangler login`).
 
-### 1. Create the D1 SQL Database
+### 1. Configured Cloudflare Resources (`wrangler.toml`)
 
-```bash
-npx wrangler d1 create medis-saas-db
-```
-
-Copy the returned `database_id` from the terminal output.
-
-### 2. Create the KV Namespace for Auth Sessions
-
-```bash
-npx wrangler kv namespace create SESSIONS
-```
-
-Copy the returned `id` from the terminal output.
-
-### 3. Paste IDs into `wrangler.toml`
-
-Open `wrangler.toml` and replace the two placeholder IDs:
+`wrangler.toml` is already wired to these bindings and IDs:
 
 ```toml
 name = "medisaas-clinic"
@@ -47,25 +33,36 @@ pages_build_output_dir = "dist"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "medis-saas-db"
-database_id = "YOUR_ACTUAL_D1_DATABASE_ID"
+database_name = "medisaas-db"
+database_id = "2c53f3fb-fc0a-4776-b469-38d0f18ce47f"
 
 [[kv_namespaces]]
 binding = "SESSIONS"
-id = "YOUR_ACTUAL_KV_NAMESPACE_ID"
+id = "2d9d9903be8d4d218dabca2a4c587a7e"
+
+[[kv_namespaces]]
+binding = "FILES_KV"
+id = "5c8b3a57a1374176835d7c16e627f99f"
+
+# Optional R2 upgrade (only uncomment after activating R2 on your Cloudflare account)
+# [[r2_buckets]]
+# binding = "FILES"
+# bucket_name = "medisaas-files"
 ```
 
-### 4. Run `schema.sql` on D1
+*(If deploying to a different Cloudflare account, create your own resources with `npx wrangler d1 create medisaas-db`, `npx wrangler kv namespace create SESSIONS`, and `npx wrangler kv namespace create FILES_KV`, then replace the IDs above.)*
 
-Apply the tables, indexes, and seeded demo clinic/users remotely:
+### 2. Run `schema.sql` on D1
+
+Apply the tables (including `files`), indexes, and seeded demo clinic/users/sample document records remotely:
 
 ```bash
-npx wrangler d1 execute medis-saas-db --remote --file=./schema.sql
+npx wrangler d1 execute medisaas-db --remote --file=./schema.sql
 ```
 
-*(Optional local testing: `npx wrangler d1 execute medis-saas-db --local --file=./schema.sql`)*
+*(Optional local testing: `npx wrangler d1 execute medisaas-db --local --file=./schema.sql`)*
 
-### 5. Connect GitHub Repo to Cloudflare Pages
+### 3. Connect GitHub Repo to Cloudflare Pages
 
 1. Push this repository to GitHub.
 2. Open **Cloudflare Dashboard → Workers & Pages → Create → Pages → Connect to Git**.
@@ -75,9 +72,21 @@ npx wrangler d1 execute medis-saas-db --remote --file=./schema.sql
    - **Build output directory**: `dist`
 4. Click **Save and Deploy**.
 5. After the first deploy, confirm under **Settings → Bindings** that:
-   - D1 Database binding **`DB`** is mapped to `medis-saas-db`
+   - D1 Database binding **`DB`** is mapped to `medisaas-db`
    - KV Namespace binding **`SESSIONS`** is mapped to your `SESSIONS` namespace
+   - KV Namespace binding **`FILES_KV`** is mapped to `medisaas-files`
 6. Trigger a redeploy if you added bindings in the dashboard.
+
+### Optional Upgrade: Cloudflare R2
+
+When your app outgrows KV storage limits and you activate R2 on Cloudflare:
+1. Run `npx wrangler r2 bucket create medisaas-files`.
+2. Uncomment the `[[r2_buckets]]` block in `wrangler.toml` (binding `FILES`, bucket `medisaas-files`) and bind **`FILES`** in **Settings → Bindings**.
+3. Existing `kv:`-prefixed files continue to download and delete cleanly from `FILES_KV`.
+
+### Offline Demo File Storage
+
+When running without the Cloudflare `/api` backend (such as local static preview), uploaded patient documents are stored in browser **IndexedDB** with metadata in `localStorage` so upload, preview, download, and delete keep working offline. Patient `MR-2401` (Muhammad Bilal Ahmed) includes 3 seeded demo documents labelled **Demo data**.
 
 ---
 
@@ -96,5 +105,9 @@ All endpoints enforce `httpOnly` cookie session auth (stored in KV), parameteriz
 - `GET / POST /api/vitals`
 - `GET / POST /api/bills` & `PATCH / DELETE /api/bills/:id` (with clinic tax % calculation)
 - `GET / POST /api/staff` & `PATCH / DELETE /api/staff/:id` (Admin only)
-- `GET / PUT /api/settings` (PUT is Admin only)
+- `GET / PUT /api/settings` (PUT is Admin only; supports validated clinic logo image data URL)
+- `GET /api/files?patient_id=` — List patient document metadata for the active clinic
+- `POST /api/files` — Multipart upload (PDF/JPG/PNG/WebP, max 10 MB) to KV `FILES_KV` (or optional R2 `FILES`) + D1 metadata insert
+- `GET /api/files/:id/download` — Stream private document from KV `FILES_KV` (or optional R2 `FILES`, `?inline=1` for preview) with `X-Content-Type-Options: nosniff`
+- `DELETE /api/files/:id` — Delete document from KV `FILES_KV` / R2 `FILES` + D1 (Admin & Doctor only)
 - `GET /api/reports/summary` (Admin & Doctor only)

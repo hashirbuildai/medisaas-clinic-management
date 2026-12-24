@@ -25,13 +25,42 @@ export interface D1Database {
 
 export interface KVNamespace {
   get(key: string): Promise<string | null>;
-  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  get(key: string, type: 'text'): Promise<string | null>;
+  get(key: string, type: 'arrayBuffer'): Promise<ArrayBuffer | null>;
+  put(
+    key: string,
+    value: string | ArrayBuffer | ArrayBufferView,
+    options?: { expirationTtl?: number; metadata?: Record<string, unknown> }
+  ): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+export interface R2HTTPMetadata {
+  contentType?: string;
+  contentDisposition?: string;
+}
+
+export interface R2ObjectBody {
+  body: ReadableStream<Uint8Array>;
+  size: number;
+  httpMetadata?: R2HTTPMetadata;
+}
+
+export interface R2Bucket {
+  put(
+    key: string,
+    value: ReadableStream<Uint8Array> | ArrayBuffer | ArrayBufferView | string | Blob,
+    options?: { httpMetadata?: R2HTTPMetadata }
+  ): Promise<unknown>;
+  get(key: string): Promise<R2ObjectBody | null>;
   delete(key: string): Promise<void>;
 }
 
 export interface Env {
   DB: D1Database;
   SESSIONS: KVNamespace;
+  FILES_KV?: KVNamespace;
+  FILES?: R2Bucket;
 }
 
 export interface SessionData {

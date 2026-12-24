@@ -40,11 +40,22 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Settings', shortLabel: 'Settings', path: '/settings', icon: Settings },
 ];
 
-export const BrandMark: React.FC<{ collapsed?: boolean }> = ({ collapsed = false }) => (
+export const BrandMark: React.FC<{ collapsed?: boolean; logoUrl?: string }> = ({
+  collapsed = false,
+  logoUrl,
+}) => (
   <div className="flex items-center gap-2.5 min-w-0">
-    <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center shrink-0">
-      <Plus className="w-5 h-5 text-white stroke-[3]" />
-    </div>
+    {logoUrl ? (
+      <img
+        src={logoUrl}
+        alt="Clinic logo"
+        className="w-8 h-8 rounded-lg object-contain bg-white p-0.5 shrink-0"
+      />
+    ) : (
+      <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center shrink-0">
+        <Plus className="w-5 h-5 text-white stroke-[3]" />
+      </div>
+    )}
     {!collapsed && (
       <span className="font-display text-lg font-extrabold tracking-tight text-white whitespace-nowrap">
         MediSaaS
@@ -154,7 +165,7 @@ export const AppLayout: React.FC<{
             href="#/dashboard"
             className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 rounded-lg"
           >
-            <BrandMark collapsed={collapsed} />
+            <BrandMark collapsed={collapsed} logoUrl={state.settings.logoDataUrl} />
           </a>
           {!collapsed && (
             <button
@@ -259,7 +270,7 @@ export const AppLayout: React.FC<{
             onClick={(e) => e.stopPropagation()}
           >
             <div className="h-14 flex items-center justify-between px-4 border-b border-slate-800">
-              <BrandMark />
+              <BrandMark logoUrl={state.settings.logoDataUrl} />
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -410,9 +421,17 @@ export const AppLayout: React.FC<{
           </div>
 
           <div className="hidden md:flex items-center gap-3 text-sm shrink-0">
-            <div className="w-7 h-7 rounded-md bg-teal-700 text-white text-xs font-bold flex items-center justify-center shrink-0">
-              {(state.settings.logoInitials || 'MS').slice(0, 3).toUpperCase()}
-            </div>
+            {state.settings.logoDataUrl ? (
+              <img
+                src={state.settings.logoDataUrl}
+                alt={state.settings.clinicName}
+                className="w-8 h-8 rounded-md object-contain border border-slate-200 bg-white p-0.5 shrink-0"
+              />
+            ) : (
+              <div className="w-7 h-7 rounded-md bg-teal-700 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                {(state.settings.logoInitials || 'MS').slice(0, 3).toUpperCase()}
+              </div>
+            )}
             <span className="font-semibold text-slate-900 truncate max-w-[200px]">
               {state.settings.clinicName}
             </span>

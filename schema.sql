@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS settings (
   tax_percent REAL NOT NULL DEFAULT 0,
   receipt_footer TEXT NOT NULL DEFAULT 'Thank you for visiting. Please bring this receipt on your next follow-up visit.',
   registration_no TEXT NOT NULL DEFAULT '',
+  logo_data_url TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
 );
@@ -188,6 +189,22 @@ CREATE TABLE IF NOT EXISTS staff (
   FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS files (
+  id TEXT PRIMARY KEY,
+  clinic_id TEXT NOT NULL,
+  patient_id TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('Prescription', 'Lab Report', 'X-Ray-Scan', 'CNIC-ID', 'Other')),
+  title TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  r2_key TEXT NOT NULL,
+  uploaded_by TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
+  FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE
+);
+
 -- Indexes for fast multi-tenant clinic lookups
 CREATE INDEX IF NOT EXISTS idx_users_clinic ON users(clinic_id);
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
@@ -201,6 +218,7 @@ CREATE INDEX IF NOT EXISTS idx_vitals_patient ON vitals(clinic_id, patient_id);
 CREATE INDEX IF NOT EXISTS idx_bills_clinic_date ON bills(clinic_id, date);
 CREATE INDEX IF NOT EXISTS idx_bill_items_bill ON bill_items(clinic_id, bill_id);
 CREATE INDEX IF NOT EXISTS idx_staff_clinic ON staff(clinic_id);
+CREATE INDEX IF NOT EXISTS idx_files_patient ON files(clinic_id, patient_id);
 
 -- ==========================================================
 -- Demo Clinic Seed (Password for all 3 demo users: demo123)
@@ -295,3 +313,8 @@ INSERT OR IGNORE INTO bill_items (id, clinic_id, bill_id, category, description,
 ('bi_4', 'clinic_demo_1', 'bill_2', 'Procedure', 'IV Drip & Antiemetic', 1, 1200),
 ('bi_5', 'clinic_demo_1', 'bill_3', 'Consultation', 'Cardiology Consultation', 1, 3500),
 ('bi_6', 'clinic_demo_1', 'bill_3', 'Lab', '12-Lead ECG & Lipid Profile', 1, 3200);
+
+INSERT OR IGNORE INTO files (id, clinic_id, patient_id, category, title, file_name, content_type, size, r2_key, uploaded_by, created_at) VALUES
+('file_demo_1', 'clinic_demo_1', 'pat_1', 'Lab Report', 'HbA1c & Fasting Glucose Report (Demo)', 'hba1c-report-demo.pdf', 'application/pdf', 248320, 'clinics/clinic_demo_1/patients/pat_1/demo-hba1c-report.pdf', 'Dr. Tariq Khan', date('now')),
+('file_demo_2', 'clinic_demo_1', 'pat_1', 'Prescription', 'Signed OPD Prescription (Demo)', 'prescription-demo.png', 'image/png', 184320, 'clinics/clinic_demo_1/patients/pat_1/demo-prescription.png', 'Dr. Tariq Khan', date('now', '-6 days')),
+('file_demo_3', 'clinic_demo_1', 'pat_1', 'X-Ray-Scan', 'Chest X-Ray PA View (Demo)', 'chest-xray-demo.jpg', 'image/jpeg', 612400, 'clinics/clinic_demo_1/patients/pat_1/demo-chest-xray.jpg', 'Rabia Bano', date('now', '-18 days'));

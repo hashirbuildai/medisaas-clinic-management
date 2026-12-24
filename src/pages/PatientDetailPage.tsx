@@ -20,6 +20,7 @@ import {
   inputClass,
 } from '../components/UI';
 import { PrescriptionItem } from '../types';
+import { PatientDocuments } from '../components/PatientDocuments';
 
 export const PatientDetailPage: React.FC<{ patientId: string }> = ({ patientId }) => {
   const { state, addPrescription, addVital } = useStore();
@@ -391,6 +392,9 @@ export const PatientDetailPage: React.FC<{ patientId: string }> = ({ patientId }
           )}
         </section>
       </div>
+
+      {/* Patient Documents & Files */}
+      <PatientDocuments patientId={patient.id} patientName={patient.name} />
 
       {/* Add Prescription Modal */}
       <Modal

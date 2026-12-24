@@ -17,10 +17,18 @@ import {
   ToastMessage,
   UserRole,
   AuthUser,
+  FileCategory,
+  PatientFile,
 } from './types';
 import { createSeedData } from './seed';
 import { generateId, todayISO } from './utils';
 import { apiRequest } from './api';
+import {
+  saveDemoFileDataUrl,
+  getDemoFileDataUrl,
+  deleteDemoFileDataUrl,
+  fileToDataUrl,
+} from './fileDb';
 
 const STORAGE_KEY = 'medisaas_clinic_data_v1';
 
@@ -83,6 +91,16 @@ interface StoreContextValue {
   // Staff
   addStaff: (member: Omit<StaffMember, 'id'>) => void;
   toggleStaffActive: (id: string) => void;
+  // Files
+  uploadPatientFile: (input: {
+    patientId: string;
+    category: FileCategory;
+    title: string;
+    date: string;
+    file: File;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  deletePatientFile: (id: string) => Promise<void>;
+  resolveFileUrl: (file: PatientFile, inline?: boolean) => Promise<string | null>;
   // Settings
   updateSettings: (updates: Partial<ClinicSettings>) => void;
   resetDemoData: () => void;
@@ -108,6 +126,7 @@ function loadInitialState(): ClinicDataState {
       if (parsed && Array.isArray(parsed.patients) && parsed.settings) {
         return {
           ...parsed,
+          files: Array.isArray(parsed.files) ? parsed.files : seed.files,
           settings: normalizeSettings(parsed.settings, seed.settings),
         };
       }
@@ -147,7 +166,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const hydrateFromApi = useCallback(async (user: AuthUser) => {
     const seed = createSeedData();
-    const [settingsRes, patientsRes, doctorsRes, aptsRes, rxRes, vitalsRes, billsRes, staffRes] =
+    const [settingsRes, patientsRes, doctorsRes, aptsRes, rxRes, vitalsRes, billsRes, filesRes, staffRes] =
       await Promise.all([
         apiRequest<{ settings: ClinicSettings }>('/api/settings'),
         apiRequest<{ patients: Patient[] }>('/api/patients'),
@@ -156,6 +175,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         apiRequest<{ prescriptions: Prescription[] }>('/api/prescriptions'),
         apiRequest<{ vitals: VitalRecord[] }>('/api/vitals'),
         apiRequest<{ bills: Bill[] }>('/api/bills'),
+        apiRequest<{ files: PatientFile[] }>('/api/files'),
         user.role === 'Admin'
           ? apiRequest<{ staff: StaffMember[] }>('/api/staff')
           : Promise.resolve({ available: true, ok: false, status: 403, data: undefined }),
@@ -173,6 +193,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       prescriptions: rxRes.ok && rxRes.data?.prescriptions ? rxRes.data.prescriptions : prev.prescriptions,
       vitals: vitalsRes.ok && vitalsRes.data?.vitals ? vitalsRes.data.vitals : prev.vitals,
       bills: billsRes.ok && billsRes.data?.bills ? billsRes.data.bills : prev.bills,
+      files: filesRes.ok && filesRes.data?.files ? filesRes.data.files : prev.files,
       staff: staffRes.ok && staffRes.data?.staff ? staffRes.data.staff : prev.staff,
     }));
   }, []);
@@ -787,6 +808,117 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [state.staff, dataMode, showToast]
   );
 
+  const uploadPatientFile = useCallback(
+    async (input: {
+      patientId: string;
+      category: FileCategory;
+      title: string;
+      date: string;
+      file: File;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      const allowedTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+      if (!allowedTypes.has(input.file.type)) {
+        const msg = 'Only PDF, JPG, PNG, and WebP files are allowed.';
+        showToast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+      if (input.file.size > 10 * 1024 * 1024) {
+        const msg = 'File exceeds the 10 MB limit.';
+        showToast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+
+      if (dataMode === 'api') {
+        try {
+          const formData = new FormData();
+          formData.append('file', input.file);
+          formData.append('patientId', input.patientId);
+          formData.append('category', input.category);
+          formData.append('title', input.title.trim() || input.file.name);
+          formData.append('date', input.date);
+
+          const res = await fetch('/api/files', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'X-Requested-With': 'MediSaaS' },
+            body: formData,
+          });
+          const data = (await res.json()) as { file?: PatientFile; error?: string };
+          if (!res.ok || !data.file) {
+            const msg = data?.error || 'Upload failed.';
+            showToast(msg, 'error');
+            return { ok: false, error: msg };
+          }
+          setState((prev) => ({ ...prev, files: [data.file!, ...prev.files] }));
+          showToast(`Uploaded "${data.file.title}"`);
+          return { ok: true };
+        } catch {
+          const msg = 'Could not reach upload server.';
+          showToast(msg, 'error');
+          return { ok: false, error: msg };
+        }
+      }
+
+      // Offline demo mode: store metadata in localStorage & file blob in IndexedDB
+      try {
+        const id = generateId('file');
+        const dataUrl = await fileToDataUrl(input.file);
+        await saveDemoFileDataUrl(id, dataUrl);
+        const record: PatientFile = {
+          id,
+          patientId: input.patientId,
+          category: input.category,
+          title: input.title.trim() || input.file.name,
+          fileName: input.file.name,
+          contentType: input.file.type,
+          size: input.file.size,
+          uploadedBy: state.currentUser?.name || 'Clinic Staff',
+          createdAt: input.date || todayISO(),
+          isDemo: true,
+        };
+        setState((prev) => ({ ...prev, files: [record, ...prev.files] }));
+        showToast(`Uploaded "${record.title}" (demo mode)`);
+        return { ok: true };
+      } catch {
+        const msg = 'Failed to save file locally.';
+        showToast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+    },
+    [dataMode, state.currentUser?.name, showToast]
+  );
+
+  const deletePatientFile = useCallback(
+    async (id: string) => {
+      if (dataMode === 'api') {
+        const res = await apiRequest(`/api/files/${id}`, { method: 'DELETE' });
+        if (!res.ok) {
+          showToast(res.error || 'Could not delete file.', 'error');
+          return;
+        }
+      } else {
+        await deleteDemoFileDataUrl(id);
+      }
+      setState((prev) => ({
+        ...prev,
+        files: prev.files.filter((f) => f.id !== id),
+      }));
+      showToast('Document deleted', 'info');
+    },
+    [dataMode, showToast]
+  );
+
+  const resolveFileUrl = useCallback(
+    async (file: PatientFile, inline = true): Promise<string | null> => {
+      if (dataMode === 'api' && !file.demoDataUrl) {
+        return `/api/files/${encodeURIComponent(file.id)}/download${inline ? '?inline=1' : ''}`;
+      }
+      if (file.demoDataUrl) return file.demoDataUrl;
+      return await getDemoFileDataUrl(file.id);
+    },
+    [dataMode]
+  );
+
   const updateSettings = useCallback(
     (updates: Partial<ClinicSettings>) => {
       setState((prev) => {
@@ -852,6 +984,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         markBillPaid,
         addStaff,
         toggleStaffActive,
+        uploadPatientFile,
+        deletePatientFile,
+        resolveFileUrl,
         updateSettings,
         resetDemoData,
       }}
