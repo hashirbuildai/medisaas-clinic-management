@@ -1,0 +1,1524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MediSaaS Tour Recorder | Hashir Builds AI</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: #090d16;
+      color: #f1f5f9;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+    }
+
+    /* Top Control Bar */
+    .top-bar {
+      background: #0f172a;
+      border-bottom: 1px solid #1e293b;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+    .brand-section {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-logo {
+      width: 34px;
+      height: 34px;
+      background: linear-gradient(135deg, #0d9488, #14b8a6);
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      color: #fff;
+      font-size: 18px;
+      box-shadow: 0 0 14px rgba(20, 184, 166, 0.4);
+    }
+    .brand-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #f8fafc;
+      letter-spacing: -0.3px;
+    }
+    .brand-subtitle {
+      font-size: 12px;
+      color: #2dd4bf;
+      font-weight: 600;
+    }
+
+    .controls-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      appearance: none;
+      border: none;
+      outline: none;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 9px 16px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.15s ease-in-out;
+      text-decoration: none;
+    }
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      transform: none !important;
+      box-shadow: none !important;
+    }
+
+    .btn-record {
+      background: linear-gradient(135deg, #0d9488, #059669);
+      color: #ffffff;
+      box-shadow: 0 2px 10px rgba(13, 148, 136, 0.35);
+    }
+    .btn-record:hover:not(:disabled) {
+      background: linear-gradient(135deg, #14b8a6, #10b981);
+      transform: translateY(-1px);
+    }
+
+    .btn-stop {
+      background: linear-gradient(135deg, #e11d48, #be123c);
+      color: #ffffff;
+      box-shadow: 0 2px 10px rgba(225, 29, 72, 0.35);
+    }
+    .btn-stop:hover:not(:disabled) {
+      background: linear-gradient(135deg, #f43f5e, #e11d48);
+      transform: translateY(-1px);
+    }
+
+    .btn-download-video {
+      background: #1e293b;
+      color: #38bdf8;
+      border: 1px solid #0284c7;
+    }
+    .btn-download-video:hover:not(:disabled) {
+      background: #0284c7;
+      color: #ffffff;
+    }
+
+    .btn-download-thumb {
+      background: #1e293b;
+      color: #a7f3d0;
+      border: 1px solid #059669;
+    }
+    .btn-download-thumb:hover:not(:disabled) {
+      background: #059669;
+      color: #ffffff;
+    }
+
+    .btn-preview {
+      background: #1e293b;
+      color: #94a3b8;
+      border: 1px solid #334155;
+    }
+    .btn-preview:hover:not(:disabled) {
+      background: #334155;
+      color: #f1f5f9;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      background: #020617;
+      border: 1px solid #1e293b;
+      border-radius: 9999px;
+      font-size: 12px;
+      font-weight: 600;
+      font-family: monospace;
+    }
+    .rec-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #64748b;
+    }
+    .rec-dot.recording {
+      background: #ef4444;
+      box-shadow: 0 0 10px #ef4444;
+      animation: pulse 1s infinite alternate;
+    }
+    @keyframes pulse {
+      from { opacity: 0.4; }
+      to { opacity: 1; }
+    }
+
+    /* Main Layout */
+    .main-container {
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      gap: 20px;
+      padding: 20px;
+      max-width: 1720px;
+      margin: 0 auto;
+      width: 100%;
+      flex: 1;
+    }
+    @media (max-width: 1380px) {
+      .main-container {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Stage Wrapper */
+    .stage-card {
+      background: #020617;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .stage-wrapper {
+      width: 100%;
+      max-width: 1280px;
+      aspect-ratio: 16 / 9;
+      background: #000;
+      border-radius: 8px;
+      overflow: hidden;
+      box-shadow: 0 0 24px rgba(13, 148, 136, 0.25);
+      border: 1px solid #1e293b;
+      position: relative;
+    }
+
+    /* 1280x720 Live Stage container scaled via CSS */
+    .stage-stage {
+      width: 1280px;
+      height: 720px;
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform-origin: top left;
+      display: flex;
+      flex-direction: column;
+      background: #090d16;
+    }
+
+    /* Title Bar (48px) */
+    .stage-titlebar {
+      height: 48px;
+      background: #0f172a;
+      border-bottom: 2px solid #0d9488;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      flex-shrink: 0;
+      z-index: 10;
+    }
+    .stage-titlebar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .stage-logo-icon {
+      width: 26px;
+      height: 26px;
+      background: #0d9488;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 15px;
+      color: #fff;
+    }
+    .stage-app-name {
+      font-size: 15px;
+      font-weight: 700;
+      color: #ffffff;
+      letter-spacing: -0.2px;
+    }
+    .stage-app-by {
+      color: #2dd4bf;
+      font-weight: 700;
+    }
+    .stage-titlebar-right {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .segment-step-pill {
+      background: #1e293b;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      color: #94a3b8;
+      font-size: 12px;
+      border: 1px solid #334155;
+    }
+    .stage-rec-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: #f87171;
+      font-family: monospace;
+      font-weight: 700;
+    }
+
+    /* Iframe App Viewport (580px) */
+    .stage-viewport {
+      height: 580px;
+      width: 1280px;
+      position: relative;
+      background: #0f172a;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+    #tour-iframe {
+      width: 1280px;
+      height: 580px;
+      border: none;
+      display: block;
+      background: #ffffff;
+    }
+
+    /* External website overlay badge during segment 14 */
+    .external-website-overlay {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid #0d9488;
+      backdrop-filter: blur(8px);
+      padding: 8px 14px;
+      border-radius: 8px;
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+      z-index: 20;
+      pointer-events: none;
+      display: none;
+    }
+    .external-website-overlay.active {
+      display: flex;
+    }
+    .ext-dot {
+      width: 8px;
+      height: 8px;
+      background: #10b981;
+      border-radius: 50%;
+      box-shadow: 0 0 8px #10b981;
+    }
+
+    /* Bottom Caption Bar (92px) */
+    .stage-captionbar {
+      height: 92px;
+      background: #0b1120;
+      border-top: 1px solid #1e293b;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 0 32px;
+      position: relative;
+      flex-shrink: 0;
+      z-index: 10;
+    }
+    .caption-progress {
+      position: absolute;
+      top: 0;
+      left: 0;
+      height: 3px;
+      background: linear-gradient(90deg, #0d9488, #2dd4bf);
+      width: 0%;
+      transition: width 0.1s linear;
+    }
+    .caption-tag {
+      font-size: 11px;
+      font-weight: 700;
+      color: #2dd4bf;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .caption-text {
+      font-size: 18px;
+      line-height: 1.35;
+      font-weight: 600;
+      color: #f8fafc;
+      text-shadow: 0 2px 4px rgba(0, 0, 0, 0.7);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    /* Hidden Recording Canvas */
+    #rec-canvas {
+      display: none;
+    }
+
+    /* Sidebar - Segment List */
+    .sidebar-card {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      height: calc(100vh - 120px);
+      min-height: 600px;
+    }
+    .sidebar-header {
+      padding-bottom: 12px;
+      border-bottom: 1px solid #1e293b;
+      margin-bottom: 12px;
+    }
+    .sidebar-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sidebar-count {
+      background: #1e293b;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      font-size: 11px;
+      color: #94a3b8;
+    }
+
+    .segment-list {
+      list-style: none;
+      overflow-y: auto;
+      flex: 1;
+      padding-right: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .segment-item {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #020617;
+      border: 1px solid #1e293b;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .segment-item:hover {
+      border-color: #334155;
+      background: #0b1120;
+    }
+    .segment-item.active {
+      background: #042f2e;
+      border-color: #0d9488;
+      box-shadow: 0 0 12px rgba(13, 148, 136, 0.35);
+    }
+    .segment-item.done {
+      border-color: #164e63;
+      opacity: 0.8;
+    }
+    .seg-num {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: #1e293b;
+      color: #94a3b8;
+      font-size: 11px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .segment-item.active .seg-num {
+      background: #0d9488;
+      color: #ffffff;
+    }
+    .segment-item.done .seg-num {
+      background: #065f46;
+      color: #a7f3d0;
+    }
+    .seg-info {
+      flex: 1;
+      min-width: 0;
+    }
+    .seg-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #f1f5f9;
+      margin-bottom: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .segment-item.active .seg-title {
+      color: #2dd4bf;
+    }
+    .seg-desc {
+      font-size: 11px;
+      color: #64748b;
+      line-height: 1.3;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    /* Specs Card */
+    .specs-card {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid #1e293b;
+      font-size: 11px;
+      color: #64748b;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .spec-row {
+      display: flex;
+      justify-content: space-between;
+    }
+    .spec-val {
+      color: #94a3b8;
+      font-weight: 600;
+    }
+
+    /* Modal / Canvas preview */
+    #thumb-canvas {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Control Bar -->
+  <header class="top-bar">
+    <div class="brand-section">
+      <div class="brand-logo">M</div>
+      <div>
+        <div class="brand-title">MediSaaS — Clinic Management SaaS</div>
+        <div class="brand-subtitle">Hashir Builds AI · YouTube Tour Recorder</div>
+      </div>
+    </div>
+
+    <div class="controls-group">
+      <div class="status-badge">
+        <span class="rec-dot" id="rec-dot"></span>
+        <span id="timer-display">00:00</span>
+        <span style="color:#475569">|</span>
+        <span id="tour-status" style="color:#2dd4bf">Ready</span>
+      </div>
+
+      <button id="btn-start" class="btn btn-record" onclick="startTour()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="10"/></svg>
+        Start Recording Tour
+      </button>
+
+      <button id="btn-stop" class="btn btn-stop" onclick="stopTour()" disabled>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+        Stop Recording
+      </button>
+
+      <button id="btn-download-video" class="btn btn-download-video" onclick="downloadVideo()" disabled>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Download Video (.webm)
+      </button>
+
+      <button id="btn-download-thumb" class="btn btn-download-thumb" onclick="downloadThumbnail()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        Download Thumbnail (.png)
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Tour Layout -->
+  <main class="main-container">
+
+    <!-- 1280x720 Recording Stage -->
+    <section class="stage-card">
+      <div class="stage-wrapper" id="stage-wrapper">
+        <div class="stage-stage" id="stage-stage">
+
+          <!-- Title Bar (48px) -->
+          <div class="stage-titlebar">
+            <div class="stage-titlebar-left">
+              <div class="stage-logo-icon">M</div>
+              <div class="stage-app-name">
+                MediSaaS — Clinic Management SaaS <span class="stage-app-by">| Hashir Builds AI</span>
+              </div>
+            </div>
+            <div class="stage-titlebar-right">
+              <span class="segment-step-pill" id="stage-step-pill">Segment 1 / 15</span>
+              <span class="stage-rec-indicator">
+                <span class="rec-dot" id="stage-rec-dot"></span>
+                <span id="stage-timer">00:00</span>
+              </span>
+            </div>
+          </div>
+
+          <!-- App Viewport (580px) -->
+          <div class="stage-viewport">
+            <iframe id="tour-iframe" src="/?tour=1#/" title="MediSaaS Live Application"></iframe>
+            <div class="external-website-overlay" id="ext-overlay">
+              <span class="ext-dot"></span>
+              <span>Live External Clinic Website · https://shifa-care-clinic.pages.dev</span>
+            </div>
+          </div>
+
+          <!-- Caption Bar (92px) -->
+          <div class="stage-captionbar">
+            <div class="caption-progress" id="caption-progress"></div>
+            <div class="caption-tag">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+              HASHIR BUILDS AI · LIVE NARRATION
+            </div>
+            <div class="caption-text" id="caption-text">
+              Welcome to MediSaaS — a modern, multi-tenant clinic management system. Initializing live walkthrough tour...
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- Sidebar: Segment Checklist -->
+    <aside class="sidebar-card">
+      <div class="sidebar-header">
+        <div class="sidebar-title">
+          <span>Tour Segments</span>
+          <span class="sidebar-count" id="sidebar-step-count">15 Segments</span>
+        </div>
+      </div>
+
+      <ul class="segment-list" id="segment-list">
+        <!-- Rendered by JS -->
+      </ul>
+
+      <div class="specs-card">
+        <div class="spec-row">
+          <span>Video Output</span>
+          <span class="spec-val">1280 × 720 (720p HD)</span>
+        </div>
+        <div class="spec-row">
+          <span>Target Length</span>
+          <span class="spec-val">~3.5 – 4.5 Minutes</span>
+        </div>
+        <div class="spec-row">
+          <span>Codec</span>
+          <span class="spec-val" id="spec-codec">VP9 / Opus</span>
+        </div>
+        <div class="spec-row">
+          <span>Voiceover TTS</span>
+          <span class="spec-val" id="spec-voice">StreamElements Brian (CORS)</span>
+        </div>
+      </div>
+    </aside>
+
+  </main>
+
+  <!-- Offscreen Recording Canvas (1280x720) -->
+  <canvas id="rec-canvas" width="1280" height="720"></canvas>
+  <canvas id="thumb-canvas" width="1280" height="720"></canvas>
+
+  <script>
+    // ==========================================
+    // 15 Comprehensive Tour Segments
+    // ==========================================
+    const TOUR_SEGMENTS = [
+      {
+        id: 1,
+        title: 'Sales Home Hero & System Overview',
+        hash: '#/',
+        text: 'Welcome to MediSaaS, a full-stack multi-tenant clinic management platform engineered for medical practices, clinics, and healthcare networks. The public sales portal showcases seamless patient booking, electronic health records, diagnostic billing, and automated clinic workflows.',
+        action: async (doc, win) => {
+          win.scrollTo({ top: 0, behavior: 'smooth' });
+          await sleep(1200);
+          win.scrollTo({ top: 480, behavior: 'smooth' });
+          await sleep(1500);
+          win.scrollTo({ top: 900, behavior: 'smooth' });
+          await sleep(1500);
+          win.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      },
+      {
+        id: 2,
+        title: 'Transparent Monthly Pricing Plans',
+        hash: '#/pricing',
+        text: 'MediSaaS features straightforward monthly subscription plans: Starter at twenty-nine ninety-nine rupees, Growth at sixty-nine ninety-nine, and Pro at fifteen thousand rupees per month. The Pro plan unlocks external website connection with live API synchronization and an intelligent AI booking assistant.',
+        action: async (doc, win) => {
+          win.scrollTo({ top: 150, behavior: 'smooth' });
+          await sleep(1200);
+          win.scrollTo({ top: 450, behavior: 'smooth' });
+          await sleep(1500);
+        }
+      },
+      {
+        id: 3,
+        title: 'Clinic Onboarding & Subscription Checkout',
+        hash: '#/order?plan=pro',
+        text: 'New clinics onboard seamlessly through an intuitive self-service checkout. Administrators register clinic details, select their monthly subscription tier, view clinic banking details including JazzCash and EasyPaisa, and upload payment verification receipts for review.',
+        action: async (doc, win) => {
+          await sleep(800);
+          const nameInput = doc.querySelector('input[placeholder*="Clinic"], input[name*="clinic"], input[type="text"]');
+          if (nameInput) {
+            typeInto(nameInput, 'Shifa Community Healthcare Clinic');
+          }
+          await sleep(800);
+          win.scrollTo({ top: 350, behavior: 'smooth' });
+          await sleep(1200);
+        }
+      },
+      {
+        id: 4,
+        title: 'Platform Admin & Order Verification',
+        hash: '#/platform/login',
+        text: 'Platform administrators maintain centralized governance over all tenant clinics. In the Orders portal, administrators can verify bank transaction receipts, inspect screenshot proofs, and instantly approve subscriptions with automated database provisioning.',
+        action: async (doc, win) => {
+          // Pre-authenticate platform demo
+          await loginDemo('platform@medisaas.demo', 'demo123');
+          await sleep(600);
+          win.location.hash = '#/platform';
+          await sleep(1200);
+          win.scrollTo({ top: 180, behavior: 'smooth' });
+          await sleep(1500);
+        }
+      },
+      {
+        id: 5,
+        title: 'Multi-Tenant Clinics & Scoped Website API Keys',
+        hash: '#/platform',
+        text: 'In the Clinics directory, administrators oversee tenant licenses, configure custom domains, and generate scoped Website API keys. This architecture decouples public marketing sites from clinical databases while enforcing strict per-tenant data isolation.',
+        action: async (doc, win) => {
+          // Switch to Clinics tab if available
+          const clinicsTab = findElementByText(doc, 'button', 'Clinics');
+          if (clinicsTab) clinicsTab.click();
+          await sleep(1000);
+          win.scrollTo({ top: 220, behavior: 'smooth' });
+          await sleep(1500);
+        }
+      },
+      {
+        id: 6,
+        title: 'Per-Clinic Software Authentication',
+        hash: '#/software/shifa-care/login',
+        text: 'Each clinic operates within its dedicated tenant workspace. Staff members authenticate securely into their tenant space with granular role-based permissions designed specifically for super administrators, doctors, and front-desk receptionists.',
+        action: async (doc, win) => {
+          await sleep(800);
+          const demoBtn = findElementByText(doc, 'button', 'Super Admin') || findElementByText(doc, 'button', 'Demo');
+          if (demoBtn) {
+            demoBtn.click();
+          } else {
+            await loginDemo('super@medisaas.demo', 'demo123', 'shifa-care');
+            win.location.hash = '#/software/shifa-care/dashboard';
+          }
+          await sleep(1500);
+        }
+      },
+      {
+        id: 7,
+        title: 'Real-Time Clinical Operations Dashboard',
+        hash: '#/software/shifa-care/dashboard',
+        text: 'Upon logging in, administrators and staff access a real-time clinical operations dashboard. It highlights today\'s consultation queue, active doctor shifts, monthly revenue breakdowns, and quick action shortcuts for new patient registrations and bookings.',
+        action: async (doc, win) => {
+          win.scrollTo({ top: 0, behavior: 'smooth' });
+          await sleep(1200);
+          win.scrollTo({ top: 280, behavior: 'smooth' });
+          await sleep(1500);
+        }
+      },
+      {
+        id: 8,
+        title: 'Live Appointments Queue & 5% Advance Verification',
+        hash: '#/software/shifa-care/appointments',
+        text: 'The Appointments console displays real-time patient queues with token numbers, doctor assignments, and time slots. High-value appointments trigger a five percent advance payment requirement, complete with transaction ID tracking and front-desk verification badges.',
+        action: async (doc, win) => {
+          await sleep(800);
+          const allDatesBtn = findElementByText(doc, 'button', 'All Dates');
+          if (allDatesBtn) allDatesBtn.click();
+          await sleep(1000);
+          win.scrollTo({ top: 240, behavior: 'smooth' });
+          await sleep(1500);
+        }
+      },
+      {
+        id: 9,
+        title: 'Electronic Health Records & Patient Documentation',
+        hash: '#/software/shifa-care/patients',
+        text: 'The Patients directory provides comprehensive electronic health records. Medical staff can search medical record numbers, review clinical consultation histories, inspect diagnostic vitals, and upload clinical attachment documents directly to secure cloud storage.',
+        action: async (doc, win) => {
+          await sleep(800);
+          const patientRow = doc.querySelector('table tbody tr, [class*="patient-card"]');
+          if (patientRow) {
+            patientRow.click();
+          } else {
+            win.location.hash = '#/software/shifa-care/patients/pat_1';
+          }
+          await sleep(1400);
+          win.scrollTo({ top: 320, behavior: 'smooth' });
+          await sleep(1200);
+        }
+      },
+      {
+        id: 10,
+        title: 'Smart Billing & Unpaid Booking Settlement',
+        hash: '#/software/shifa-care/billing',
+        text: 'The Billing module streamlines clinical revenue collection. Staff can select any patient to instantly load their unpaid or partial bookings, automatically credit verified advance deposits, append lab or medicine line items, and prevent duplicate invoicing with balance settlement.',
+        action: async (doc, win) => {
+          await sleep(900);
+          const createBillBtn = findElementByText(doc, 'button', 'Create Bill');
+          if (createBillBtn) createBillBtn.click();
+          await sleep(1200);
+          win.scrollTo({ top: 150, behavior: 'smooth' });
+          await sleep(1500);
+        }
+      },
+      {
+        id: 11,
+        title: 'Doctor to Admin Inbox & Treatment Schedule Reports',
+        hash: '#/software/shifa-care/inbox',
+        text: 'Doctors can communicate directly with clinic administrators through the integrated Inbox. Using Treatment Schedule Reports, doctors can outline diagnosis, rehabilitation plans, and schedule up to ten follow-up visits, which administrators can book with a single click.',
+        action: async (doc, win) => {
+          await sleep(900);
+          const reportItem = doc.querySelector('[class*="inbox-card"], [class*="inbox-item"], table tbody tr');
+          if (reportItem) reportItem.click();
+          await sleep(1200);
+          win.scrollTo({ top: 250, behavior: 'smooth' });
+          await sleep(1500);
+        }
+      },
+      {
+        id: 12,
+        title: 'Real-Time Staff Notifications & Broadcast System',
+        hash: '#/software/shifa-care/dashboard',
+        text: 'MediSaaS features a live notification center in the top navigation bar with unread counters. Clinic administrators can broadcast high-priority clinical protocols or schedule announcements to specific roles, such as doctors, front desk staff, or all employees.',
+        action: async (doc, win) => {
+          await sleep(800);
+          const bellBtn = doc.querySelector('button[aria-label*="Notification"], button[title*="Notification"], button:has(svg)');
+          if (bellBtn) bellBtn.click();
+          await sleep(1200);
+          const broadcastBtn = findElementByText(doc, 'button', 'Broadcast') || findElementByText(doc, 'button', 'Send Notification');
+          if (broadcastBtn) broadcastBtn.click();
+          await sleep(1500);
+        }
+      },
+      {
+        id: 13,
+        title: 'Doctor Profiles, Staff Management & Your Plan',
+        hash: '#/software/shifa-care/doctors',
+        text: 'Clinic managers can customize doctor specialties, consultation fees, and weekly duty timings, manage active staff accounts, and monitor their active Pro subscription tier, billing renewals, and website API connection status in the Your Plan dashboard.',
+        action: async (doc, win) => {
+          win.scrollTo({ top: 0, behavior: 'smooth' });
+          await sleep(1200);
+          win.location.hash = '#/software/shifa-care/your-plan';
+          await sleep(1500);
+          win.scrollTo({ top: 220, behavior: 'smooth' });
+          await sleep(1500);
+        }
+      },
+      {
+        id: 14,
+        title: 'Branded Clinic Website & AI Booking Assistant',
+        hash: '#/clinic/shifa-care',
+        text: 'For public patients, MediSaaS powers a branded clinic website displaying doctor profiles, available hours, and clinic location. Patients can interact with the conversational AI Booking Assistant to check doctor schedules, select appointment slots, and reserve immediate queue tokens.',
+        action: async (doc, win) => {
+          document.getElementById('ext-overlay').classList.add('active');
+          win.scrollTo({ top: 0, behavior: 'smooth' });
+          await sleep(1200);
+          win.scrollTo({ top: 500, behavior: 'smooth' });
+          await sleep(1500);
+          // Trigger AI Assistant button if present
+          const aiBtn = findElementByText(doc, 'button', 'AI') || findElementByText(doc, 'button', 'Book');
+          if (aiBtn) aiBtn.click();
+          await sleep(1500);
+        }
+      },
+      {
+        id: 15,
+        title: 'Architecture & Production Readiness',
+        hash: '#/',
+        text: 'MediSaaS combines modern healthcare workflows, responsive patient portals, and automated clinic operations. Powered by Cloudflare Pages, D1 SQLite, and KV storage, it delivers enterprise speed and multi-tenant security. Built by Hashir Builds AI.',
+        action: async (doc, win) => {
+          document.getElementById('ext-overlay').classList.remove('active');
+          win.scrollTo({ top: 0, behavior: 'smooth' });
+          await sleep(1500);
+          win.scrollTo({ top: 600, behavior: 'smooth' });
+          await sleep(1500);
+        }
+      }
+    ];
+
+    // ==========================================
+    // State & Variables
+    // ==========================================
+    let isRunning = false;
+    let currentSegmentIndex = 0;
+    let tourStartTime = 0;
+    let timerInterval = null;
+
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let recordedBlobUrl = null;
+
+    let audioCtx = null;
+    let audioDest = null;
+    let activeAudioSource = null;
+    let captureInterval = null;
+
+    const iframe = document.getElementById('tour-iframe');
+    const stageStage = document.getElementById('stage-stage');
+    const stageWrapper = document.getElementById('stage-wrapper');
+    const recCanvas = document.getElementById('rec-canvas');
+    const recCtx = recCanvas.getContext('2d');
+    let lastSnapCanvas = null;
+
+    // Scale 1280x720 stage container dynamically to fit responsive preview
+    function updateStageScale() {
+      const wrapperWidth = stageWrapper.clientWidth;
+      const scale = wrapperWidth / 1280;
+      stageStage.style.transform = `scale(${scale})`;
+      stageWrapper.style.height = `${720 * scale}px`;
+    }
+    window.addEventListener('resize', updateStageScale);
+    updateStageScale();
+
+    // Render Sidebar Checklist
+    const segmentListEl = document.getElementById('segment-list');
+    function renderSegmentList() {
+      segmentListEl.innerHTML = TOUR_SEGMENTS.map((s, idx) => `
+        <li class="segment-item ${idx === currentSegmentIndex ? 'active' : ''} ${idx < currentSegmentIndex ? 'done' : ''}" 
+            onclick="previewSegment(${idx})">
+          <div class="seg-num">${idx + 1}</div>
+          <div class="seg-info">
+            <div class="seg-title">${s.title}</div>
+            <div class="seg-desc">${s.text}</div>
+          </div>
+        </li>
+      `).join('');
+    }
+    renderSegmentList();
+
+    // ==========================================
+    // Audio Synthesis & WebAudio Mixing
+    // ==========================================
+    function initAudio() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        audioDest = audioCtx.createMediaStreamDestination();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    // Play Voiceover with StreamElements Brian TTS (CORS) or Web Speech API Fallback
+    async function playVoiceover(text) {
+      initAudio();
+
+      const encodedText = encodeURIComponent(text);
+      const ttsUrl = `https://api.streamelements.com/kappa/v2/speech?voice=Brian&text=${encodedText}`;
+
+      try {
+        const res = await fetch(ttsUrl, { mode: 'cors' });
+        if (!res.ok) throw new Error('StreamElements TTS status ' + res.status);
+        const arrayBuf = await res.arrayBuffer();
+        const audioBuf = await audioCtx.decodeAudioData(arrayBuf);
+
+        const source = audioCtx.createBufferSource();
+        source.buffer = audioBuf;
+
+        // Connect to both WebAudio Destination (recorded into WebM) and hardware speakers (audible live)
+        source.connect(audioDest);
+        source.connect(audioCtx.destination);
+        activeAudioSource = source;
+
+        document.getElementById('spec-voice').textContent = 'StreamElements Brian';
+
+        return new Promise((resolve) => {
+          let resolved = false;
+          source.onended = () => {
+            if (!resolved) {
+              resolved = true;
+              resolve();
+            }
+          };
+          source.start();
+        });
+      } catch (err) {
+        console.warn('Brian TTS fetch notice, using browser SpeechSynthesis fallback:', err);
+        document.getElementById('spec-voice').textContent = 'Browser SpeechSynthesis';
+        return fallbackSpeechSynthesis(text);
+      }
+    }
+
+    // Fallback: Web Speech API while piping soft harmonic tone to WebAudio destination
+    function fallbackSpeechSynthesis(text) {
+      return new Promise((resolve) => {
+        // Feed ambient harmonic tone to recorder so audio stream is always populated
+        const estSec = Math.max(3, Math.round(text.split(' ').length / 2.5));
+        feedSyntheticAudioBed(estSec);
+
+        if ('speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.rate = 1.0;
+          utter.pitch = 1.0;
+          utter.lang = 'en-US';
+
+          // Prefer natural English voice
+          const voices = window.speechSynthesis.getVoices();
+          const enVoice = voices.find(v => v.lang.startsWith('en') && (v.name.includes('Natural') || v.name.includes('Google') || v.name.includes('David') || v.name.includes('Daniel')));
+          if (enVoice) utter.voice = enVoice;
+
+          utter.onend = () => resolve();
+          utter.onerror = () => resolve();
+          window.speechSynthesis.speak(utter);
+        } else {
+          setTimeout(resolve, estSec * 1000);
+        }
+      });
+    }
+
+    // Gentle synthetic tone to keep audio track active during fallback
+    function feedSyntheticAudioBed(seconds) {
+      if (!audioCtx || !audioDest) return;
+      try {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(220, audioCtx.currentTime); // A3 soft note
+        gain.gain.setValueAtTime(0.015, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + seconds);
+        osc.connect(gain);
+        gain.connect(audioDest);
+        osc.start();
+        osc.stop(audioCtx.currentTime + seconds);
+      } catch (e) {}
+    }
+
+    // ==========================================
+    // Frame Rendering & Canvas Capture
+    // ==========================================
+    async function captureIframeSnap() {
+      try {
+        const doc = iframe.contentDocument || iframe.contentWindow?.document;
+        if (doc && doc.body && window.html2canvas) {
+          const snap = await window.html2canvas(doc.body, {
+            width: 1280,
+            height: 580,
+            windowWidth: 1280,
+            windowHeight: 580,
+            scale: 1,
+            logging: false,
+            useCORS: true,
+            allowTaint: true,
+            imageTimeout: 1200,
+          });
+          lastSnapCanvas = snap;
+        }
+      } catch (err) {
+        // Keep previous good frame
+      }
+    }
+
+    function renderStageToRecordingCanvas() {
+      // 1. Background
+      recCtx.fillStyle = '#090d16';
+      recCtx.fillRect(0, 0, 1280, 720);
+
+      // 2. Title Bar (0 to 48)
+      recCtx.fillStyle = '#0f172a';
+      recCtx.fillRect(0, 0, 1280, 48);
+
+      recCtx.fillStyle = '#0d9488';
+      recCtx.fillRect(0, 46, 1280, 2);
+
+      // Logo M
+      recCtx.fillStyle = '#0d9488';
+      recCtx.beginPath();
+      recCtx.roundRect(20, 10, 28, 28, 6);
+      recCtx.fill();
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = 'bold 16px -apple-system, sans-serif';
+      recCtx.fillText('M', 28, 30);
+
+      // Title
+      recCtx.fillStyle = '#ffffff';
+      recCtx.font = 'bold 15px -apple-system, sans-serif';
+      recCtx.fillText('MediSaaS — Clinic Management SaaS', 58, 29);
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.fillText('| Hashir Builds AI', 338, 29);
+
+      // Step & Timer
+      const stepText = `Segment ${currentSegmentIndex + 1} / ${TOUR_SEGMENTS.length}`;
+      recCtx.fillStyle = '#94a3b8';
+      recCtx.font = '600 12px monospace';
+      recCtx.fillText(stepText, 1100, 29);
+
+      if (isRunning) {
+        recCtx.fillStyle = '#ef4444';
+        recCtx.beginPath();
+        recCtx.arc(1040, 24, 5, 0, Math.PI * 2);
+        recCtx.fill();
+        recCtx.fillStyle = '#f87171';
+        recCtx.fillText('REC', 1052, 29);
+      }
+
+      // 3. Iframe App Snapshot (48 to 628)
+      if (lastSnapCanvas) {
+        recCtx.drawImage(lastSnapCanvas, 0, 0, 1280, 580, 0, 48, 1280, 580);
+      } else {
+        recCtx.fillStyle = '#0f172a';
+        recCtx.fillRect(0, 48, 1280, 580);
+        recCtx.fillStyle = '#64748b';
+        recCtx.font = '16px -apple-system, sans-serif';
+        recCtx.fillText('Rendering MediSaaS live view...', 520, 320);
+      }
+
+      // External website overlay badge during segment 14
+      if (currentSegmentIndex === 13) {
+        recCtx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+        recCtx.beginPath();
+        recCtx.roundRect(830, 62, 430, 36, 8);
+        recCtx.fill();
+        recCtx.strokeStyle = '#0d9488';
+        recCtx.lineWidth = 1;
+        recCtx.stroke();
+
+        recCtx.fillStyle = '#10b981';
+        recCtx.beginPath();
+        recCtx.arc(848, 80, 4, 0, Math.PI * 2);
+        recCtx.fill();
+
+        recCtx.fillStyle = '#ffffff';
+        recCtx.font = '600 12px monospace';
+        recCtx.fillText('Live External Clinic Website · shifa-care', 860, 84);
+      }
+
+      // 4. Caption Bar (628 to 720, height 92px)
+      recCtx.fillStyle = '#0b1120';
+      recCtx.fillRect(0, 628, 1280, 92);
+      recCtx.fillStyle = '#1e293b';
+      recCtx.fillRect(0, 628, 1280, 1);
+
+      // Top accent progress bar on caption box
+      recCtx.fillStyle = '#0d9488';
+      const progressRatio = (currentSegmentIndex + 1) / TOUR_SEGMENTS.length;
+      recCtx.fillRect(0, 628, 1280 * progressRatio, 3);
+
+      // Tag
+      recCtx.fillStyle = '#2dd4bf';
+      recCtx.font = 'bold 11px -apple-system, sans-serif';
+      recCtx.fillText('🎙 HASHIR BUILDS AI · WALKTHROUGH', 32, 650);
+
+      // Caption Text with clean wrapping
+      recCtx.fillStyle = '#f8fafc';
+      recCtx.font = '600 17px -apple-system, sans-serif';
+      const activeText = TOUR_SEGMENTS[currentSegmentIndex]?.text || '';
+      wrapText(recCtx, activeText, 32, 678, 1216, 22, 2);
+
+      // Continuous loop
+      requestAnimationFrame(renderStageToRecordingCanvas);
+    }
+    requestAnimationFrame(renderStageToRecordingCanvas);
+
+    function wrapText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
+      const words = text.split(' ');
+      let line = '';
+      let linesDrawn = 0;
+
+      for (let n = 0; n < words.length; n++) {
+        const testLine = line + words[n] + ' ';
+        const metrics = ctx.measureText(testLine);
+        if (metrics.width > maxWidth && n > 0) {
+          ctx.fillText(line, x, y);
+          line = words[n] + ' ';
+          y += lineHeight;
+          linesDrawn++;
+          if (linesDrawn >= maxLines - 1 && n < words.length - 1) {
+            // Add ellipsis to final line
+            line += '...';
+            break;
+          }
+        } else {
+          line = testLine;
+        }
+      }
+      ctx.fillText(line, x, y);
+    }
+
+    // ==========================================
+    // Live Tour Engine
+    // ==========================================
+    async function startTour() {
+      if (isRunning) return;
+      initAudio();
+
+      isRunning = true;
+      currentSegmentIndex = 0;
+      recordedChunks = [];
+      document.getElementById('btn-start').disabled = true;
+      document.getElementById('btn-stop').disabled = false;
+      document.getElementById('btn-download-video').disabled = true;
+      document.getElementById('rec-dot').classList.add('recording');
+      document.getElementById('stage-rec-dot').classList.add('recording');
+      document.getElementById('tour-status').textContent = 'Recording Tour...';
+
+      tourStartTime = Date.now();
+      timerInterval = setInterval(updateTimer, 1000);
+
+      // Setup MediaRecorder
+      const videoStream = recCanvas.captureStream(10);
+      const combinedStream = new MediaStream([
+        ...videoStream.getVideoTracks(),
+        ...audioDest.stream.getAudioTracks()
+      ]);
+
+      const mimeCandidates = [
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm;codecs=h264,opus',
+        'video/webm'
+      ];
+      let chosenMime = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m)) || 'video/webm';
+      document.getElementById('spec-codec').textContent = chosenMime.split(';')[0];
+
+      mediaRecorder = new MediaRecorder(combinedStream, {
+        mimeType: chosenMime,
+        videoBitsPerSecond: 2500000
+      });
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          recordedChunks.push(e.data);
+        }
+      };
+
+      mediaRecorder.onstop = () => {
+        const blob = new Blob(recordedChunks, { type: chosenMime });
+        recordedBlobUrl = URL.createObjectURL(blob);
+        document.getElementById('btn-download-video').disabled = false;
+        document.getElementById('tour-status').textContent = `Ready (${(blob.size / (1024 * 1024)).toFixed(1)} MB)`;
+      };
+
+      mediaRecorder.start(1000);
+
+      // Start snapshot interval (~380ms)
+      captureInterval = setInterval(captureIframeSnap, 380);
+
+      // Run segments sequentially
+      await runSegmentLoop();
+    }
+
+    async function runSegmentLoop() {
+      while (isRunning && currentSegmentIndex < TOUR_SEGMENTS.length) {
+        const seg = TOUR_SEGMENTS[currentSegmentIndex];
+        renderSegmentList();
+
+        // Update UI
+        document.getElementById('stage-step-pill').textContent = `Segment ${currentSegmentIndex + 1} / ${TOUR_SEGMENTS.length}`;
+        document.getElementById('caption-text').textContent = seg.text;
+        document.getElementById('caption-progress').style.width = `${((currentSegmentIndex + 1) / TOUR_SEGMENTS.length) * 100}%`;
+
+        // 1. Navigate Iframe
+        if (seg.hash) {
+          iframe.contentWindow.location.hash = seg.hash;
+        }
+
+        // Wait brief settling time
+        await sleep(900);
+
+        // 2. Perform segment actions & start audio in parallel
+        const doc = iframe.contentDocument || iframe.contentWindow?.document;
+        const win = iframe.contentWindow;
+
+        const actionPromise = seg.action(doc, win).catch(e => console.warn('Action notice:', e));
+        const audioPromise = playVoiceover(seg.text);
+
+        // Await audio completion + action completion
+        await Promise.all([audioPromise, actionPromise]);
+
+        // Inter-segment pause
+        await sleep(800);
+
+        currentSegmentIndex++;
+      }
+
+      if (isRunning) {
+        stopTour();
+      }
+    }
+
+    function stopTour() {
+      if (!isRunning) return;
+      isRunning = false;
+
+      clearInterval(timerInterval);
+      clearInterval(captureInterval);
+
+      if (activeAudioSource) {
+        try { activeAudioSource.stop(); } catch(e) {}
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+
+      document.getElementById('btn-start').disabled = false;
+      document.getElementById('btn-stop').disabled = true;
+      document.getElementById('rec-dot').classList.remove('recording');
+      document.getElementById('stage-rec-dot').classList.remove('recording');
+
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+      }
+      document.getElementById('tour-status').textContent = 'Tour Completed';
+    }
+
+    function updateTimer() {
+      const elapsed = Math.floor((Date.now() - tourStartTime) / 1000);
+      const m = String(Math.floor(elapsed / 60)).padStart(2, '0');
+      const s = String(elapsed % 60).padStart(2, '0');
+      const timeStr = `${m}:${s}`;
+      document.getElementById('timer-display').textContent = timeStr;
+      document.getElementById('stage-timer').textContent = timeStr;
+    }
+
+    // ==========================================
+    // Single Segment Preview
+    // ==========================================
+    async function previewSegment(idx) {
+      if (isRunning) return;
+      currentSegmentIndex = idx;
+      renderSegmentList();
+
+      const seg = TOUR_SEGMENTS[idx];
+      document.getElementById('stage-step-pill').textContent = `Segment ${idx + 1} / ${TOUR_SEGMENTS.length}`;
+      document.getElementById('caption-text').textContent = seg.text;
+      if (seg.hash) {
+        iframe.contentWindow.location.hash = seg.hash;
+      }
+      await sleep(800);
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      const win = iframe.contentWindow;
+      seg.action(doc, win).catch(e => console.warn(e));
+    }
+
+    // ==========================================
+    // Download Video (.webm)
+    // ==========================================
+    function downloadVideo() {
+      if (!recordedBlobUrl) return;
+      const a = document.createElement('a');
+      a.href = recordedBlobUrl;
+      a.download = `medisaas-full-tour-${new Date().toISOString().slice(0, 10)}.webm`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+
+    // ==========================================
+    // 1280x720 Bold YouTube Thumbnail Generator
+    // ==========================================
+    function downloadThumbnail() {
+      const thumbCanvas = document.getElementById('thumb-canvas');
+      const ctx = thumbCanvas.getContext('2d');
+
+      // 1. Rich Deep Gradient Background
+      const bgGrad = ctx.createLinearGradient(0, 0, 1280, 720);
+      bgGrad.addColorStop(0, '#042f2e');
+      bgGrad.addColorStop(0.4, '#0f172a');
+      bgGrad.addColorStop(1, '#020617');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, 1280, 720);
+
+      // Glowing Teal Ambient Mesh
+      const glow1 = ctx.createRadialGradient(250, 180, 20, 250, 180, 480);
+      glow1.addColorStop(0, 'rgba(13, 148, 136, 0.45)');
+      glow1.addColorStop(1, 'rgba(13, 148, 136, 0)');
+      ctx.fillStyle = glow1;
+      ctx.fillRect(0, 0, 1280, 720);
+
+      const glow2 = ctx.createRadialGradient(1080, 560, 20, 1080, 560, 450);
+      glow2.addColorStop(0, 'rgba(16, 185, 129, 0.35)');
+      glow2.addColorStop(1, 'rgba(16, 185, 129, 0)');
+      ctx.fillStyle = glow2;
+      ctx.fillRect(0, 0, 1280, 720);
+
+      // Subtle Tech Grid Lines
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+      ctx.lineWidth = 1;
+      for (let x = 40; x < 1280; x += 60) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, 720);
+        ctx.stroke();
+      }
+      for (let y = 40; y < 720; y += 60) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(1280, y);
+        ctx.stroke();
+      }
+
+      // Top Category Badge
+      ctx.fillStyle = '#0f766e';
+      ctx.beginPath();
+      ctx.roundRect(80, 68, 450, 40, 20);
+      ctx.fill();
+      ctx.strokeStyle = '#14b8a6';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#5eead4';
+      ctx.font = 'bold 15px monospace';
+      ctx.fillText('✦ FULL-STACK PRODUCTION SAAS · CLOUDFLARE ✦', 104, 93);
+
+      // Bold Main Title
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 78px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.fillText('Clinic Management', 80, 195);
+
+      // Gradient Title Line 2
+      const textGrad = ctx.createLinearGradient(80, 220, 800, 280);
+      textGrad.addColorStop(0, '#2dd4bf');
+      textGrad.addColorStop(1, '#34d399');
+      ctx.fillStyle = textGrad;
+      ctx.fillText('SaaS Platform', 80, 285);
+
+      // Subtitle
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '600 24px -apple-system, sans-serif';
+      ctx.fillText('Appointments · Patient Records · Billing · Doctor Inbox · AI Booking', 80, 345);
+
+      // 4 Feature Badges
+      const features = [
+        { label: '5% Advance Verification', icon: '💳' },
+        { label: 'Multi-Visit Doctor Reports', icon: '🩺' },
+        { label: 'Conversational AI Booking', icon: '🤖' },
+        { label: 'Cloudflare D1 & KV', icon: '⚡' }
+      ];
+
+      features.forEach((f, i) => {
+        const x = 80 + (i % 2) * 440;
+        const y = 410 + Math.floor(i / 2) * 85;
+
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.beginPath();
+        ctx.roundRect(x, y, 410, 65, 12);
+        ctx.fill();
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.font = '24px sans-serif';
+        ctx.fillText(f.icon, x + 20, y + 42);
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 18px -apple-system, sans-serif';
+        ctx.fillText(f.label, x + 60, y + 41);
+      });
+
+      // Bottom Branding Tag
+      ctx.fillStyle = 'rgba(13, 148, 136, 0.2)';
+      ctx.beginPath();
+      ctx.roundRect(80, 610, 1120, 52, 10);
+      ctx.fill();
+      ctx.strokeStyle = '#0d9488';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 18px -apple-system, sans-serif';
+      ctx.fillText('MediSaaS | Hashir Builds AI', 105, 642);
+
+      ctx.fillStyle = '#2dd4bf';
+      ctx.font = '600 15px monospace';
+      ctx.fillText('Full Source Code · Production Architecture · Multi-Tenant', 580, 642);
+
+      // Trigger Download
+      thumbCanvas.toBlob((blob) => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'medisaas-clinic-management-saas-thumbnail.png';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 'image/png');
+    }
+
+    // ==========================================
+    // Automation Helpers
+    // ==========================================
+    function sleep(ms) {
+      return new Promise(r => setTimeout(r, ms));
+    }
+
+    function findElementByText(doc, tag, text) {
+      if (!doc) return null;
+      const elements = Array.from(doc.querySelectorAll(tag));
+      return elements.find(el => (el.textContent || '').trim().toLowerCase().includes(text.toLowerCase()));
+    }
+
+    function typeInto(input, text) {
+      if (!input) return;
+      input.focus();
+      input.value = text;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    async function loginDemo(email, password, clinicSlug = '') {
+      try {
+        await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'MediSaaS'
+          },
+          body: JSON.stringify({ email, password, clinicSlug })
+        });
+      } catch (e) {
+        console.warn('Demo login fetch notice:', e);
+      }
+    }
+  </script>
+</body>
+</html>
