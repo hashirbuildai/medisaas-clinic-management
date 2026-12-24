@@ -59,9 +59,17 @@ id = "5c8b3a57a1374176835d7c16e627f99f"
 
 *(If deploying to a different Cloudflare account, create your own resources with `npx wrangler d1 create medisaas-db`, `npx wrangler kv namespace create SESSIONS`, and `npx wrangler kv namespace create FILES_KV`, then replace the IDs above.)*
 
-### 2. Run `schema.sql` on D1
+### 2. Run `schema.sql` on D1 (or Use One-Click `/api/setup`)
 
-Apply the tables (including `files`), indexes, and seeded demo clinic/users/sample document records remotely:
+After your first Cloudflare Pages deploy, you can initialize the database in one click by opening:
+
+```
+https://<your-site>.pages.dev/api/setup
+```
+
+It idempotently creates all tables/indexes and seeds initial plans (`4999` / `9999` / `19999`), demo clinics, demo users, and demo orders without deleting any existing data. You can also verify bindings anytime at `/api/health`.
+
+Alternatively, apply `schema.sql` directly via Wrangler:
 
 ```bash
 npx wrangler d1 execute medisaas-db --remote --file=./schema.sql
@@ -101,6 +109,8 @@ When running without the Cloudflare `/api` backend (such as local static preview
 
 All endpoints enforce `httpOnly` cookie session auth (stored in KV), parameterized D1 SQL queries, server-side role checks, and `clinic_id` multi-tenant isolation.
 
+- `GET /api/setup` — One-click idempotent D1 schema setup & demo seed (safe to call repeatedly; never deletes data)
+- `GET /api/health` — Check live binding connectivity (`{ ok, db, kv, files_kv }`)
 - `POST /api/auth/signup` — Create clinic, admin user (PBKDF2 hashed), default settings, and session
 - `POST /api/auth/login` — Verify PBKDF2 password hash and issue `httpOnly` session cookie
 - `POST /api/auth/logout` — Delete KV session and clear cookie
