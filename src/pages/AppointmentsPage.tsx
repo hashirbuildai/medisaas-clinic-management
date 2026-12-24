@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { CalendarPlus, PhoneCall, CalendarClock, Sparkles } from 'lucide-react';
+import React, { useEffect, useState, useMemo } from 'react';
+import { CalendarPlus, PhoneCall, CalendarClock, Sparkles, Search, RefreshCw } from 'lucide-react';
 import { useStore } from '../store';
 import { navigate } from '../router';
 import { AppointmentSource, AppointmentStatus } from '../types';
@@ -34,7 +34,7 @@ function SourceBadge({ source }: { source?: AppointmentSource }) {
 }
 
 export const AppointmentsPage: React.FC = () => {
-  const { state, bookAppointment, updateAppointmentStatus, callNextToken } = useStore();
+  const { state, dataMode, bookAppointment, updateAppointmentStatus, callNextToken, refreshAppointments } = useStore();
   const isDoctor = state.currentUser?.role === 'doctor' && Boolean(state.currentUser.doctorId);
 
   const [doctorFilter, setDoctorFilter] = useState(
@@ -42,7 +42,16 @@ export const AppointmentsPage: React.FC = () => {
   );
   const [dateFilter, setDateFilter] = useState(todayISO());
   const [statusFilter, setStatusFilter] = useState<'All' | AppointmentStatus>('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+
+  // Pull latest appointments (including online Website / AI bookings) whenever page opens
+  useEffect(() => {
+    if (dataMode === 'api') {
+      void refreshAppointments();
+    }
+  }, [dataMode, refreshAppointments]);
 
   // Booking form
   const [patientId, setPatientId] = useState(state.patients[0]?.id || '');
@@ -62,18 +71,26 @@ export const AppointmentsPage: React.FC = () => {
   }, [state.appointments, bookDoctorId, bookDate]);
 
   const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return state.appointments
       .filter((a) => {
         const matchDoc = doctorFilter === 'All' || a.doctorId === doctorFilter;
         const matchDate = !dateFilter || a.date === dateFilter;
         const matchStatus = statusFilter === 'All' || a.status === statusFilter;
-        return matchDoc && matchDate && matchStatus;
+        const matchSearch =
+          !q ||
+          a.patientName.toLowerCase().includes(q) ||
+          a.doctorName.toLowerCase().includes(q) ||
+          a.reason.toLowerCase().includes(q) ||
+          `#${a.tokenNumber}`.includes(q) ||
+          String(a.tokenNumber) === q;
+        return matchDoc && matchDate && matchStatus && matchSearch;
       })
       .sort((a, b) => {
         if (a.date !== b.date) return b.date.localeCompare(a.date);
         return a.tokenNumber - b.tokenNumber;
       });
-  }, [state.appointments, doctorFilter, dateFilter, statusFilter]);
+  }, [state.appointments, doctorFilter, dateFilter, statusFilter, searchQuery]);
 
   const handleBook = (e: React.FormEvent) => {
     e.preventDefault();
@@ -124,7 +141,19 @@ export const AppointmentsPage: React.FC = () => {
 
       {/* Filter Bar */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search patient, doctor, token..."
+              className={`${inputClass} pl-9`}
+              aria-label="Search appointments"
+            />
+          </div>
+
           <select
             value={doctorFilter}
             onChange={(e) => setDoctorFilter(e.target.value)}
@@ -151,35 +180,59 @@ export const AppointmentsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setDateFilter(todayISO())}
-              className={`${btnSecondary} flex-1`}
+              className={`${dateFilter === todayISO() ? btnPrimary : btnSecondary} flex-1`}
             >
               Today
             </button>
             <button
               type="button"
               onClick={() => setDateFilter('')}
-              className={`${btnSecondary} flex-1`}
+              className={`${!dateFilter ? btnPrimary : btnSecondary} flex-1`}
             >
               All Dates
             </button>
+            {dataMode === 'api' && (
+              <button
+                type="button"
+                aria-label="Refresh appointments"
+                onClick={async () => {
+                  setRefreshing(true);
+                  try {
+                    await refreshAppointments();
+                  } finally {
+                    setRefreshing(false);
+                  }
+                }}
+                className={`${btnSecondary} px-3 shrink-0`}
+              >
+                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit max-w-full overflow-x-auto">
-          {STATUS_FILTERS.map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                statusFilter === st
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {st}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit max-w-full overflow-x-auto">
+            {STATUS_FILTERS.map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  statusFilter === st
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
+          <div className="text-xs text-slate-500 tabular-nums">
+            Showing <span className="font-semibold text-slate-700">{filtered.length}</span>{' '}
+            {filtered.length === 1 ? 'appointment' : 'appointments'} ·{' '}
+            {dateFilter ? formatShortDate(dateFilter) : 'All Dates (incl. upcoming)'}
+          </div>
         </div>
       </div>
 
@@ -218,8 +271,8 @@ export const AppointmentsPage: React.FC = () => {
                           </button>
                           <SourceBadge source={apt.source} />
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5 truncate">
-                          {apt.doctorName} · {apt.time}
+                        <div className="text-xs text-slate-500 mt-0.5 truncate tabular-nums">
+                          {apt.doctorName} · {formatShortDate(apt.date)} · {apt.time}
                         </div>
                       </div>
                     </div>

@@ -268,6 +268,7 @@ interface StoreContextValue {
   updateSettings: (updates: Partial<ClinicSettings>) => void;
   uploadPublicMedia: (file: File) => Promise<{ ok: boolean; url?: string; error?: string }>;
   bookPublicDemoAppointment: (slug: string, input: PublicDemoBookingInput) => PublicDemoBookingResult;
+  refreshAppointments: () => Promise<void>;
   resetDemoData: () => void;
 }
 
@@ -2207,9 +2208,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       let patient = state.patients.find((p) => normalizePhoneDigits(p.phone) === phoneDigits);
       let newPatient: Patient | null = null;
       if (!patient) {
+        let maxMrnNum = 2400;
+        const usedMrns = new Set<string>();
+        for (const p of state.patients) {
+          const m = String(p.mrn || '').trim().toUpperCase();
+          if (m) usedMrns.add(m);
+          const numMatch = m.match(/(\d+)$/);
+          if (numMatch) {
+            const n = Number(numMatch[1]);
+            if (Number.isFinite(n) && n > maxMrnNum) maxMrnNum = n;
+          }
+        }
+        let mrn = `MR-${maxMrnNum + 1}`;
+        while (usedMrns.has(mrn)) {
+          maxMrnNum += 1;
+          mrn = `MR-${maxMrnNum + 1}`;
+        }
         newPatient = {
           id: generateId('pat'),
-          mrn: `MR-${2401 + state.patients.length}`,
+          mrn,
           name: input.patientName.trim(),
           age: 30,
           gender: 'Other',
@@ -2278,6 +2295,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [state.clientClinics, state.settings, state.doctors, state.patients, state.appointments]
   );
 
+  const refreshAppointments = useCallback(async () => {
+    if (dataMode !== 'api') return;
+    const [aptsRes, patientsRes] = await Promise.all([
+      apiRequest<{ appointments: Appointment[] }>('/api/appointments'),
+      apiRequest<{ patients: Patient[] }>('/api/patients'),
+    ]);
+    if (aptsRes.ok || patientsRes.ok) {
+      setState((prev) => ({
+        ...prev,
+        ...(aptsRes.ok && aptsRes.data?.appointments
+          ? { appointments: aptsRes.data.appointments }
+          : {}),
+        ...(patientsRes.ok && patientsRes.data?.patients
+          ? { patients: patientsRes.data.patients }
+          : {}),
+      }));
+    }
+  }, [dataMode]);
+
   const resetDemoData = useCallback(() => {
     const fresh = createSeedData();
     setState((prev) => ({
@@ -2340,6 +2376,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateSettings,
         uploadPublicMedia,
         bookPublicDemoAppointment,
+        refreshAppointments,
         resetDemoData,
       }}
     >

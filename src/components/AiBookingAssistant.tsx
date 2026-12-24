@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Bot,
   Calendar,
   CheckCircle2,
@@ -94,6 +95,7 @@ interface AiBookingAssistantProps {
   onOpenChange: (open: boolean) => void;
   preselectedDoctorId?: string | null;
   preselectedServiceName?: string | null;
+  preselectKey?: number;
   loadSlots: (doctorId: string, date: string) => Promise<PublicSlotResponse>;
   bookAppointment: (
     payload: PublicBookingPayload
@@ -102,6 +104,7 @@ interface AiBookingAssistantProps {
     phone: string,
     tokenNumber: number
   ) => Promise<{ ok: boolean; error?: string; token?: PublicTokenLookupResult }>;
+  onErrorToast?: (message: string) => void;
 }
 
 type Step =
@@ -121,6 +124,7 @@ interface ChatMessage {
   id: string;
   sender: 'bot' | 'user';
   text: string;
+  isError?: boolean;
   confirmation?: PublicBookingConfirmation;
   tokenInfo?: PublicTokenLookupResult;
 }
@@ -176,9 +180,11 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
   onOpenChange,
   preselectedDoctorId,
   preselectedServiceName,
+  preselectKey = 0,
   loadSlots,
   bookAppointment,
   checkTokenStatus,
+  onErrorToast,
 }) => {
   const [step, setStep] = useState<Step>('home');
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
@@ -197,6 +203,8 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
   const [patientPhone, setPatientPhone] = useState('');
   const [reason, setReason] = useState('');
   const [consent, setConsent] = useState(false);
+  const [bookingError, setBookingError] = useState('');
+  const [lastConfirmation, setLastConfirmation] = useState<PublicBookingConfirmation | null>(null);
 
   const [slotData, setSlotData] = useState<PublicSlotResponse | null>(null);
   const [loadingSlots, setLoadingSlots] = useState(false);
@@ -206,6 +214,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
   const [checkingToken, setCheckingToken] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const lastHandledPreselectRef = useRef<number>(0);
 
   const selectedDoctor = useMemo(
     () => doctors.find((d) => d.id === selectedDoctorId) || null,
@@ -220,17 +229,23 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
     if (open && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, step, loadingSlots, open]);
+  }, [messages, step, loadingSlots, bookingError, open]);
 
-  // Handle preselected doctor or service from page CTAs
+  // Trigger preselection ONLY when a new CTA click increments preselectKey
+  // (never when `doctors` array re-renders after a state update/booking)
   useEffect(() => {
-    if (!open) return;
+    if (!open || !preselectKey || preselectKey === lastHandledPreselectRef.current) return;
+    lastHandledPreselectRef.current = preselectKey;
+
     if (preselectedDoctorId) {
       const doc = doctors.find((d) => d.id === preselectedDoctorId);
       if (doc) {
         setSelectedDoctorId(doc.id);
         setSelectedTime('');
         setReason(preselectedServiceName || '');
+        setBookingError('');
+        setLastConfirmation(null);
+        setConsent(false);
         setStep('pick_date');
         setMessages([
           {
@@ -242,6 +257,9 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
       }
     } else if (preselectedServiceName) {
       setReason(preselectedServiceName);
+      setBookingError('');
+      setLastConfirmation(null);
+      setConsent(false);
       setStep('pick_doctor');
       setMessages([
         {
@@ -251,7 +269,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
         },
       ]);
     }
-  }, [open, preselectedDoctorId, preselectedServiceName, doctors]);
+  }, [open, preselectKey, preselectedDoctorId, preselectedServiceName, doctors]);
 
   const resetChat = () => {
     setStep('home');
@@ -262,6 +280,8 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
     setPatientPhone('');
     setReason('');
     setConsent(false);
+    setBookingError('');
+    setLastConfirmation(null);
     setSlotData(null);
     setInputText('');
     setLookupPhone('');
@@ -274,7 +294,17 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
     ]);
   };
 
+  // Only reset after user explicitly closes a completed booking session
+  const handleClose = () => {
+    onOpenChange(false);
+    if (step === 'confirmed' || lastConfirmation) {
+      resetChat();
+    }
+  };
+
   const startBooking = () => {
+    setBookingError('');
+    setLastConfirmation(null);
     append({ sender: 'user', text: 'Book an appointment' });
     if (doctors.length === 0) {
       append({
@@ -294,6 +324,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
   const pickDoctor = (doc: PublicDoctorItem) => {
     setSelectedDoctorId(doc.id);
     setSelectedTime('');
+    setBookingError('');
     append({ sender: 'user', text: `${doc.name} (${doc.specialty})` });
     append({
       sender: 'bot',
@@ -306,13 +337,14 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
     if (!selectedDoctor) return;
     setSelectedDate(isoDate);
     setSelectedTime('');
+    setBookingError('');
     append({ sender: 'user', text: formatReadableDate(isoDate) });
     setLoadingSlots(true);
     setStep('pick_slot');
     try {
       const res = await loadSlots(selectedDoctor.id, isoDate);
       setSlotData(res);
-      const openSlots = res.slots.filter((s) => s.available);
+      const openSlots = (res.slots || []).filter((s) => s.available);
       if (!res.worksOnDay) {
         append({
           sender: 'bot',
@@ -334,6 +366,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
     } catch {
       append({
         sender: 'bot',
+        isError: true,
         text: 'Could not load available slots right now. Please try another date or call reception.',
       });
       setStep('pick_date');
@@ -344,6 +377,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
 
   const pickSlot = (hhmm: string) => {
     setSelectedTime(hhmm);
+    setBookingError('');
     append({ sender: 'user', text: formatTime12(hhmm) });
     append({
       sender: 'bot',
@@ -419,7 +453,6 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
       });
       return true;
     }
-    // Check clinic custom FAQs
     const faqHit = faqs.find((f) => {
       const words = f.q
         .toLowerCase()
@@ -436,6 +469,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
 
   const handleConfirmBooking = async () => {
     if (!selectedDoctor || !consent || submitting) return;
+    setBookingError('');
     setSubmitting(true);
     try {
       const res = await bookAppointment({
@@ -449,18 +483,36 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
         source: 'website_ai',
       });
       if (!res.ok || !res.booking) {
+        const errMsg = res.error || 'Sorry, I could not complete the booking. Please try again.';
+        setBookingError(errMsg);
+        onErrorToast?.(errMsg);
         append({
           sender: 'bot',
-          text: res.error || 'Sorry, I could not complete the booking. Please try again.',
+          isError: true,
+          text: errMsg,
         });
         return;
       }
+      setLastConfirmation(res.booking);
+      setBookingError('');
       append({
         sender: 'bot',
         text: `Your appointment is confirmed! Please arrive 10 minutes before your slot and mention Token #${res.booking.tokenNumber} at reception.`,
         confirmation: res.booking,
       });
       setStep('confirmed');
+    } catch (err) {
+      const errMsg =
+        err instanceof Error && err.message
+          ? `Booking error: ${err.message}`
+          : 'Network error while saving your booking. Your entered details are safe—please tap Confirm Booking to retry.';
+      setBookingError(errMsg);
+      onErrorToast?.(errMsg);
+      append({
+        sender: 'bot',
+        isError: true,
+        text: errMsg,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -508,6 +560,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
     if (step === 'patient_reason') {
       append({ sender: 'user', text });
       setReason(text);
+      setBookingError('');
       append({
         sender: 'bot',
         text: 'Please review your appointment summary below, accept the privacy consent, and tap Confirm Booking.',
@@ -544,6 +597,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
         if (!res.ok || !res.token) {
           append({
             sender: 'bot',
+            isError: true,
             text:
               res.error ||
               'No appointment matched that phone number and token number. Please double-check and try again.',
@@ -555,6 +609,12 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
             tokenInfo: res.token,
           });
         }
+      } catch {
+        append({
+          sender: 'bot',
+          isError: true,
+          text: 'Could not reach the token status service right now. Please try again.',
+        });
       } finally {
         setCheckingToken(false);
         setStep('home');
@@ -562,7 +622,6 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
       return;
     }
 
-    // Default / home conversational FAQ matcher
     append({ sender: 'user', text });
     if (!answerFaqQuery(text)) {
       append({
@@ -634,7 +693,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onOpenChange(false)}
+                  onClick={handleClose}
                   aria-label="Close assistant"
                   className="p-2 rounded-lg hover:bg-white/15 transition min-w-[36px] min-h-[36px] flex items-center justify-center"
                 >
@@ -651,17 +710,19 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                   className={`flex ${m.sender === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
                   <div
-                    className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-line ${
+                    className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-line ${
                       m.sender === 'user'
                         ? 'text-white rounded-br-sm'
-                        : 'bg-white text-slate-800 border border-slate-200 rounded-bl-sm shadow-xs'
+                        : m.isError
+                          ? 'bg-rose-50 text-rose-800 border border-rose-200 rounded-bl-sm'
+                          : 'bg-white text-slate-800 border border-slate-200 rounded-bl-sm shadow-xs'
                     }`}
                     style={m.sender === 'user' ? { backgroundColor: primaryColor } : undefined}
                   >
                     {m.text}
 
                     {m.confirmation && (
-                      <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-slate-900 space-y-2">
+                      <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-slate-900 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
                             <CheckCircle2 className="w-4 h-4" />
@@ -691,15 +752,24 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                             {formatPKR(m.confirmation.feePkr)} (pay at desk)
                           </div>
                         </div>
-                        <a
-                          href={m.confirmation.statusLink}
-                          onClick={() => onOpenChange(false)}
-                          className="mt-1 w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-white min-h-[38px]"
-                          style={{ backgroundColor: primaryColor }}
-                        >
-                          <Hash className="w-3.5 h-3.5" />
-                          Track Live Token Status
-                        </a>
+                        <div className="flex flex-col gap-2 pt-0.5">
+                          <a
+                            href={m.confirmation.statusLink}
+                            onClick={handleClose}
+                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2.5 text-xs font-semibold text-white min-h-[40px]"
+                            style={{ backgroundColor: primaryColor }}
+                          >
+                            <Hash className="w-3.5 h-3.5" />
+                            Check My Token
+                          </a>
+                          <button
+                            type="button"
+                            onClick={handleClose}
+                            className="w-full inline-flex items-center justify-center rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100/50 px-3 py-2 text-xs font-semibold text-emerald-900 min-h-[38px]"
+                          >
+                            Done & Close
+                          </button>
+                        </div>
                       </div>
                     )}
 
@@ -749,7 +819,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                     style={{ backgroundColor: primaryColor }}
                   >
                     <Calendar className="w-3.5 h-3.5" />
-                    Book Appointment
+                    {step === 'confirmed' ? 'Book Another' : 'Book Appointment'}
                   </button>
                   <button
                     type="button"
@@ -880,6 +950,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      setBookingError('');
                       append({ sender: 'user', text: 'Skip reason' });
                       append({
                         sender: 'bot',
@@ -923,6 +994,12 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                       (pay at clinic)
                     </div>
                   </div>
+                  {bookingError && (
+                    <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <span>{bookingError}</span>
+                    </div>
+                  )}
                   <label className="flex items-start gap-2 text-[11px] text-slate-600 cursor-pointer">
                     <input
                       type="checkbox"
@@ -947,10 +1024,14 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={resetChat}
+                      disabled={submitting}
+                      onClick={() => {
+                        setBookingError('');
+                        setStep('pick_slot');
+                      }}
                       className="rounded-lg border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 min-h-[42px]"
                     >
-                      Cancel
+                      Change Slot
                     </button>
                   </div>
                 </div>
@@ -971,7 +1052,13 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
               </div>
               <form onSubmit={handleTextSubmit} className="flex items-center gap-2">
                 <input
-                  type={step === 'token_number' ? 'number' : step === 'patient_phone' || step === 'token_phone' ? 'tel' : 'text'}
+                  type={
+                    step === 'token_number'
+                      ? 'number'
+                      : step === 'patient_phone' || step === 'token_phone'
+                        ? 'tel'
+                        : 'text'
+                  }
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                   placeholder={
@@ -1002,7 +1089,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                 </span>
                 <a
                   href={`#/clinic/${slug}/token`}
-                  onClick={() => onOpenChange(false)}
+                  onClick={handleClose}
                   className="hover:underline text-slate-500 font-medium"
                 >
                   Open Token Page

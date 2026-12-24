@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Calendar,
@@ -103,8 +103,10 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
   slug,
   initialBook = false,
 }) => {
-  const { state, bookPublicDemoAppointment } = useStore();
+  const { state, bookPublicDemoAppointment, refreshAppointments, showToast } = useStore();
   const normalizedSlug = slug.trim().toLowerCase();
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   const [bundle, setBundle] = useState<PublicClinicBundle | null>(null);
   const [loading, setLoading] = useState(true);
@@ -113,88 +115,93 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
   const [assistantOpen, setAssistantOpen] = useState(initialBook);
   const [preselectedDoctorId, setPreselectedDoctorId] = useState<string | null>(null);
   const [preselectedServiceName, setPreselectedServiceName] = useState<string | null>(null);
+  const [preselectKey, setPreselectKey] = useState(0);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
 
-  // Build offline/preview bundle from local store
-  const buildDemoBundle = useCallback((): PublicClinicBundle | null => {
-    const matchedClinic = state.clientClinics.find(
-      (c) => (c.slug || '').toLowerCase() === normalizedSlug && c.status !== 'removed'
-    );
-    const isPrimarySettingsClinic =
-      (state.settings.slug || '').toLowerCase() === normalizedSlug ||
-      normalizedSlug === 'shifa-care';
+  // Build offline/preview bundle from a snapshot of local store
+  const buildDemoBundleFromSnapshot = useCallback(
+    (snapshot: typeof state): PublicClinicBundle | null => {
+      const matchedClinic = snapshot.clientClinics.find(
+        (c) => (c.slug || '').toLowerCase() === normalizedSlug && c.status !== 'removed'
+      );
+      const isPrimarySettingsClinic =
+        (snapshot.settings.slug || '').toLowerCase() === normalizedSlug ||
+        normalizedSlug === 'shifa-care';
 
-    if (!matchedClinic && !isPrimarySettingsClinic) return null;
+      if (!matchedClinic && !isPrimarySettingsClinic) return null;
 
-    const plan = matchedClinic?.plan || state.settings.plan || 'Pro';
-    const proEnabled = isProPlan(plan);
-    const clinicActive = (matchedClinic?.status || 'active') === 'active';
-    const websiteEnabled =
-      matchedClinic !== undefined
-        ? matchedClinic.websiteEnabled !== false
-        : state.settings.websiteEnabled !== false;
+      const plan = matchedClinic?.plan || snapshot.settings.plan || 'Pro';
+      const proEnabled = isProPlan(plan);
+      const clinicActive = (matchedClinic?.status || 'active') === 'active';
+      const websiteEnabled =
+        matchedClinic !== undefined
+          ? matchedClinic.websiteEnabled !== false
+          : snapshot.settings.websiteEnabled !== false;
 
-    const name = matchedClinic?.name || state.settings.clinicName;
-    const phone = matchedClinic?.phone || state.settings.phone || '';
-    const waDigits = (state.settings.whatsappNumber || phone).replace(/\D/g, '');
-    const whatsappNumber = waDigits.startsWith('0') ? `92${waDigits.slice(1)}` : waDigits;
+      const name = matchedClinic?.name || snapshot.settings.clinicName;
+      const phone = matchedClinic?.phone || snapshot.settings.phone || '';
+      const waDigits = (snapshot.settings.whatsappNumber || phone).replace(/\D/g, '');
+      const whatsappNumber = waDigits.startsWith('0') ? `92${waDigits.slice(1)}` : waDigits;
 
-    return {
-      source: 'demo',
-      clinic: {
-        slug: matchedClinic?.slug || state.settings.slug || normalizedSlug,
-        name,
-        logoInitials: state.settings.logoInitials || name.slice(0, 2).toUpperCase(),
-        logoDataUrl: matchedClinic?.logoDataUrl || state.settings.logoDataUrl || '',
-        primaryColor: matchedClinic?.primaryColor || state.settings.primaryColor || '#0F766E',
-        tagline: state.settings.tagline || 'Compassionate modern healthcare for your family.',
-        about: state.settings.about || '',
-        city: matchedClinic?.city || state.settings.city || '',
-        address: state.settings.address || matchedClinic?.city || '',
-        phone,
-        whatsappNumber,
-        mapsUrl: state.settings.mapsUrl || '',
-        coverImageUrl: state.settings.coverImageUrl || '',
-        openTime: state.settings.openTime || '09:00',
-        closeTime: state.settings.closeTime || '21:00',
-        workingDays: state.settings.workingDays || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
-        registrationNo: state.settings.registrationNo || '',
-        customDomain: matchedClinic?.customDomain || state.settings.customDomain || '',
-        plan,
-        proEnabled,
-        websiteEnabled,
-        clinicActive,
-        upgradeRequired: !proEnabled,
-      },
-      services: proEnabled
-        ? (state.settings.services || []).filter((s) => s.active !== false)
-        : [],
-      doctors: proEnabled
-        ? state.doctors
-            .filter((d) => d.showOnWebsite !== false)
-            .map((d) => ({
-              id: d.id,
-              name: d.name,
-              specialty: d.specialty,
-              qualification: d.qualification,
-              bio: d.bio || '',
-              fee: d.fee,
-              room: d.room,
-              days: d.days,
-              startTime: d.startTime,
-              endTime: d.endTime,
-              avatarUrl: d.avatarUrl,
-              available: d.available,
-              maxTokensPerDay: d.maxTokensPerDay,
-            }))
-        : [],
-      gallery: proEnabled ? state.settings.gallery || [] : [],
-      faqs: proEnabled ? state.settings.faqs || [] : [],
-      reviews: proEnabled ? state.settings.reviews || [] : [],
-    };
-  }, [normalizedSlug, state]);
+      return {
+        source: 'demo',
+        clinic: {
+          slug: matchedClinic?.slug || snapshot.settings.slug || normalizedSlug,
+          name,
+          logoInitials: snapshot.settings.logoInitials || name.slice(0, 2).toUpperCase(),
+          logoDataUrl: matchedClinic?.logoDataUrl || snapshot.settings.logoDataUrl || '',
+          primaryColor: matchedClinic?.primaryColor || snapshot.settings.primaryColor || '#0F766E',
+          tagline: snapshot.settings.tagline || 'Compassionate modern healthcare for your family.',
+          about: snapshot.settings.about || '',
+          city: matchedClinic?.city || snapshot.settings.city || '',
+          address: snapshot.settings.address || matchedClinic?.city || '',
+          phone,
+          whatsappNumber,
+          mapsUrl: snapshot.settings.mapsUrl || '',
+          coverImageUrl: snapshot.settings.coverImageUrl || '',
+          openTime: snapshot.settings.openTime || '09:00',
+          closeTime: snapshot.settings.closeTime || '21:00',
+          workingDays: snapshot.settings.workingDays || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+          registrationNo: snapshot.settings.registrationNo || '',
+          customDomain: matchedClinic?.customDomain || snapshot.settings.customDomain || '',
+          plan,
+          proEnabled,
+          websiteEnabled,
+          clinicActive,
+          upgradeRequired: !proEnabled,
+        },
+        services: proEnabled
+          ? (snapshot.settings.services || []).filter((s) => s.active !== false)
+          : [],
+        doctors: proEnabled
+          ? snapshot.doctors
+              .filter((d) => d.showOnWebsite !== false)
+              .map((d) => ({
+                id: d.id,
+                name: d.name,
+                specialty: d.specialty,
+                qualification: d.qualification,
+                bio: d.bio || '',
+                fee: d.fee,
+                room: d.room,
+                days: d.days,
+                startTime: d.startTime,
+                endTime: d.endTime,
+                avatarUrl: d.avatarUrl,
+                available: d.available,
+                maxTokensPerDay: d.maxTokensPerDay,
+              }))
+          : [],
+        gallery: proEnabled ? snapshot.settings.gallery || [] : [],
+        faqs: proEnabled ? snapshot.settings.faqs || [] : [],
+        reviews: proEnabled ? snapshot.settings.reviews || [] : [],
+      };
+    },
+    [normalizedSlug]
+  );
 
+  // IMPORTANT: Fetch ONLY when the clinic slug changes — never when patients/appointments update!
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -240,7 +247,7 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
       }
 
       if (!active) return;
-      const demo = buildDemoBundle();
+      const demo = buildDemoBundleFromSnapshot(stateRef.current);
       if (demo) {
         setBundle(demo);
       } else {
@@ -253,16 +260,15 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
     return () => {
       active = false;
     };
-  }, [normalizedSlug, buildDemoBundle]);
+  }, [normalizedSlug, buildDemoBundleFromSnapshot]);
 
-  // Keep demo bundle live when store settings/doctors change
+  // Keep demo bundle live when store settings/doctors change WITHOUT flipping `loading`
   useEffect(() => {
-    if (bundle?.source === 'demo') {
-      const updated = buildDemoBundle();
-      if (updated) setBundle(updated);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.settings, state.doctors, state.clientClinics]);
+    setBundle((prev) => {
+      if (!prev || prev.source !== 'demo') return prev;
+      return buildDemoBundleFromSnapshot(state) || prev;
+    });
+  }, [state.settings, state.doctors, state.clientClinics, buildDemoBundleFromSnapshot]);
 
   const loadSlots = useCallback(
     async (doctorId: string, date: string): Promise<PublicSlotResponse> => {
@@ -320,20 +326,37 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
       payload: PublicBookingPayload
     ): Promise<{ ok: boolean; error?: string; booking?: PublicBookingConfirmation }> => {
       if (bundle?.source === 'api') {
-        const res = await fetch(`/api/public/clinic/${encodeURIComponent(normalizedSlug)}/book`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        const data = (await res.json()) as {
-          ok?: boolean;
-          error?: string;
-          booking?: PublicBookingConfirmation;
-        };
-        if (!res.ok || !data.booking) {
-          return { ok: false, error: data.error || 'Could not complete booking.' };
+        try {
+          const res = await fetch(`/api/public/clinic/${encodeURIComponent(normalizedSlug)}/book`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const contentType = res.headers.get('content-type') || '';
+          if (!contentType.includes('application/json')) {
+            return {
+              ok: false,
+              error: `Booking server returned an unexpected response (${res.status}). Please try again.`,
+            };
+          }
+          const data = (await res.json()) as {
+            ok?: boolean;
+            error?: string;
+            booking?: PublicBookingConfirmation;
+          };
+          if (!res.ok || !data.booking) {
+            return { ok: false, error: data.error || 'Could not complete booking.' };
+          }
+          // Refresh software appointments if logged into the same tab
+          void refreshAppointments();
+          showToast(`Appointment confirmed — Token #${data.booking.tokenNumber}`, 'success');
+          return { ok: true, booking: data.booking };
+        } catch {
+          return {
+            ok: false,
+            error: 'Could not reach the booking server. Please check your connection and retry.',
+          };
         }
-        return { ok: true, booking: data.booking };
       }
 
       const result = bookPublicDemoAppointment(normalizedSlug, {
@@ -349,11 +372,12 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
         return { ok: false, error: result.error || 'Could not complete booking.' };
       }
       const normPhone = normalizePhoneDigits(payload.phone);
+      showToast(`Appointment confirmed — Token #${result.booking.tokenNumber}`, 'success');
       return {
         ok: true,
         booking: {
           tokenNumber: result.booking.tokenNumber,
-          clinicName: bundle?.clinic.name || state.settings.clinicName,
+          clinicName: bundle?.clinic.name || stateRef.current.settings.clinicName,
           doctorName: result.booking.doctorName,
           room: result.booking.doctorRoom,
           feePkr: result.booking.feePkr,
@@ -364,7 +388,7 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
         },
       };
     },
-    [bookPublicDemoAppointment, bundle?.clinic.name, bundle?.source, normalizedSlug, state.settings.clinicName]
+    [bookPublicDemoAppointment, bundle?.clinic.name, bundle?.source, normalizedSlug, refreshAppointments, showToast]
   );
 
   const handleCheckTokenStatus = useCallback(
@@ -454,12 +478,14 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
   const openAssistantForDoctor = (doctorId: string) => {
     setPreselectedServiceName(null);
     setPreselectedDoctorId(doctorId);
+    setPreselectKey((k) => k + 1);
     setAssistantOpen(true);
   };
 
   const openAssistantForService = (serviceName: string) => {
     setPreselectedDoctorId(null);
     setPreselectedServiceName(serviceName);
+    setPreselectKey((k) => k + 1);
     setAssistantOpen(true);
   };
 
@@ -1170,9 +1196,11 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
         onOpenChange={setAssistantOpen}
         preselectedDoctorId={preselectedDoctorId}
         preselectedServiceName={preselectedServiceName}
+        preselectKey={preselectKey}
         loadSlots={loadSlots}
         bookAppointment={handleBookAppointment}
         checkTokenStatus={handleCheckTokenStatus}
+        onErrorToast={(msg) => showToast(msg, 'error')}
       />
     </div>
   );
