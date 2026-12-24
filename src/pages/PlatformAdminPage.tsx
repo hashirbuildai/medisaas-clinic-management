@@ -87,6 +87,7 @@ export const PlatformAdminPage: React.FC = () => {
     setClinicStatus,
     deleteClientClinic,
     resetClinicSuperAdminPassword,
+    revokePlatformClinicApiKey,
     updatePlans,
     showToast,
   } = useStore();
@@ -176,6 +177,11 @@ export const PlatformAdminPage: React.FC = () => {
 
   // Ban confirmation modal
   const [banTarget, setBanTarget] = useState<ClientClinic | null>(null);
+
+  // Reject order modal (with reason)
+  const [rejectTarget, setRejectTarget] = useState<SubscriptionRequest | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectSaving, setRejectSaving] = useState(false);
 
   // Ready-to-send credentials modal (for Approve & Password Reset)
   const [issuedModal, setIssuedModal] = useState<IssuedCredentials | null>(null);
@@ -281,7 +287,8 @@ export const PlatformAdminPage: React.FC = () => {
   };
 
   const getBaseUrl = () => window.location.origin + window.location.pathname;
-  const getLoginLink = () => `${getBaseUrl()}#/login`;
+  const getLoginLink = (slug?: string) =>
+    `${getBaseUrl()}#/software/${slug || 'shifa-care'}/login`;
   const getWebsiteLink = (slug?: string) => (slug ? `${getBaseUrl()}#/clinic/${slug}` : '');
 
   const buildShareMessage = (cred: IssuedCredentials) => {
@@ -292,7 +299,7 @@ export const PlatformAdminPage: React.FC = () => {
       ``,
       `Your MediSaaS clinic software for *${cred.clinicName}* (${cred.plan} Plan) is live!`,
       ``,
-      `Software Link: ${getLoginLink()}`,
+      `Software Login Link: ${getLoginLink(cred.slug)}`,
       `Username: ${cred.username}`,
       `Email: ${cred.email}`,
       `Temporary Password: ${cred.tempPassword}`,
@@ -313,12 +320,13 @@ export const PlatformAdminPage: React.FC = () => {
 
   const buildClinicLinkMessage = (clinic: ClientClinic) => {
     const pro = isProPlan(clinic.plan);
-    const websiteUrl = getWebsiteLink(clinic.slug);
+    const slug = clinic.slug || slugifyClinicName(clinic.name);
+    const websiteUrl = getWebsiteLink(slug);
     return [
       `Assalam-o-Alaikum ${clinic.ownerName},`,
       ``,
-      `Here is your MediSaaS software login link for *${clinic.name}* (${clinic.plan} Plan):`,
-      `Software Link: ${getLoginLink()}`,
+      `Here are your MediSaaS links for *${clinic.name}* (${clinic.plan} Plan):`,
+      `Software Login Link: ${getLoginLink(slug)}`,
       `Username: ${clinic.superAdminUsername || clinic.email}`,
       `Email: ${clinic.superAdminEmail || clinic.email}`,
       pro && websiteUrl ? `Public Website: ${websiteUrl}` : '',
@@ -632,8 +640,8 @@ export const PlatformAdminPage: React.FC = () => {
               ← Back to Sales Website
             </button>
             <span>·</span>
-            <button type="button" onClick={() => navigate('/login')} className="hover:text-white cursor-pointer">
-              Clinic Software Login
+            <button type="button" onClick={() => navigate('/software/shifa-care/login')} className="hover:text-white cursor-pointer">
+              Demo Clinic Login
             </button>
           </div>
         </div>
@@ -867,6 +875,11 @@ export const PlatformAdminPage: React.FC = () => {
                           {req.status}
                         </span>
                         <span className="text-xs text-slate-500">{formatShortDate(req.createdAt)}</span>
+                        {req.requestType === 'upgrade' && (
+                          <span className="text-[11px] font-bold text-teal-800 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded">
+                            Upgrade
+                          </span>
+                        )}
                         {req.isDemo && (
                           <span className="text-[11px] font-medium text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
                             Demo
@@ -886,7 +899,9 @@ export const PlatformAdminPage: React.FC = () => {
                         <div>
                           <span className="text-slate-500 block sm:inline sm:mr-1">Plan:</span>
                           <strong className="text-teal-700">
-                            {req.plan} (Monthly)
+                            {req.requestType === 'upgrade' && req.fromPlan
+                              ? `${req.fromPlan} → ${req.toPlan || req.plan}`
+                              : `${req.plan} (Monthly)`}
                           </strong>
                         </div>
                         <div>
@@ -909,6 +924,11 @@ export const PlatformAdminPage: React.FC = () => {
 
                       {req.notes && (
                         <p className="text-xs text-slate-500 italic break-words">“{req.notes}”</p>
+                      )}
+                      {req.status === 'Rejected' && req.rejectReason && (
+                        <p className="text-xs text-rose-700 font-medium break-words">
+                          Rejection reason: {req.rejectReason}
+                        </p>
                       )}
                     </div>
 
@@ -938,15 +958,40 @@ export const PlatformAdminPage: React.FC = () => {
                         <>
                           <button
                             type="button"
-                            onClick={() => openApproveModal(req)}
+                            onClick={() => {
+                              if (req.requestType === 'upgrade') {
+                                void (async () => {
+                                  const res = await approveSubscriptionRequest(req.id, {
+                                    clinicName: req.clinicName,
+                                    ownerName: req.ownerName,
+                                    email: req.email,
+                                    phone: req.phone,
+                                    city: req.city,
+                                    plan: req.toPlan || req.plan,
+                                    billingCycle: 'monthly',
+                                    primaryColor: '#0F766E',
+                                    expiresAt: computeExpiryDate('monthly'),
+                                    username: '',
+                                    tempPassword: '',
+                                  });
+                                  if (!res.ok) showToast(res.error || 'Could not approve upgrade.', 'error');
+                                  else showToast(`Plan updated to ${req.toPlan || req.plan} (+30 days)`);
+                                })();
+                              } else {
+                                openApproveModal(req);
+                              }
+                            }}
                             className={btnPrimary}
                           >
                             <Check className="w-4 h-4" />
-                            Approve
+                            {req.requestType === 'upgrade' ? 'Approve Upgrade' : 'Approve'}
                           </button>
                           <button
                             type="button"
-                            onClick={() => void rejectSubscriptionRequest(req.id)}
+                            onClick={() => {
+                              setRejectTarget(req);
+                              setRejectReason('');
+                            }}
                             className={btnDanger}
                           >
                             <X className="w-4 h-4" />
@@ -1102,33 +1147,61 @@ export const PlatformAdminPage: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Website Slug & Pro Gating Status */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white">
-                        <div className="min-w-0">
-                          <span className="text-slate-500 mr-1">Website:</span>
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/clinic/${clinic.slug || slugifyClinicName(clinic.name)}`)}
-                            className="font-mono font-semibold text-teal-700 hover:underline cursor-pointer"
-                          >
-                            #/clinic/{clinic.slug || slugifyClinicName(clinic.name)}
-                          </button>
-                          {clinic.customDomain && (
-                            <span className="ml-2 text-slate-500 font-mono">
-                              ({clinic.customDomain})
+                      {/* Software Login Link, Website Slug & API Key Status */}
+                      <div className="space-y-1.5 text-xs px-3 py-2.5 rounded-lg border border-slate-200 bg-white">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 truncate">
+                            <span className="text-slate-500 mr-1">Software:</span>
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/software/${clinic.slug || slugifyClinicName(clinic.name)}/login`)}
+                              className="font-mono font-semibold text-slate-800 hover:underline cursor-pointer"
+                            >
+                              #/software/{clinic.slug || slugifyClinicName(clinic.name)}/login
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className={clinic.hasApiKey ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
+                              {clinic.hasApiKey ? `API: ${clinic.apiKeyPrefix || 'active'}...` : 'No API key'}
+                            </span>
+                            {clinic.hasApiKey && (
+                              <button
+                                type="button"
+                                onClick={() => void revokePlatformClinicApiKey(clinic.id)}
+                                className="text-rose-700 font-semibold hover:underline cursor-pointer"
+                              >
+                                Revoke
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-slate-500 mr-1">Website:</span>
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/clinic/${clinic.slug || slugifyClinicName(clinic.name)}`)}
+                              className="font-mono font-semibold text-teal-700 hover:underline cursor-pointer"
+                            >
+                              #/clinic/{clinic.slug || slugifyClinicName(clinic.name)}
+                            </button>
+                            {clinic.customDomain && (
+                              <span className="ml-2 text-slate-500 font-mono">
+                                ({clinic.customDomain})
+                              </span>
+                            )}
+                          </div>
+                          {isProPlan(clinic.plan) ? (
+                            <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 whitespace-nowrap">
+                              <Sparkles className="w-3.5 h-3.5" />
+                              {clinic.websiteEnabled === false ? 'AI Site Off' : 'AI Site Live'}
+                            </span>
+                          ) : (
+                            <span className="text-amber-700 font-semibold whitespace-nowrap">
+                              Upgrade to Pro for AI site
                             </span>
                           )}
                         </div>
-                        {isProPlan(clinic.plan) ? (
-                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 whitespace-nowrap">
-                            <Sparkles className="w-3.5 h-3.5" />
-                            {clinic.websiteEnabled === false ? 'AI Site Off' : 'AI Site Live'}
-                          </span>
-                        ) : (
-                          <span className="text-amber-700 font-semibold whitespace-nowrap">
-                            Upgrade to Pro for AI site
-                          </span>
-                        )}
                       </div>
 
                       {/* Actions */}
@@ -1241,9 +1314,9 @@ export const PlatformAdminPage: React.FC = () => {
 
                 <div className="grid sm:grid-cols-2 gap-3 text-sm bg-slate-50 rounded-xl p-4 border border-slate-200">
                   <div>
-                    <span className="text-xs text-slate-500 block">Software Link</span>
+                    <span className="text-xs text-slate-500 block">Software Login Link</span>
                     <span className="font-mono text-xs font-semibold text-teal-800 break-all">
-                      {getLoginLink()}
+                      {getLoginLink(createdSuccess.slug)}
                     </span>
                   </div>
                   <div>
@@ -2167,6 +2240,49 @@ export const PlatformAdminPage: React.FC = () => {
               </a>
             </div>
           </div>
+        )}
+      </Modal>
+
+      {/* Reject Order / Upgrade Reason Modal */}
+      <Modal
+        open={Boolean(rejectTarget)}
+        onClose={() => setRejectTarget(null)}
+        title={rejectTarget ? `Reject ${rejectTarget.referenceNo}` : 'Reject Request'}
+        subtitle="Optionally include a reason shown to the clinic owner on their Your Plan page."
+        size="sm"
+      >
+        {rejectTarget && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void (async () => {
+                setRejectSaving(true);
+                await rejectSubscriptionRequest(rejectTarget.id, rejectReason.trim() || undefined);
+                setRejectSaving(false);
+                setRejectTarget(null);
+                setRejectReason('');
+              })();
+            }}
+            className="space-y-4"
+          >
+            <FormField label="Reason for rejection (optional)">
+              <textarea
+                rows={3}
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="e.g. Transaction ID not found or unclear payment screenshot"
+                className={inputClass}
+              />
+            </FormField>
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
+              <button type="button" onClick={() => setRejectTarget(null)} className={btnSecondary}>
+                Cancel
+              </button>
+              <button type="submit" disabled={rejectSaving} className={btnDanger}>
+                {rejectSaving ? 'Rejecting...' : 'Confirm Reject'}
+              </button>
+            </div>
+          </form>
         )}
       </Modal>
     </div>

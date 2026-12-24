@@ -25,7 +25,21 @@ export function makeId(prefix: string): string {
 }
 
 export function todayISO(): string {
-  return new Date().toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Karachi',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+export function dateISOInKarachi(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Karachi',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
 }
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -48,6 +62,28 @@ function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
     diff |= a[i] ^ b[i];
   }
   return diff === 0;
+}
+
+export async function sha256Hex(value: string): Promise<string> {
+  const data = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return bytesToHex(new Uint8Array(digest));
+}
+
+export function generateClinicApiKey(): { plainKey: string; prefix: string } {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const secret = bytesToHex(bytes);
+  const plainKey = `msk_live_${secret}`;
+  return { plainKey, prefix: plainKey.slice(0, 15) + '…' + plainKey.slice(-4) };
+}
+
+export async function verifyApiKeyHash(plainKey: string, storedHash: string | null | undefined): Promise<boolean> {
+  if (!plainKey || !storedHash) return false;
+  const computed = await sha256Hex(plainKey.trim());
+  const a = new TextEncoder().encode(computed);
+  const b = new TextEncoder().encode(storedHash.trim());
+  return timingSafeEqual(a, b);
 }
 
 export async function hashPassword(password: string): Promise<string> {
@@ -264,14 +300,14 @@ export function computeExpiryDate(billingCycle: string, baseIso?: string): strin
   if (Number.isNaN(d.getTime())) {
     const fallback = new Date();
     fallback.setDate(fallback.getDate() + (billingCycle === 'yearly' ? 365 : 30));
-    return fallback.toISOString().slice(0, 10);
+    return dateISOInKarachi(fallback);
   }
   if (billingCycle === 'yearly') {
     d.setFullYear(d.getFullYear() + 1);
   } else {
     d.setDate(d.getDate() + 30);
   }
-  return d.toISOString().slice(0, 10);
+  return dateISOInKarachi(d);
 }
 
 export function isValidIsoDate(raw: unknown): boolean {
@@ -528,12 +564,78 @@ export function isValidPhone(raw: string): boolean {
   return digits.length >= 10 && digits.length <= 13;
 }
 
-export function publicCorsHeaders(request: Request): Record<string, string> {
-  const origin = request.headers.get('Origin') || '*';
+export function parseAllowedOrigins(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[\s,;]+/)
+    .map((s) => s.trim().toLowerCase().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+export function isOriginAllowed(origin: string | null, allowedCsv: string | null | undefined): boolean {
+  const allowed = parseAllowedOrigins(allowedCsv);
+  if (allowed.length === 0) return true;
+  if (!origin) return true;
+  const cleanOrigin = origin.trim().toLowerCase().replace(/\/+$/, '');
+  let originHost = cleanOrigin;
+  try {
+    originHost = new URL(cleanOrigin).host.toLowerCase();
+  } catch {
+    // keep raw string
+  }
+  return allowed.some((entry) => {
+    if (entry === '*') return true;
+    const normalized = entry.replace(/^https?:\/\//, '');
+    return cleanOrigin === entry || originHost === normalized || originHost.endsWith(`.${normalized}`);
+  });
+}
+
+export async function validatePublicApiAccess(
+  request: Request,
+  env: Env,
+  clinic: {
+    id: string;
+    api_key_hash?: string | null;
+    allowed_origins?: string | null;
+  },
+  bucketPrefix: string
+): Promise<{ ok: true; viaApiKey: boolean } | { ok: false; response: Response }> {
+  const providedKey = (request.headers.get('X-Api-Key') || '').trim();
+  const origin = request.headers.get('Origin');
+
+  if (providedKey) {
+    const valid = await verifyApiKeyHash(providedKey, clinic.api_key_hash);
+    if (!valid) {
+      return { ok: false, response: publicJson({ error: 'Invalid or revoked API key.' }, request, 401) };
+    }
+    if (!isOriginAllowed(origin, clinic.allowed_origins)) {
+      return {
+        ok: false,
+        response: publicJson(
+          { error: 'This domain is not authorized in clinic Allowed Origins.' },
+          request,
+          403
+        ),
+      };
+    }
+    const keyTag = (await sha256Hex(providedKey)).slice(0, 12);
+    const allowed = await checkPublicRateLimit(env, `${bucketPrefix}:key:${keyTag}`, 120, 60);
+    if (!allowed) {
+      return { ok: false, response: publicJson({ error: 'API rate limit exceeded. Please retry shortly.' }, request, 429) };
+    }
+    return { ok: true, viaApiKey: true };
+  }
+
+  // Slug-only access remains enabled for the built-in clinic website & same-origin previews
+  return { ok: true, viaApiKey: false };
+}
+
+export function publicCorsHeaders(request: Request, allowedOriginOverride?: string): Record<string, string> {
+  const origin = allowedOriginOverride || request.headers.get('Origin') || '*';
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Requested-With',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Requested-With, X-Api-Key',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
@@ -542,9 +644,10 @@ export function publicCorsHeaders(request: Request): Record<string, string> {
 export function publicJson(
   data: unknown,
   request: Request,
-  status = 200
+  status = 200,
+  allowedOriginOverride?: string
 ): Response {
-  return json(data, status, publicCorsHeaders(request));
+  return json(data, status, publicCorsHeaders(request, allowedOriginOverride));
 }
 
 export function publicOptions(request: Request): Response {

@@ -3,7 +3,7 @@ import { CalendarPlus, PhoneCall, CalendarClock, Sparkles, Search, RefreshCw } f
 import { useStore } from '../store';
 import { navigate } from '../router';
 import { AppointmentSource, AppointmentStatus } from '../types';
-import { formatShortDate, todayISO } from '../utils';
+import { formatPKTTime, formatShortDate, todayISO } from '../utils';
 import {
   AppointmentStatusBadge,
   EmptyState,
@@ -34,7 +34,15 @@ function SourceBadge({ source }: { source?: AppointmentSource }) {
 }
 
 export const AppointmentsPage: React.FC = () => {
-  const { state, dataMode, bookAppointment, updateAppointmentStatus, callNextToken, refreshAppointments } = useStore();
+  const {
+    state,
+    dataMode,
+    lastSyncedAt,
+    bookAppointment,
+    updateAppointmentStatus,
+    callNextToken,
+    refreshAppointments,
+  } = useStore();
   const isDoctor = state.currentUser?.role === 'doctor' && Boolean(state.currentUser.doctorId);
 
   const [doctorFilter, setDoctorFilter] = useState(
@@ -70,11 +78,32 @@ export const AppointmentsPage: React.FC = () => {
     return existing.reduce((max, a) => Math.max(max, a.tokenNumber), 0) + 1;
   }, [state.appointments, bookDoctorId, bookDate]);
 
+  const effectiveDoctorFilter = isDoctor ? state.currentUser!.doctorId! : doctorFilter;
+  const todayStr = todayISO();
+
+  const todayCount = useMemo(
+    () =>
+      state.appointments.filter(
+        (a) =>
+          a.date === todayStr &&
+          (effectiveDoctorFilter === 'All' || a.doctorId === effectiveDoctorFilter)
+      ).length,
+    [state.appointments, todayStr, effectiveDoctorFilter]
+  );
+
+  const allDatesCount = useMemo(
+    () =>
+      state.appointments.filter(
+        (a) => effectiveDoctorFilter === 'All' || a.doctorId === effectiveDoctorFilter
+      ).length,
+    [state.appointments, effectiveDoctorFilter]
+  );
+
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return state.appointments
       .filter((a) => {
-        const matchDoc = doctorFilter === 'All' || a.doctorId === doctorFilter;
+        const matchDoc = effectiveDoctorFilter === 'All' || a.doctorId === effectiveDoctorFilter;
         const matchDate = !dateFilter || a.date === dateFilter;
         const matchStatus = statusFilter === 'All' || a.status === statusFilter;
         const matchSearch =
@@ -90,7 +119,7 @@ export const AppointmentsPage: React.FC = () => {
         if (a.date !== b.date) return b.date.localeCompare(a.date);
         return a.tokenNumber - b.tokenNumber;
       });
-  }, [state.appointments, doctorFilter, dateFilter, statusFilter, searchQuery]);
+  }, [state.appointments, effectiveDoctorFilter, dateFilter, statusFilter, searchQuery]);
 
   const handleBook = (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,15 +143,19 @@ export const AppointmentsPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Appointments & Token Queue"
-        description="Manage daily tokens and move patients from Waiting to Completed."
+        title={isDoctor ? 'My Appointments & Token Queue' : 'Appointments & Token Queue'}
+        description={
+          isDoctor
+            ? 'Your personal token queue · Auto-syncs every 15s (Asia/Karachi time).'
+            : 'Manage daily tokens and Website/AI bookings · Auto-syncs every 15s (Asia/Karachi).'
+        }
         actions={
           <>
             <button
               type="button"
               onClick={() =>
                 callNextToken(
-                  doctorFilter === 'All' ? undefined : doctorFilter,
+                  effectiveDoctorFilter === 'All' ? undefined : effectiveDoctorFilter,
                   dateFilter || todayISO()
                 )
               }
@@ -155,17 +188,20 @@ export const AppointmentsPage: React.FC = () => {
           </div>
 
           <select
-            value={doctorFilter}
+            value={effectiveDoctorFilter}
+            disabled={isDoctor}
             onChange={(e) => setDoctorFilter(e.target.value)}
             className={inputClass}
             aria-label="Filter by doctor"
           >
-            <option value="All">All doctors</option>
-            {state.doctors.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
+            {!isDoctor && <option value="All">All doctors</option>}
+            {state.doctors
+              .filter((d) => !isDoctor || d.id === state.currentUser?.doctorId)
+              .map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
           </select>
 
           <input
@@ -179,35 +215,33 @@ export const AppointmentsPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setDateFilter(todayISO())}
-              className={`${dateFilter === todayISO() ? btnPrimary : btnSecondary} flex-1`}
+              onClick={() => setDateFilter(todayStr)}
+              className={`${dateFilter === todayStr ? btnPrimary : btnSecondary} flex-1 px-2 text-xs`}
             >
-              Today
+              Today ({todayCount})
             </button>
             <button
               type="button"
               onClick={() => setDateFilter('')}
-              className={`${!dateFilter ? btnPrimary : btnSecondary} flex-1`}
+              className={`${!dateFilter ? btnPrimary : btnSecondary} flex-1 px-2 text-xs`}
             >
-              All Dates
+              All ({allDatesCount})
             </button>
-            {dataMode === 'api' && (
-              <button
-                type="button"
-                aria-label="Refresh appointments"
-                onClick={async () => {
-                  setRefreshing(true);
-                  try {
-                    await refreshAppointments();
-                  } finally {
-                    setRefreshing(false);
-                  }
-                }}
-                className={`${btnSecondary} px-3 shrink-0`}
-              >
-                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-              </button>
-            )}
+            <button
+              type="button"
+              aria-label="Refresh appointments"
+              onClick={async () => {
+                setRefreshing(true);
+                try {
+                  await refreshAppointments();
+                } finally {
+                  setRefreshing(false);
+                }
+              }}
+              className={`${btnSecondary} px-3 shrink-0`}
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
           </div>
         </div>
 
@@ -228,10 +262,17 @@ export const AppointmentsPage: React.FC = () => {
               </button>
             ))}
           </div>
-          <div className="text-xs text-slate-500 tabular-nums">
-            Showing <span className="font-semibold text-slate-700">{filtered.length}</span>{' '}
-            {filtered.length === 1 ? 'appointment' : 'appointments'} ·{' '}
-            {dateFilter ? formatShortDate(dateFilter) : 'All Dates (incl. upcoming)'}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 tabular-nums">
+            <span>
+              Showing <span className="font-semibold text-slate-700">{filtered.length}</span>{' '}
+              {filtered.length === 1 ? 'appointment' : 'appointments'} ·{' '}
+              {dateFilter ? formatShortDate(dateFilter) : 'All Dates (incl. upcoming)'}
+            </span>
+            {lastSyncedAt && (
+              <span className="font-mono text-[11px] text-teal-700">
+                Last synced: {formatPKTTime(lastSyncedAt)} PKT
+              </span>
+            )}
           </div>
         </div>
       </div>

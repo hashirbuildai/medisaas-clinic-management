@@ -135,8 +135,12 @@ export const PatientsPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Patients"
-        description={`${state.patients.length} registered patient records`}
+        title={state.currentUser?.role === 'doctor' ? 'My Patients' : 'Patients'}
+        description={
+          state.currentUser?.role === 'doctor'
+            ? `${state.patients.length} patients assigned to your consultations`
+            : `${state.patients.length} registered patient records`
+        }
         actions={
           <button type="button" onClick={openAdd} className={btnPrimary}>
             <UserPlus className="w-4 h-4" />

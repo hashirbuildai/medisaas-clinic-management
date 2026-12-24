@@ -51,6 +51,7 @@ export interface AuthUser {
   role: UserRole;
   doctorId?: string;
   clinicId?: string;
+  clinicSlug?: string;
   mustChangePassword?: boolean;
   guidanceSeen?: boolean;
 }
@@ -91,6 +92,11 @@ export interface SubscriptionRequest {
   hasScreenshot?: boolean;
   notes?: string;
   status: SubscriptionRequestStatus;
+  requestType?: 'new' | 'upgrade';
+  clinicId?: string;
+  fromPlan?: PlanTier | '';
+  toPlan?: PlanTier | '';
+  rejectReason?: string;
   reviewedBy?: string;
   reviewedAt?: string;
   createdClinicId?: string;
@@ -147,6 +153,10 @@ export interface ClientClinic {
   logoDataUrl?: string;
   customDomain?: string;
   websiteEnabled?: boolean;
+  hasApiKey?: boolean;
+  apiKeyPrefix?: string;
+  apiKeyCreatedAt?: string;
+  allowedOrigins?: string;
   guidanceVideoUrl?: string;
   superAdminUsername?: string;
   superAdminEmail?: string;
@@ -170,6 +180,7 @@ export interface ClinicSettings {
   address: string;
   city: string;
   plan: PlanTier;
+  expiresAt?: string;
   openTime: string;
   closeTime: string;
   workingDays: string[];
@@ -189,6 +200,11 @@ export interface ClinicSettings {
   services?: ClinicService[];
   websiteEnabled?: boolean;
   customDomain?: string;
+  hasApiKey?: boolean;
+  apiKeyPrefix?: string;
+  apiKeyCreatedAt?: string;
+  allowedOrigins?: string;
+  doctorCanEditFee?: boolean;
   guidanceVideoUrl?: string;
   guidanceVideoTitle?: string;
   guidanceVideoHasFile?: boolean;
@@ -258,6 +274,11 @@ export interface Doctor {
   available: boolean;
   showOnWebsite?: boolean;
   maxTokensPerDay: number;
+  hasLogin?: boolean;
+  loginUserId?: string;
+  loginUsername?: string;
+  loginEmail?: string;
+  loginActive?: boolean;
 }
 
 export interface Appointment {
@@ -313,6 +334,21 @@ export interface StaffMember {
   joinedDate: string;
   active: boolean;
   doctorId?: string;
+}
+
+export interface ClinicUser {
+  id: string;
+  name: string;
+  username?: string;
+  email: string;
+  role: UserRole;
+  doctorId?: string;
+  doctorName?: string;
+  doctorSpecialty?: string;
+  mustChangePassword?: boolean;
+  guidanceSeen?: boolean;
+  active: boolean;
+  createdAt?: string;
 }
 
 export interface ToastMessage {

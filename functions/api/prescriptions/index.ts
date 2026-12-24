@@ -16,13 +16,22 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
   const auth = await requireAuth(request, env);
   if ('response' in auth) return auth.response;
 
-  const { clinicId } = auth.session;
-  const { results } = await env.DB.prepare(
-    `SELECT id, patient_id, doctor_id, doctor_name, date, diagnosis, notes, items_json
-     FROM prescriptions WHERE clinic_id = ? ORDER BY date DESC, rowid DESC`
-  )
-    .bind(clinicId)
-    .all<RxRow>();
+  const { clinicId, role, doctorId } = auth.session;
+  const isDoctorScoped = role === 'doctor' && Boolean(doctorId);
+
+  const { results } = isDoctorScoped
+    ? await env.DB.prepare(
+        `SELECT id, patient_id, doctor_id, doctor_name, date, diagnosis, notes, items_json
+         FROM prescriptions WHERE clinic_id = ? AND doctor_id = ? ORDER BY date DESC, rowid DESC`
+      )
+        .bind(clinicId, doctorId)
+        .all<RxRow>()
+    : await env.DB.prepare(
+        `SELECT id, patient_id, doctor_id, doctor_name, date, diagnosis, notes, items_json
+         FROM prescriptions WHERE clinic_id = ? ORDER BY date DESC, rowid DESC`
+      )
+        .bind(clinicId)
+        .all<RxRow>();
 
   const prescriptions = results.map((r) => {
     let items: unknown[] = [];
@@ -55,7 +64,11 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
   if (!body) return errorJson('Invalid JSON payload.', 400);
 
   const patientId = cleanStr(body.patientId, 80);
-  const doctorId = cleanStr(body.doctorId, 80);
+  const requestedDoctorId = cleanStr(body.doctorId, 80);
+  const doctorId =
+    auth.session.role === 'doctor' && auth.session.doctorId
+      ? auth.session.doctorId
+      : requestedDoctorId;
   const diagnosis = cleanStr(body.diagnosis, 200);
   const notes = cleanStr(body.notes, 500);
   const date = cleanStr(body.date, 20) || todayISO();

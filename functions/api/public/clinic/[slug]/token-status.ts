@@ -7,6 +7,7 @@ import {
   publicJson,
   publicOptions,
   todayISO,
+  validatePublicApiAccess,
 } from '../../../_lib';
 import { PagesFunction } from '../../../_types';
 
@@ -33,13 +34,26 @@ export const onRequestGet: PagesFunction<{ slug: string }> = async ({ request, e
   }
 
   const clinic = await env.DB.prepare(
-    `SELECT id, name, slug, plan, status, website_enabled FROM clinics
+    `SELECT id, name, slug, plan, status, website_enabled, api_key_hash, allowed_origins FROM clinics
      WHERE lower(slug) = ? AND id != 'platform' AND status = 'active' LIMIT 1`
   )
     .bind(slug)
-    .first<{ id: string; name: string; slug: string; plan: string; status: string; website_enabled: number }>();
+    .first<{
+      id: string;
+      name: string;
+      slug: string;
+      plan: string;
+      status: string;
+      website_enabled: number;
+      api_key_hash: string | null;
+      allowed_origins: string | null;
+    }>();
 
   if (!clinic) return publicJson({ error: 'Clinic not found.' }, request, 404);
+
+  const access = await validatePublicApiAccess(request, env, clinic, `tok:${slug}`);
+  if (!access.ok) return access.response;
+
   if (!isProPlan(clinic.plan) || !Number(clinic.website_enabled ?? 1)) {
     return publicJson({ error: 'Live token status requires the Pro plan.', upgradeRequired: true }, request, 403);
   }

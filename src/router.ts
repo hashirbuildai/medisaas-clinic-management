@@ -4,7 +4,14 @@ export interface ParsedRoute {
   raw: string;
   path: string;
   param?: string;
+  clinicSlug?: string;
   query: Record<string, string>;
+}
+
+export function softwarePath(slug: string | undefined, subPath: string): string {
+  const cleanSub = subPath.startsWith('/') ? subPath : `/${subPath}`;
+  if (!slug) return cleanSub;
+  return `/software/${encodeURIComponent(slug.toLowerCase())}${cleanSub}`;
 }
 
 function parseHash(): ParsedRoute {
@@ -19,6 +26,24 @@ function parseHash(): ParsedRoute {
     params.forEach((value, key) => {
       query[key] = value;
     });
+  }
+
+  // Per-clinic software routes: #/software/:slug/...
+  if (pathOnly.startsWith('/software/')) {
+    const rest = pathOnly.slice('/software/'.length);
+    const parts = rest.split('/').filter(Boolean);
+    const clinicSlug = decodeURIComponent(parts[0] || '').toLowerCase();
+    const subParts = parts.slice(1);
+    const subPath = subParts.length > 0 ? `/${subParts.join('/')}` : '/dashboard';
+
+    if (subPath === '/login') {
+      return { raw: pathOnly, path: '/software/:slug/login', clinicSlug, query };
+    }
+    if (subPath.startsWith('/patient/')) {
+      const id = decodeURIComponent(subPath.slice('/patient/'.length));
+      return { raw: pathOnly, path: '/patient/:id', param: id, clinicSlug, query };
+    }
+    return { raw: pathOnly, path: subPath, clinicSlug, query };
   }
 
   if (pathOnly.startsWith('/patient/')) {

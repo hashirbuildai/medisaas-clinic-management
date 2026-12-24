@@ -131,8 +131,12 @@ export const BillingPage: React.FC = () => {
     <div className="space-y-6">
       <div className={receiptBill ? 'no-print space-y-6' : 'space-y-6'}>
         <PageHeader
-          title="Billing & Receipts"
-          description="Create itemized PKR bills, track pending balances, and print receipts."
+          title={state.currentUser?.role === 'doctor' ? 'My Income & Receipts' : 'Billing & Receipts'}
+          description={
+            state.currentUser?.role === 'doctor'
+              ? 'Receipts and payments linked strictly to your consultations.'
+              : 'Create itemized PKR bills, track pending balances, and print receipts.'
+          }
           actions={
             <button type="button" onClick={() => setCreateOpen(true)} className={btnPrimary}>
               <Plus className="w-4 h-4" />
@@ -144,13 +148,17 @@ export const BillingPage: React.FC = () => {
         {/* Summary Strip */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <div className="text-sm font-medium text-slate-500">Total Collected</div>
+            <div className="text-sm font-medium text-slate-500">
+              {state.currentUser?.role === 'doctor' ? 'My Total Collected' : 'Total Collected'}
+            </div>
             <div className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1.5">
               {formatPKR(summary.collected)}
             </div>
           </div>
           <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <div className="text-sm font-medium text-slate-500">Pending Payments</div>
+            <div className="text-sm font-medium text-slate-500">
+              {state.currentUser?.role === 'doctor' ? 'My Pending Payments' : 'Pending Payments'}
+            </div>
             <div className="text-2xl font-bold font-mono tabular-nums text-rose-700 mt-1.5">
               {formatPKR(summary.pending)}
             </div>

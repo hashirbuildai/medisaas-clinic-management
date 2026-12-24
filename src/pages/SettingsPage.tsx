@@ -14,6 +14,11 @@ import {
   Plus,
   ExternalLink,
   Image as ImageIcon,
+  KeyRound,
+  Copy,
+  RefreshCw,
+  CheckCircle2,
+  Code2,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { navigate } from '../router';
@@ -46,6 +51,9 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
     updateSettings,
     uploadPublicMedia,
     uploadGuidanceVideo,
+    generateClinicApiKey,
+    revokeClinicApiKey,
+    updateApiSettings,
     resetDemoData,
     showToast,
   } = useStore();
@@ -91,6 +99,12 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
   const [uploadingCover, setUploadingCover] = useState(false);
   const [uploadingGallery, setUploadingGallery] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [allowedOrigins, setAllowedOrigins] = useState(s.allowedOrigins || '');
+  const [doctorCanEditFee, setDoctorCanEditFee] = useState(s.doctorCanEditFee !== false);
+  const [newlyGeneratedKey, setNewlyGeneratedKey] = useState('');
+  const [keyWorking, setKeyWorking] = useState(false);
+  const [testingConn, setTestingConn] = useState(false);
+  const [connResult, setConnResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
@@ -130,6 +144,8 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
     setReceiptFooter(s.receiptFooter);
     setGuidanceVideoTitle(s.guidanceVideoTitle || 'Getting Started with MediSaaS');
     setGuidanceVideoUrl(s.guidanceVideoUrl || '');
+    setAllowedOrigins(s.allowedOrigins || '');
+    setDoctorCanEditFee(s.doctorCanEditFee !== false);
   }, [s]);
 
   const handleLogoUpload = async (file: File | undefined) => {
@@ -234,7 +250,85 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
       receiptFooter: receiptFooter.trim(),
       guidanceVideoTitle: guidanceVideoTitle.trim() || 'Getting Started with MediSaaS',
       guidanceVideoUrl: guidanceVideoUrl.trim(),
+      allowedOrigins: allowedOrigins.trim(),
+      doctorCanEditFee,
     });
+  };
+
+  const handleGenerateKey = async () => {
+    setKeyWorking(true);
+    const res = await generateClinicApiKey();
+    setKeyWorking(false);
+    if (!res.ok || !res.apiKey) {
+      showToast(res.error || 'Could not generate API key.', 'error');
+      return;
+    }
+    setNewlyGeneratedKey(res.apiKey);
+    showToast('New API key generated — copy it now, it will only be shown once.');
+  };
+
+  const handleRevokeKey = async () => {
+    setKeyWorking(true);
+    const res = await revokeClinicApiKey();
+    setKeyWorking(false);
+    if (!res.ok) {
+      showToast(res.error || 'Could not revoke API key.', 'error');
+      return;
+    }
+    setNewlyGeneratedKey('');
+    showToast('API key revoked');
+  };
+
+  const handleSaveApiConfig = async () => {
+    setKeyWorking(true);
+    const res = await updateApiSettings({
+      allowedOrigins: allowedOrigins.trim(),
+      doctorCanEditFee,
+    });
+    setKeyWorking(false);
+    if (!res.ok) {
+      showToast(res.error || 'Could not save API settings.', 'error');
+      return;
+    }
+    showToast('API & doctor permissions saved');
+  };
+
+  const handleTestConnection = async () => {
+    const activeSlug = slugifyClinicName(slug || clinicName || s.clinicName);
+    setTestingConn(true);
+    setConnResult(null);
+    try {
+      if (dataMode !== 'api') {
+        setConnResult({
+          ok: true,
+          msg: `Offline preview ready for #/clinic/${activeSlug}. Deploy to Cloudflare to test live API.`,
+        });
+      } else {
+        const headers: Record<string, string> = {};
+        if (newlyGeneratedKey) headers['X-Api-Key'] = newlyGeneratedKey;
+        const res = await fetch(`/api/public/clinic/${encodeURIComponent(activeSlug)}`, { headers });
+        const data = (await res.json().catch(() => ({}))) as { error?: string; clinic?: { name?: string }; doctors?: unknown[] };
+        if (res.ok) {
+          setConnResult({
+            ok: true,
+            msg: `Connected! Found "${data.clinic?.name || activeSlug}" with ${Array.isArray(data.doctors) ? data.doctors.length : 0} public doctor(s).`,
+          });
+        } else {
+          setConnResult({ ok: false, msg: data.error || `HTTP ${res.status} error.` });
+        }
+      }
+    } catch {
+      setConnResult({ ok: false, msg: 'Network error while testing public API endpoint.' });
+    } finally {
+      setTestingConn(false);
+    }
+  };
+
+  const copyText = (text: string, label = 'Copied') => {
+    navigator.clipboard?.writeText(text).then(
+      () => showToast(label),
+      () => showToast('Copy failed — please copy manually', 'error')
+    );
   };
 
   const handleVideoUpload = async (file: File | undefined) => {
@@ -1090,14 +1184,198 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
         </div>
       </form>
 
+      {/* External Website & API Connect */}
+      <section className="bg-white rounded-xl border border-slate-200 p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-lg bg-slate-900 text-teal-400 flex items-center justify-center shrink-0">
+              <KeyRound className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">External Custom Website &amp; API Connect</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Connect your own domain or the standalone <span className="font-mono">clinic-website/</span> template using a clinic API key.
+              </p>
+            </div>
+          </div>
+          <span
+            className={`text-xs font-semibold px-2.5 py-1 rounded-md border shrink-0 w-fit ${
+              s.hasApiKey
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-slate-100 text-slate-600 border-slate-200'
+            }`}
+          >
+            {s.hasApiKey ? `Key Active (${s.apiKeyPrefix || 'ms_...'}...)` : 'No API Key Yet'}
+          </span>
+        </div>
+
+        {/* One-time generated API key display */}
+        {newlyGeneratedKey && (
+          <div className="rounded-xl bg-amber-50 border-2 border-amber-300 p-4 space-y-2">
+            <div className="text-xs font-bold text-amber-900 uppercase tracking-wide">
+              Copy your API key now — shown only once
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <code className="flex-1 px-3 py-2 rounded-lg bg-white border border-amber-200 font-mono text-xs text-slate-900 break-all">
+                {newlyGeneratedKey}
+              </code>
+              <button
+                type="button"
+                onClick={() => copyText(newlyGeneratedKey, 'API key copied')}
+                className={btnPrimary}
+              >
+                <Copy className="w-4 h-4" />
+                Copy Key
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={keyWorking}
+            onClick={() => void handleGenerateKey()}
+            className={btnPrimary}
+          >
+            <KeyRound className="w-4 h-4" />
+            {s.hasApiKey ? 'Regenerate API Key' : 'Generate API Key'}
+          </button>
+          {s.hasApiKey && (
+            <button
+              type="button"
+              disabled={keyWorking}
+              onClick={() => void handleRevokeKey()}
+              className={btnDanger}
+            >
+              <Trash2 className="w-4 h-4" />
+              Revoke Key
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={testingConn}
+            onClick={() => void handleTestConnection()}
+            className={btnSecondary}
+          >
+            <RefreshCw className={`w-4 h-4 ${testingConn ? 'animate-spin' : ''}`} />
+            Test Connection
+          </button>
+        </div>
+
+        {connResult && (
+          <div
+            className={`px-3.5 py-2.5 rounded-lg text-sm flex items-center gap-2 border ${
+              connResult.ok
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-rose-50 border-rose-200 text-rose-700'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{connResult.msg}</span>
+          </div>
+        )}
+
+        <div className="grid sm:grid-cols-2 gap-4">
+          <FormField label="Allowed Origins (CORS domains, comma-separated)">
+            <input
+              type="text"
+              value={allowedOrigins}
+              onChange={(e) => setAllowedOrigins(e.target.value)}
+              placeholder="https://myclinic.pk, https://www.myclinic.pk"
+              className={`${inputClass} font-mono text-xs`}
+            />
+          </FormField>
+          <FormField label="Clinic Software Login Link">
+            <div className="flex gap-2">
+              <input
+                type="text"
+                readOnly
+                value={`#/software/${slugifyClinicName(slug || clinicName)}/login`}
+                className={`${inputClass} font-mono text-xs bg-slate-50`}
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  copyText(
+                    `${window.location.origin}/#/software/${slugifyClinicName(slug || clinicName)}/login`,
+                    'Software login link copied'
+                  )
+                }
+                className={`${btnSecondary} px-3 shrink-0`}
+                aria-label="Copy software login link"
+              >
+                <Copy className="w-4 h-4" />
+              </button>
+            </div>
+          </FormField>
+        </div>
+
+        <label className="flex items-start gap-2.5 text-sm text-slate-700 cursor-pointer bg-slate-50 border border-slate-200 rounded-lg p-3.5">
+          <input
+            type="checkbox"
+            checked={doctorCanEditFee}
+            onChange={(e) => setDoctorCanEditFee(e.target.checked)}
+            className="w-4 h-4 accent-teal-700 mt-0.5"
+          />
+          <span>
+            <strong className="text-slate-900">Allow doctors to edit their own consultation fee</strong>
+            <span className="block text-xs text-slate-500">
+              When unchecked, only Super Admin / Clinic Admin can change doctor fees.
+            </span>
+          </span>
+        </label>
+
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={keyWorking}
+            onClick={() => void handleSaveApiConfig()}
+            className={btnSecondary}
+          >
+            <Save className="w-4 h-4" />
+            Save API &amp; Doctor Settings
+          </button>
+        </div>
+
+        {/* Fetch Snippet */}
+        <div className="rounded-xl bg-slate-900 text-slate-100 p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-300">
+              <Code2 className="w-4 h-4" />
+              Quick Integration Snippet (fetch)
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                copyText(
+                  `const res = await fetch('${window.location.origin}/api/public/clinic/${slugifyClinicName(slug || clinicName)}', {\n  headers: { 'X-Api-Key': '${newlyGeneratedKey || 'YOUR_CLINIC_API_KEY'}' }\n});\nconst clinicData = await res.json();`,
+                  'Code snippet copied'
+                )
+              }
+              className="text-xs font-semibold text-teal-300 hover:text-white cursor-pointer"
+            >
+              Copy snippet
+            </button>
+          </div>
+          <pre className="text-[11px] font-mono overflow-x-auto leading-relaxed text-slate-200">{`const res = await fetch('${typeof window !== 'undefined' ? window.location.origin : ''}/api/public/clinic/${slugifyClinicName(slug || clinicName)}', {
+  headers: { 'X-Api-Key': '${newlyGeneratedKey || 'YOUR_CLINIC_API_KEY'}' }
+});
+const clinicData = await res.json();`}</pre>
+          <p className="text-[11px] text-slate-400">
+            Standalone React template included in <span className="font-mono text-slate-200">clinic-website/</span> — set <span className="font-mono text-slate-200">VITE_CLINIC_SLUG</span>, <span className="font-mono text-slate-200">VITE_API_BASE</span>, and optional <span className="font-mono text-slate-200">VITE_API_KEY</span>.
+          </p>
+        </div>
+      </section>
+
       {/* User & Role Management Link */}
       <section className="bg-white rounded-xl border border-slate-200 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
           <Users className="w-5 h-5 text-teal-700 mt-0.5 shrink-0" />
           <div>
-            <h2 className="text-base font-bold text-slate-900">User & Role Management</h2>
+            <h2 className="text-base font-bold text-slate-900">Admins &amp; Users</h2>
             <p className="text-sm text-slate-500 mt-0.5">
-              Add doctors, receptionists, or nurses, toggle active status, and review access permissions.
+              Manage Clinic Admins, Doctors with ERP login, and Receptionists in separate tabs.
             </p>
           </div>
         </div>
@@ -1106,7 +1384,7 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
           onClick={() => navigate('/staff')}
           className={`${btnSecondary} w-full sm:w-auto`}
         >
-          Manage Staff
+          Manage Users
           <ArrowRight className="w-4 h-4" />
         </button>
       </section>

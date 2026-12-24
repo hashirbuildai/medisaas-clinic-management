@@ -10,10 +10,11 @@ import {
   Wallet,
   Clock,
   Sparkles,
+  RefreshCw,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { navigate } from '../router';
-import { formatDayLabel, formatPKR, offsetDateISO, todayISO } from '../utils';
+import { formatDayLabel, formatPKR, formatPKTTime, offsetDateISO, todayISO } from '../utils';
 import {
   AppointmentStatusBadge,
   Avatar,
@@ -24,8 +25,17 @@ import {
 } from '../components/UI';
 
 export const DashboardPage: React.FC = () => {
-  const { state, dataMode, callNextToken, updateAppointmentStatus, resetDemoData } = useStore();
+  const {
+    state,
+    dataMode,
+    lastSyncedAt,
+    refreshAppointments,
+    callNextToken,
+    updateAppointmentStatus,
+    resetDemoData,
+  } = useStore();
   const [dismissEmptyBanner, setDismissEmptyBanner] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const isEmptyClinic = state.patients.length === 0 && state.doctors.length === 0;
   const isDemo = dataMode !== 'api';
   const today = todayISO();
@@ -109,7 +119,7 @@ export const DashboardPage: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title={isDoctor && activeDoctor ? `${activeDoctor.name}'s Queue` : 'Clinic Overview'}
-        description={`${state.settings.clinicName} · ${state.settings.city} · Demo data`}
+        description={`${state.settings.clinicName} · ${state.settings.city}${isDemo ? ' · Demo data' : ''}`}
         actions={
           <>
             <button
@@ -201,13 +211,35 @@ export const DashboardPage: React.FC = () => {
                 : 'Synced with your multi-tenant Cloudflare D1 clinic database.'}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => callNextToken(isDoctor ? user?.doctorId : undefined)}
-          className="text-xs font-semibold text-teal-700 hover:text-teal-800 hover:underline whitespace-nowrap cursor-pointer min-h-[36px]"
-        >
-          Call next token now
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          {lastSyncedAt && (
+            <span className="font-mono text-[11px] text-teal-700 tabular-nums">
+              Last synced: {formatPKTTime(lastSyncedAt)} PKT
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={async () => {
+              setRefreshing(true);
+              try {
+                await refreshAppointments();
+              } finally {
+                setRefreshing(false);
+              }
+            }}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            Sync
+          </button>
+          <button
+            type="button"
+            onClick={() => callNextToken(isDoctor ? user?.doctorId : undefined)}
+            className="text-xs font-semibold text-teal-700 hover:text-teal-800 hover:underline whitespace-nowrap cursor-pointer min-h-[36px]"
+          >
+            Call next token now
+          </button>
+        </div>
       </div>
 
       {/* KPI Row */}
@@ -241,7 +273,7 @@ export const DashboardPage: React.FC = () => {
 
         <div className="bg-white rounded-xl border border-slate-200 p-5">
           <div className="flex items-center justify-between text-slate-500 text-sm font-medium">
-            <span>Today's Income</span>
+            <span>{isDoctor ? 'My Income Today' : "Today's Income"}</span>
             <Wallet className="w-4 h-4 text-emerald-700" />
           </div>
           <div className="mt-3 text-2xl xl:text-3xl font-bold font-mono tabular-nums text-slate-900">
@@ -254,7 +286,7 @@ export const DashboardPage: React.FC = () => {
 
         <div className="bg-white rounded-xl border border-slate-200 p-5">
           <div className="flex items-center justify-between text-slate-500 text-sm font-medium">
-            <span>Pending Payments</span>
+            <span>{isDoctor ? 'My Pending Payments' : 'Pending Payments'}</span>
             <Clock className="w-4 h-4 text-amber-700" />
           </div>
           <div className="mt-3 text-2xl xl:text-3xl font-bold font-mono tabular-nums text-slate-900">
@@ -367,7 +399,9 @@ export const DashboardPage: React.FC = () => {
         <section className="xl:col-span-5 bg-white rounded-xl border border-slate-200 p-5 flex flex-col">
           <div className="flex items-start justify-between gap-2 mb-6">
             <div>
-              <h2 className="text-base font-bold text-slate-900">Weekly Income</h2>
+              <h2 className="text-base font-bold text-slate-900">
+                {isDoctor ? 'My Weekly Income' : 'Weekly Income'}
+              </h2>
               <p className="text-xs text-slate-500 mt-0.5">Last 7 days collected payments</p>
             </div>
             <div className="text-right">

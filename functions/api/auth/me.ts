@@ -6,6 +6,14 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
   if ('response' in auth) return auth.response;
 
   const { session } = auth;
+  let clinicSlug = session.clinicSlug || '';
+  if (!clinicSlug && session.clinicId && session.role !== 'platform_admin') {
+    const c = await env.DB.prepare('SELECT slug FROM clinics WHERE id = ? LIMIT 1')
+      .bind(session.clinicId)
+      .first<{ slug: string | null }>();
+    clinicSlug = c?.slug || '';
+  }
+
   return json({
     user: {
       id: session.userId,
@@ -14,9 +22,11 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
       email: session.email,
       role: session.role,
       doctorId: session.doctorId || undefined,
+      clinicSlug: clinicSlug || undefined,
       mustChangePassword: Boolean(session.mustChangePassword),
       guidanceSeen: Boolean(session.guidanceSeen),
     },
     clinicId: session.clinicId,
+    clinicSlug,
   });
 };

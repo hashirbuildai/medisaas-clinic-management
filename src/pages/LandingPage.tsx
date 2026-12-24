@@ -157,13 +157,6 @@ export const LandingPage: React.FC = () => {
                 <Globe className="w-4 h-4 text-teal-300" />
                 Live AI Clinic Website Demo
               </button>
-              <button
-                type="button"
-                onClick={() => navigate('/login')}
-                className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-lg text-slate-200 hover:text-white font-semibold text-sm transition-colors cursor-pointer min-h-[50px]"
-              >
-                Software Demo →
-              </button>
             </div>
             <div className="grid grid-cols-3 gap-4 sm:gap-8 pt-6 border-t border-white/10 max-w-lg text-sm">
               <div>

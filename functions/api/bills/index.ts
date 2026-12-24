@@ -35,21 +35,40 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
   const auth = await requireAuth(request, env);
   if ('response' in auth) return auth.response;
 
-  const { clinicId } = auth.session;
-  const { results: billRows } = await env.DB.prepare(
-    `SELECT id, receipt_no, patient_id, patient_name, doctor_id, doctor_name, date,
-            discount, tax_percent, tax_amount, total_amount, paid_amount, status, payment_method, notes
-     FROM bills WHERE clinic_id = ? ORDER BY date DESC, rowid DESC`
-  )
-    .bind(clinicId)
-    .all<BillRow>();
+  const { clinicId, role, doctorId } = auth.session;
+  const isDoctorScoped = role === 'doctor' && Boolean(doctorId);
 
-  const { results: itemRows } = await env.DB.prepare(
-    `SELECT id, bill_id, category, description, qty, unit_price
-     FROM bill_items WHERE clinic_id = ?`
-  )
-    .bind(clinicId)
-    .all<BillItemRow>();
+  const { results: billRows } = isDoctorScoped
+    ? await env.DB.prepare(
+        `SELECT id, receipt_no, patient_id, patient_name, doctor_id, doctor_name, date,
+                discount, tax_percent, tax_amount, total_amount, paid_amount, status, payment_method, notes
+         FROM bills WHERE clinic_id = ? AND doctor_id = ? ORDER BY date DESC, rowid DESC`
+      )
+        .bind(clinicId, doctorId)
+        .all<BillRow>()
+    : await env.DB.prepare(
+        `SELECT id, receipt_no, patient_id, patient_name, doctor_id, doctor_name, date,
+                discount, tax_percent, tax_amount, total_amount, paid_amount, status, payment_method, notes
+         FROM bills WHERE clinic_id = ? ORDER BY date DESC, rowid DESC`
+      )
+        .bind(clinicId)
+        .all<BillRow>();
+
+  const { results: itemRows } = isDoctorScoped
+    ? await env.DB.prepare(
+        `SELECT bi.id, bi.bill_id, bi.category, bi.description, bi.qty, bi.unit_price
+         FROM bill_items bi
+         JOIN bills b ON b.id = bi.bill_id AND b.clinic_id = bi.clinic_id
+         WHERE bi.clinic_id = ? AND b.doctor_id = ?`
+      )
+        .bind(clinicId, doctorId)
+        .all<BillItemRow>()
+    : await env.DB.prepare(
+        `SELECT id, bill_id, category, description, qty, unit_price
+         FROM bill_items WHERE clinic_id = ?`
+      )
+        .bind(clinicId)
+        .all<BillItemRow>();
 
   const itemsByBill = new Map<string, BillItemRow[]>();
   for (const row of itemRows) {
@@ -94,7 +113,11 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
   if (!body) return errorJson('Invalid JSON payload.', 400);
 
   const patientId = cleanStr(body.patientId, 80);
-  const doctorId = cleanStr(body.doctorId, 80);
+  const requestedDoctorId = cleanStr(body.doctorId, 80);
+  const doctorId =
+    auth.session.role === 'doctor' && auth.session.doctorId
+      ? auth.session.doctorId
+      : requestedDoctorId;
   const date = cleanStr(body.date, 20) || todayISO();
   const discount = Math.max(0, Number(body.discount) || 0);
   const taxPercent = Math.max(0, Math.min(50, Number(body.taxPercent) || 0));

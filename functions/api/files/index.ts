@@ -26,9 +26,44 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
   const auth = await requireAuth(request, env);
   if ('response' in auth) return auth.response;
 
-  const { clinicId } = auth.session;
+  const { clinicId, role, doctorId } = auth.session;
+  const isDoctorScoped = role === 'doctor' && Boolean(doctorId);
   const url = new URL(request.url);
   const patientId = cleanStr(url.searchParams.get('patient_id'), 80);
+
+  if (isDoctorScoped) {
+    if (patientId) {
+      const { results } = await env.DB.prepare(
+        `SELECT f.id, f.patient_id AS patientId, f.category, f.title, f.file_name AS fileName,
+                f.content_type AS contentType, f.size, f.uploaded_by AS uploadedBy, f.created_at AS createdAt
+         FROM files f
+         WHERE f.clinic_id = ? AND f.patient_id = ?
+           AND (
+             EXISTS (SELECT 1 FROM appointments a WHERE a.clinic_id = f.clinic_id AND a.patient_id = f.patient_id AND a.doctor_id = ?)
+             OR EXISTS (SELECT 1 FROM prescriptions rx WHERE rx.clinic_id = f.clinic_id AND rx.patient_id = f.patient_id AND rx.doctor_id = ?)
+           )
+         ORDER BY f.created_at DESC, f.rowid DESC`
+      )
+        .bind(clinicId, patientId, doctorId, doctorId)
+        .all();
+      return json({ files: results });
+    }
+
+    const { results } = await env.DB.prepare(
+      `SELECT f.id, f.patient_id AS patientId, f.category, f.title, f.file_name AS fileName,
+              f.content_type AS contentType, f.size, f.uploaded_by AS uploadedBy, f.created_at AS createdAt
+       FROM files f
+       WHERE f.clinic_id = ?
+         AND (
+           EXISTS (SELECT 1 FROM appointments a WHERE a.clinic_id = f.clinic_id AND a.patient_id = f.patient_id AND a.doctor_id = ?)
+           OR EXISTS (SELECT 1 FROM prescriptions rx WHERE rx.clinic_id = f.clinic_id AND rx.patient_id = f.patient_id AND rx.doctor_id = ?)
+         )
+       ORDER BY f.created_at DESC, f.rowid DESC`
+    )
+      .bind(clinicId, doctorId, doctorId)
+      .all();
+    return json({ files: results });
+  }
 
   if (patientId) {
     const { results } = await env.DB.prepare(

@@ -17,10 +17,11 @@ When the `/api` backend is not reachable (for example, during local static previ
 | **Doctor** | `doctor@medisaas.demo` | `demo123` | Personal queue focus, patients, prescriptions, vitals, reports |
 | **Receptionist** | `reception@medisaas.demo` | `demo123` | Dashboard, patients, appointments, doctors, billing |
 
-### Two-Section Routes (+ Public Clinic Websites)
-- **Sales Website (Public)**: `#/` (landing page), `#/pricing` (editable monthly PKR plans: **Starter Rs 2,999/mo**, **Growth Rs 6,999/mo**, **Pro Rs 15,000/mo**), `#/checkout` (manual Bank / JazzCash / EasyPaisa + screenshot upload), `#/platform-admin` (orders, clinics, provisioning & **Plans & Pricing** editor).
-- **Public Clinic Website (Pro Plan only)**: `#/clinic/:slug` (demo: `#/clinic/shifa-care`) with services, doctors, gallery, timings, map, FAQ, reviews, **AI Booking Assistant** chat widget, and live token status at `#/clinic/:slug/token`. Non-Pro clinics show an upgrade notice instead of booking.
-- **Clinic Software**: `#/login`, `#/change-credentials`, `#/guidance`, `#/dashboard`, `#/patients`, `#/patient/:id`, `#/appointments`, `#/doctors`, `#/billing`, `#/staff`, `#/reports`, `#/settings`.
+### Two-Section Routes (+ Public Clinic Websites & Per-Clinic Software Links)
+- **Sales Website (Public — no clinic login button)**: `#/` (landing page), `#/pricing` (monthly PKR plans: **Starter Rs 2,999/mo**, **Growth Rs 6,999/mo**, **Pro Rs 15,000/mo**), `#/checkout` (manual Bank / JazzCash / EasyPaisa + screenshot upload), `#/platform-admin` (small footer link for orders, upgrades, clinics, API key revocation & **Plans & Pricing** editor).
+- **Public Clinic Website (Pro Plan only, smooth single-page nav)**: `#/clinic/:slug` (demo: `#/clinic/shifa-care`) with services, doctors, timings, location map, inline **Check Token** lookup (`#token-status`), gallery, FAQ, reviews, and **AI Booking Assistant** chat widget. Deep link `#/clinic/:slug/token` also works.
+- **Per-Clinic Software Portal**: `#/software/:slug/login` (demo: `#/software/shifa-care/login`) branded with each clinic's logo, name, city, and color. Generic `#/login` redirects back to the sales site with a hint.
+- **Inside Clinic Software**: `#/change-credentials`, `#/guidance`, `#/dashboard` (auto-syncs every 15s + PKT timestamp), `#/patients`, `#/patient/:id`, `#/appointments` (auto-syncs every 15s + Today/All counts + Website/AI badge), `#/doctors` (ERP login toggle + Doctor self-profile edit), `#/billing`, `#/staff` (**Admins & Users** with Admins / Doctors / Receptionists tabs), `#/reports`, `#/your-plan` (Super Admin upgrade/downgrade & renewal), `#/settings` (incl. **External Custom Website & API Connect**).
 
 ---
 
@@ -134,20 +135,24 @@ All endpoints enforce `httpOnly` cookie session auth (stored in KV), parameteriz
 - `GET / POST /api/bills` & `PATCH / DELETE /api/bills/:id` (with clinic tax % calculation)
 - `GET / POST /api/staff` & `PATCH / DELETE /api/staff/:id` (`super_admin` / `admin`; supports optional login credentials)
 - `GET / PUT /api/settings` (PUT is `super_admin` / `admin`; supports logo, primary color, and guidance video URL/title)
-- `GET /api/files?patient_id=` — List patient document metadata for the active clinic
+- `GET /api/plan` & `POST /api/plan` — Super Admin current plan/expiry/website status & submit monthly upgrade/downgrade request with payment screenshot
+- `POST / PATCH / DELETE /api/settings/api-key` — Generate/regenerate (SHA-256 hashed, shown once), configure `allowed_origins` & `doctorCanEditFee`, or revoke clinic API key
+- `GET /api/public/software/:slug` — Public non-PII clinic branding for `#/software/:slug/login`
+- `GET / POST /api/users` & `PATCH / DELETE /api/users/:id` — Clinic **Admins & Users** management (every new user & password reset forces `must_change_password = 1`)
+- `GET /api/files?patient_id=` — List patient document metadata for the active clinic (strictly doctor-scoped for doctor role)
 - `POST /api/files` — Multipart upload (PDF/JPG/PNG/WebP, max 10 MB) to KV `FILES_KV` (or optional R2 `FILES`) + D1 metadata insert
 - `GET /api/files/:id/download` — Stream private document from KV `FILES_KV` (or optional R2 `FILES`, `?inline=1` for preview) with `X-Content-Type-Options: nosniff`
 - `DELETE /api/files/:id` — Delete document from KV `FILES_KV` / R2 `FILES` + D1 (`super_admin`, `admin`, `doctor`)
-- `GET /api/reports/summary` (`super_admin`, `admin`, `doctor`)
+- `GET /api/reports/summary` (`super_admin`, `admin`, `doctor` — strictly doctor-scoped for doctor role)
 
-### Public Clinic Website & AI Booking APIs (CORS enabled, rate-limited, no auth)
+### Public Clinic Website & AI Booking APIs (CORS enabled, optional `X-Api-Key` + `allowed_origins`, rate-limited)
 
 - `GET /api/public/clinic/:slug` — Public clinic profile, services, doctors, gallery, FAQs, reviews (Pro-gated; zero PII)
 - `GET /api/public/clinic/:slug/slots?doctor_id=&date=` — Open 30-min appointment slots per doctor & date
-- `POST /api/public/clinic/:slug/book` — Consent-gated online booking; creates/matches patient by phone, auto-assigns token number, sets `source='website_ai'`
+- `POST /api/public/clinic/:slug/book` — Consent-gated online booking; creates/matches patient by phone, auto-assigns token number (`Asia/Karachi`), sets `source='website_ai'`
 - `GET /api/public/clinic/:slug/token-status?phone=&token=` — Strict phone + token lookup returning only status + numeric `patientsAhead` count
 - `POST /api/settings/media` & `GET /api/public/media/:clinicId/:name` — Upload/serve public clinic cover, gallery, and doctor portrait images (JPG/PNG/WebP ≤5 MB)
 
 ## Standalone Clinic Website Template (`clinic-website/`)
 
-A ready-to-deploy Cloudflare Pages project is included under `clinic-website/` so any Pro clinic can host its public website on its own custom domain while syncing live with `https://medisaas-clinic.pages.dev`. See `clinic-website/README.md` for environment variables and custom domain DNS setup.
+A ready-to-deploy Cloudflare Pages project is included under `clinic-website/` so any Pro clinic can host its public website on its own custom domain with smooth same-page navigation while syncing live with `https://medisaas-clinic.pages.dev`. Set `VITE_CLINIC_SLUG`, `VITE_API_BASE_URL`, and optional `VITE_API_KEY` (passed as `X-Api-Key`). See `clinic-website/README.md` for custom domain DNS setup.

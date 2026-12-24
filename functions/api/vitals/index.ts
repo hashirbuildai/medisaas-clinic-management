@@ -5,13 +5,28 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
   const auth = await requireAuth(request, env);
   if ('response' in auth) return auth.response;
 
-  const { clinicId } = auth.session;
-  const { results } = await env.DB.prepare(
-    `SELECT id, patient_id AS patientId, date, bp, pulse, temperature, weight, spo2, recorded_by AS recordedBy
-     FROM vitals WHERE clinic_id = ? ORDER BY date DESC, rowid DESC`
-  )
-    .bind(clinicId)
-    .all();
+  const { clinicId, role, doctorId } = auth.session;
+  const isDoctorScoped = role === 'doctor' && Boolean(doctorId);
+
+  const { results } = isDoctorScoped
+    ? await env.DB.prepare(
+        `SELECT v.id, v.patient_id AS patientId, v.date, v.bp, v.pulse, v.temperature, v.weight, v.spo2, v.recorded_by AS recordedBy
+         FROM vitals v
+         WHERE v.clinic_id = ?
+           AND (
+             EXISTS (SELECT 1 FROM appointments a WHERE a.clinic_id = v.clinic_id AND a.patient_id = v.patient_id AND a.doctor_id = ?)
+             OR EXISTS (SELECT 1 FROM prescriptions rx WHERE rx.clinic_id = v.clinic_id AND rx.patient_id = v.patient_id AND rx.doctor_id = ?)
+           )
+         ORDER BY v.date DESC, v.rowid DESC`
+      )
+        .bind(clinicId, doctorId, doctorId)
+        .all()
+    : await env.DB.prepare(
+        `SELECT id, patient_id AS patientId, date, bp, pulse, temperature, weight, spo2, recorded_by AS recordedBy
+         FROM vitals WHERE clinic_id = ? ORDER BY date DESC, rowid DESC`
+      )
+        .bind(clinicId)
+        .all();
 
   return json({ vitals: results });
 };

@@ -26,6 +26,7 @@ import {
   ClientClinic,
   ClinicStatus,
   PlanConfig,
+  ClinicUser,
 } from './types';
 import { createSeedData } from './seed';
 import {
@@ -162,15 +163,47 @@ export interface PublicDemoBookingResult {
   };
 }
 
+export interface SubmitPlanUpgradeInput {
+  toPlan: PlanTier;
+  paymentMethod: ManualPaymentMethod;
+  transactionId: string;
+  notes?: string;
+  screenshotFile?: File | null;
+}
+
+export interface CreateClinicUserInput {
+  name: string;
+  email: string;
+  username?: string;
+  phone?: string;
+  role: UserRole;
+  tempPassword: string;
+  doctorId?: string;
+}
+
+export interface AddDoctorWithLoginInput extends Omit<Doctor, 'id'> {
+  enableLogin?: boolean;
+  loginEmail?: string;
+  loginUsername?: string;
+  tempPassword?: string;
+}
+
 interface StoreContextValue {
   state: ClinicDataState;
   dataMode: DataMode;
+  lastSyncedAt: Date | null;
+  clinicUsers: ClinicUser[];
+  clinicPlanRequests: SubscriptionRequest[];
   toasts: ToastMessage[];
   showToast: (message: string, type?: ToastMessage['type']) => void;
   dismissToast: (id: string) => void;
   // Auth
-  login: (identifier: string, password: string) => Promise<{ ok: boolean; user?: AuthUser; error?: string }>;
-  demoLogin: (key: DemoLoginKey) => AuthUser | null;
+  login: (
+    identifier: string,
+    password: string,
+    clinicSlug?: string
+  ) => Promise<{ ok: boolean; user?: AuthUser; error?: string }>;
+  demoLogin: (key: DemoLoginKey, clinicSlug?: string) => AuthUser | null;
   signup: (input: SignupInput) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
   changeCredentials: (input: {
@@ -198,8 +231,19 @@ interface StoreContextValue {
   updateAppointmentStatus: (id: string, status: AppointmentStatus) => void;
   callNextToken: (doctorId?: string, date?: string) => Appointment | null;
   // Doctors
-  addDoctor: (doc: Omit<Doctor, 'id'>) => void;
+  addDoctor: (doc: AddDoctorWithLoginInput) => Promise<{ ok: boolean; error?: string }>;
   updateDoctor: (id: string, updates: Partial<Omit<Doctor, 'id'>>) => Promise<{ ok: boolean; error?: string }>;
+  manageDoctorLogin: (
+    doctorId: string,
+    payload: {
+      enableLogin?: boolean;
+      loginEmail?: string;
+      loginUsername?: string;
+      tempPassword?: string;
+      loginActive?: boolean;
+      resetLoginPassword?: string;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
   toggleDoctorAvailability: (id: string) => void;
   // Billing
   createBill: (input: {
@@ -214,11 +258,32 @@ interface StoreContextValue {
     notes?: string;
   }) => Bill | null;
   markBillPaid: (id: string, method?: PaymentMethod) => void;
-  // Staff
+  // Staff & Users
   addStaff: (
     member: Omit<StaffMember, 'id'> & { password?: string }
   ) => Promise<{ ok: boolean; error?: string }>;
   toggleStaffActive: (id: string) => void;
+  loadClinicUsers: () => Promise<void>;
+  createClinicUser: (input: CreateClinicUserInput) => Promise<{ ok: boolean; error?: string }>;
+  updateClinicUser: (
+    userId: string,
+    updates: { active?: boolean; role?: UserRole; name?: string }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  resetClinicUserPassword: (userId: string, tempPassword: string) => Promise<{ ok: boolean; error?: string }>;
+  deleteClinicUser: (userId: string) => Promise<{ ok: boolean; error?: string }>;
+  // Clinic Plan Upgrades
+  loadMyPlan: () => Promise<void>;
+  submitPlanUpgradeRequest: (
+    input: SubmitPlanUpgradeInput
+  ) => Promise<{ ok: boolean; request?: SubscriptionRequest; error?: string }>;
+  // External Website & API Key
+  generateClinicApiKey: () => Promise<{ ok: boolean; apiKey?: string; prefix?: string; error?: string }>;
+  revokeClinicApiKey: () => Promise<{ ok: boolean; error?: string }>;
+  updateApiSettings: (input: {
+    allowedOrigins?: string;
+    doctorCanEditFee?: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  revokePlatformClinicApiKey: (clinicId: string) => Promise<{ ok: boolean; error?: string }>;
   // Files
   uploadPatientFile: (input: {
     patientId: string;
@@ -244,8 +309,8 @@ interface StoreContextValue {
   approveSubscriptionRequest: (
     reqId: string,
     input: ProvisionClinicInput
-  ) => Promise<{ ok: boolean; credentials?: IssuedCredentials; error?: string }>;
-  rejectSubscriptionRequest: (reqId: string) => Promise<void>;
+  ) => Promise<{ ok: boolean; upgraded?: boolean; credentials?: IssuedCredentials; error?: string }>;
+  rejectSubscriptionRequest: (reqId: string, reason?: string) => Promise<void>;
   createClientClinic: (
     input: ProvisionClinicInput
   ) => Promise<{ ok: boolean; credentials?: IssuedCredentials; error?: string }>;
@@ -383,6 +448,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [state, setState] = useState<ClinicDataState>(loadInitialState);
   const [dataMode, setDataMode] = useState<DataMode>('demo');
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(new Date());
+  const [clinicUsers, setClinicUsers] = useState<ClinicUser[]>([]);
+  const [clinicPlanRequests, setClinicPlanRequests] = useState<SubscriptionRequest[]>([]);
 
   useEffect(() => {
     if (dataMode === 'demo') {
@@ -511,12 +579,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [hydrateFromApi]);
 
   const login = useCallback(
-    async (identifier: string, password: string) => {
+    async (identifier: string, password: string, clinicSlug?: string) => {
       const cleanId = identifier.trim().toLowerCase();
+      const cleanSlug = (clinicSlug || '').trim().toLowerCase();
 
-      const apiRes = await apiRequest<{ user: AuthUser }>('/api/auth/login', {
+      const apiRes = await apiRequest<{ user: AuthUser; clinicSlug?: string }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: cleanId, username: cleanId, password }),
+        body: JSON.stringify({
+          email: cleanId,
+          username: cleanId,
+          password,
+          ...(cleanSlug ? { clinicSlug: cleanSlug } : {}),
+        }),
       });
 
       if (apiRes.available) {
@@ -524,8 +598,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (!apiRes.ok || !apiRes.data?.user) {
           return { ok: false, error: apiRes.error || 'Invalid email/username or password.' };
         }
-        const user: AuthUser = { ...apiRes.data.user, role: normalizeRole(apiRes.data.user.role) };
+        const user: AuthUser = {
+          ...apiRes.data.user,
+          role: normalizeRole(apiRes.data.user.role),
+          clinicSlug: apiRes.data.user.clinicSlug || apiRes.data.clinicSlug || cleanSlug || undefined,
+        };
         await hydrateFromApi(user);
+        setLastSyncedAt(new Date());
         showToast(`Welcome back, ${user.name}`);
         return { ok: true, user };
       }
@@ -539,16 +618,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           acc.password === password
       );
       if (!found) {
-        return { ok: false, error: 'Invalid email/username or password. Try a demo account below.' };
+        return { ok: false, error: 'Invalid email/username or password.' };
       }
-      // Enforce hold / banned / removed status for non-platform clinics in demo mode
+      // Enforce hold / banned / removed & clinicSlug match for non-platform clinics in demo mode
+      let matchedClinic: ClientClinic | undefined;
       if (found.role !== 'platform_admin' && found.clinicId) {
-        const clinic = state.clientClinics.find((c) => c.id === found.clinicId);
-        const blockMsg = getClinicAccessBlockMessage(clinic?.status);
+        matchedClinic = state.clientClinics.find((c) => c.id === found.clinicId);
+        const blockMsg = getClinicAccessBlockMessage(matchedClinic?.status);
         if (blockMsg) {
           return {
             ok: false,
             error: blockMsg,
+          };
+        }
+        if (cleanSlug && matchedClinic?.slug && matchedClinic.slug.toLowerCase() !== cleanSlug) {
+          return {
+            ok: false,
+            error: 'These credentials belong to a different clinic. Please use your own clinic software link.',
           };
         }
       }
@@ -560,10 +646,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         role: normalizeRole(found.role),
         doctorId: found.doctorId,
         clinicId: found.clinicId,
+        clinicSlug: matchedClinic?.slug || cleanSlug || 'shifa-care',
         mustChangePassword: Boolean(found.mustChangePassword),
         guidanceSeen: Boolean(found.guidanceSeen),
       };
-      const matchedClinic = state.clientClinics.find((c) => c.id === found.clinicId);
       setState((prev) => ({
         ...prev,
         currentUser: user,
@@ -571,11 +657,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ? {
               ...prev.settings,
               clinicName: matchedClinic.name,
+              slug: matchedClinic.slug || prev.settings.slug,
               ownerName: matchedClinic.ownerName,
               email: matchedClinic.email,
               city: matchedClinic.city,
               phone: matchedClinic.phone,
               plan: matchedClinic.plan,
+              expiresAt: matchedClinic.expiresAt,
               primaryColor: matchedClinic.primaryColor || prev.settings.primaryColor,
               logoDataUrl: matchedClinic.logoDataUrl ?? prev.settings.logoDataUrl,
               guidanceVideoUrl:
@@ -585,6 +673,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }
           : prev.settings,
       }));
+      setLastSyncedAt(new Date());
       showToast(`Welcome back, ${user.name}`);
       return { ok: true, user };
     },
@@ -592,7 +681,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const demoLogin = useCallback(
-    (key: DemoLoginKey): AuthUser | null => {
+    (key: DemoLoginKey, clinicSlug?: string): AuthUser | null => {
       const emailMap: Record<DemoLoginKey, string> = {
         platform_admin: 'platform@medisaas.demo',
         super_admin: 'super@medisaas.demo',
@@ -605,13 +694,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const targetEmail = emailMap[key];
 
       if (dataMode === 'api') {
-        void login(targetEmail, pw);
+        void login(targetEmail, pw, clinicSlug);
         return null;
       }
 
       const found =
         state.accounts.find((a) => a.email === targetEmail) ||
         createSeedData().accounts.find((a) => a.email === targetEmail)!;
+      const matchedClinic = state.clientClinics.find((c) => c.id === found.clinicId);
       const user: AuthUser = {
         id: found.id,
         name: found.ownerName,
@@ -620,6 +710,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         role: normalizeRole(found.role),
         doctorId: found.doctorId,
         clinicId: found.clinicId,
+        clinicSlug:
+          found.role === 'platform_admin'
+            ? undefined
+            : matchedClinic?.slug || clinicSlug || 'shifa-care',
         mustChangePassword: key === 'first_login' ? true : Boolean(found.mustChangePassword),
         guidanceSeen: key === 'first_login' ? false : Boolean(found.guidanceSeen),
       };
@@ -627,10 +721,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ...prev,
         currentUser: user,
       }));
+      setLastSyncedAt(new Date());
       showToast(`Signed in as ${user.name}`);
       return user;
     },
-    [dataMode, login, state.accounts, showToast]
+    [dataMode, login, state.accounts, state.clientClinics, showToast]
   );
 
   const signup = useCallback(
@@ -1044,8 +1139,38 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const addDoctor = useCallback(
-    (doc: Omit<Doctor, 'id'>) => {
-      const newDoc: Doctor = { ...doc, id: generateId('doc') };
+    async (doc: AddDoctorWithLoginInput): Promise<{ ok: boolean; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest<{ doctor: Doctor }>('/api/doctors', {
+          method: 'POST',
+          body: JSON.stringify(doc),
+        });
+        if (!res.ok || !res.data?.doctor) {
+          const err = res.error || 'Could not add doctor.';
+          showToast(err, 'error');
+          return { ok: false, error: err };
+        }
+        setState((prev) => ({
+          ...prev,
+          doctors: [...prev.doctors, res.data!.doctor],
+        }));
+        showToast(
+          doc.enableLogin
+            ? `${res.data.doctor.name} added with ERP login`
+            : `${res.data.doctor.name} added to doctors directory`
+        );
+        return { ok: true };
+      }
+
+      const docId = generateId('doc');
+      const newDoc: Doctor = {
+        ...doc,
+        id: docId,
+        hasLogin: Boolean(doc.enableLogin),
+        loginUsername: doc.enableLogin ? doc.loginUsername : undefined,
+        loginEmail: doc.enableLogin ? doc.loginEmail || doc.email : undefined,
+        loginActive: Boolean(doc.enableLogin),
+      };
       setState((prev) => ({
         ...prev,
         doctors: [...prev.doctors, newDoc],
@@ -1063,21 +1188,138 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             doctorId: newDoc.id,
           },
         ],
+        accounts: doc.enableLogin
+          ? [
+              ...prev.accounts,
+              {
+                id: generateId('acc'),
+                clinicId: prev.currentUser?.clinicId || 'clinic_demo_1',
+                clinicName: prev.settings.clinicName,
+                ownerName: newDoc.name,
+                username: doc.loginUsername || (doc.loginEmail || doc.email).split('@')[0],
+                email: (doc.loginEmail || doc.email).toLowerCase(),
+                phone: newDoc.phone,
+                city: prev.settings.city,
+                password: doc.tempPassword || 'temp1234',
+                plan: prev.settings.plan,
+                role: 'doctor',
+                doctorId: docId,
+                mustChangePassword: true,
+                guidanceSeen: false,
+              },
+            ]
+          : prev.accounts,
       }));
+      showToast(
+        doc.enableLogin
+          ? `${newDoc.name} added with ERP login (demo mode)`
+          : `${newDoc.name} added to doctors directory`
+      );
+      return { ok: true };
+    },
+    [dataMode, showToast]
+  );
+
+  const manageDoctorLogin = useCallback(
+    async (
+      doctorId: string,
+      payload: {
+        enableLogin?: boolean;
+        loginEmail?: string;
+        loginUsername?: string;
+        tempPassword?: string;
+        loginActive?: boolean;
+        resetLoginPassword?: string;
+      }
+    ): Promise<{ ok: boolean; error?: string }> => {
       if (dataMode === 'api') {
-        void apiRequest<{ doctor: Doctor }>('/api/doctors', {
-          method: 'POST',
-          body: JSON.stringify(doc),
-        }).then((res) => {
-          if (res.ok && res.data?.doctor) {
-            setState((prev) => ({
-              ...prev,
-              doctors: prev.doctors.map((d) => (d.id === newDoc.id ? res.data!.doctor : d)),
-            }));
+        const res = await apiRequest<{
+          hasLogin?: boolean;
+          loginUserId?: string;
+          loginEmail?: string;
+          loginUsername?: string;
+          loginActive?: boolean;
+        }>(`/api/doctors/${encodeURIComponent(doctorId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          showToast(res.error || 'Could not update doctor login.', 'error');
+          return { ok: false, error: res.error };
+        }
+        setState((prev) => ({
+          ...prev,
+          doctors: prev.doctors.map((d) =>
+            d.id === doctorId
+              ? {
+                  ...d,
+                  hasLogin: res.data?.hasLogin ?? d.hasLogin,
+                  loginUserId: res.data?.loginUserId ?? d.loginUserId,
+                  loginEmail: res.data?.loginEmail ?? d.loginEmail,
+                  loginUsername: res.data?.loginUsername ?? d.loginUsername,
+                  loginActive: res.data?.loginActive ?? d.loginActive,
+                }
+              : d
+          ),
+        }));
+      } else {
+        setState((prev) => {
+          const doc = prev.doctors.find((d) => d.id === doctorId);
+          if (!doc) return prev;
+          const nextDoctors = prev.doctors.map((d) =>
+            d.id === doctorId
+              ? {
+                  ...d,
+                  hasLogin: payload.enableLogin ? true : d.hasLogin,
+                  loginEmail: payload.loginEmail || d.loginEmail || d.email,
+                  loginUsername: payload.loginUsername || d.loginUsername,
+                  loginActive:
+                    payload.loginActive !== undefined
+                      ? payload.loginActive
+                      : payload.enableLogin || Boolean(payload.resetLoginPassword)
+                        ? true
+                        : d.loginActive,
+                }
+              : d
+          );
+          let nextAccounts = [...prev.accounts];
+          if (payload.enableLogin && !nextAccounts.some((a) => a.doctorId === doctorId)) {
+            nextAccounts.push({
+              id: generateId('acc'),
+              clinicId: prev.currentUser?.clinicId || 'clinic_demo_1',
+              clinicName: prev.settings.clinicName,
+              ownerName: doc.name,
+              username: payload.loginUsername || (payload.loginEmail || doc.email).split('@')[0],
+              email: (payload.loginEmail || doc.email).toLowerCase(),
+              phone: doc.phone,
+              city: prev.settings.city,
+              password: payload.tempPassword || 'temp1234',
+              plan: prev.settings.plan,
+              role: 'doctor',
+              doctorId,
+              mustChangePassword: true,
+              guidanceSeen: false,
+            });
+          } else if (payload.resetLoginPassword) {
+            nextAccounts = nextAccounts.map((a) =>
+              a.doctorId === doctorId
+                ? { ...a, password: payload.resetLoginPassword!, mustChangePassword: true }
+                : a
+            );
           }
+          return { ...prev, doctors: nextDoctors, accounts: nextAccounts };
         });
       }
-      showToast(`${newDoc.name} added to doctors directory`);
+      showToast(
+        payload.resetLoginPassword
+          ? 'Doctor password reset (must change on next login)'
+          : payload.enableLogin
+            ? 'Doctor ERP login enabled'
+            : payload.loginActive === false
+              ? 'Doctor ERP login disabled'
+              : 'Doctor ERP login enabled'
+      );
+      return { ok: true };
     },
     [dataMode, showToast]
   );
@@ -1596,7 +1838,70 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     async (
       reqId: string,
       input: ProvisionClinicInput
-    ): Promise<{ ok: boolean; credentials?: IssuedCredentials; error?: string }> => {
+    ): Promise<{ ok: boolean; upgraded?: boolean; credentials?: IssuedCredentials; error?: string }> => {
+      const targetReq = state.subscriptionRequests.find((r) => r.id === reqId);
+      const isUpgrade = targetReq?.requestType === 'upgrade' && Boolean(targetReq?.clinicId);
+
+      if (isUpgrade && targetReq?.clinicId) {
+        const targetPlan = input.plan || (targetReq.toPlan as PlanTier) || targetReq.plan;
+        if (dataMode === 'api') {
+          const res = await apiRequest<{
+            ok: boolean;
+            upgraded?: boolean;
+            expiresAt?: string;
+            websiteEnabled?: boolean;
+          }>(`/api/platform/requests/${encodeURIComponent(reqId)}/approve`, {
+            method: 'POST',
+            body: JSON.stringify({ plan: targetPlan, expiresAt: input.expiresAt }),
+          });
+          if (!res.ok) {
+            return { ok: false, error: res.error || 'Could not approve upgrade request.' };
+          }
+          const nextExpiry = res.data?.expiresAt || computeExpiryDate('monthly');
+          const websiteEnabled = res.data?.websiteEnabled ?? targetPlan === 'Pro';
+          setState((prev) => ({
+            ...prev,
+            clientClinics: prev.clientClinics.map((c) =>
+              c.id === targetReq.clinicId
+                ? { ...c, plan: targetPlan, expiresAt: nextExpiry, websiteEnabled }
+                : c
+            ),
+            subscriptionRequests: prev.subscriptionRequests.map((r) =>
+              r.id === reqId
+                ? { ...r, status: 'Approved', rejectReason: '', reviewedAt: todayISO() }
+                : r
+            ),
+          }));
+          showToast(`${targetReq.clinicName} upgraded to ${targetPlan} plan`);
+          return { ok: true, upgraded: true };
+        }
+
+        const nextExpiry = computeExpiryDate('monthly');
+        const websiteEnabled = targetPlan === 'Pro';
+        setState((prev) => ({
+          ...prev,
+          clientClinics: prev.clientClinics.map((c) =>
+            c.id === targetReq.clinicId
+              ? { ...c, plan: targetPlan, expiresAt: nextExpiry, websiteEnabled }
+              : c
+          ),
+          settings:
+            prev.currentUser?.clinicId === targetReq.clinicId
+              ? { ...prev.settings, plan: targetPlan, expiresAt: nextExpiry, websiteEnabled }
+              : prev.settings,
+          subscriptionRequests: prev.subscriptionRequests.map((r) =>
+            r.id === reqId
+              ? { ...r, status: 'Approved', rejectReason: '', reviewedBy: 'Platform Admin', reviewedAt: todayISO() }
+              : r
+          ),
+        }));
+        setClinicPlanRequests((prev) =>
+          prev.map((r) => (r.id === reqId ? { ...r, status: 'Approved', rejectReason: '', reviewedAt: todayISO() } : r))
+        );
+        showToast(`${targetReq.clinicName} updated to ${targetPlan} (demo mode)`);
+        return { ok: true, upgraded: true };
+      }
+
       const requestedSlug = slugifyClinicName(input.slug || input.clinicName);
       if (dataMode === 'api') {
         const res = await apiRequest<{
@@ -1605,6 +1910,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             username: string;
             email: string;
             tempPassword: string;
+            softwareLoginPath?: string;
             websitePath?: string;
             aiBookingPath?: string;
           };
@@ -1724,14 +2030,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         },
       };
     },
-    [dataMode, state.clientClinics, showToast]
+    [dataMode, state.clientClinics, state.subscriptionRequests, showToast]
   );
 
   const rejectSubscriptionRequest = useCallback(
-    async (reqId: string) => {
+    async (reqId: string, reason = '') => {
       if (dataMode === 'api') {
         await apiRequest(`/api/platform/requests/${encodeURIComponent(reqId)}/reject`, {
           method: 'POST',
+          body: JSON.stringify({ reason }),
         });
       }
       setState((prev) => ({
@@ -1741,12 +2048,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             ? {
                 ...r,
                 status: 'Rejected',
+                rejectReason: reason,
                 reviewedBy: prev.currentUser?.name || 'Platform Admin',
                 reviewedAt: todayISO(),
               }
             : r
         ),
       }));
+      setClinicPlanRequests((prev) =>
+        prev.map((r) =>
+          r.id === reqId ? { ...r, status: 'Rejected', rejectReason: reason, reviewedAt: todayISO() } : r
+        )
+      );
       showToast('Subscription request marked rejected', 'info');
     },
     [dataMode, showToast]
@@ -2296,7 +2609,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const refreshAppointments = useCallback(async () => {
-    if (dataMode !== 'api') return;
+    if (dataMode !== 'api') {
+      setLastSyncedAt(new Date());
+      return;
+    }
     const [aptsRes, patientsRes] = await Promise.all([
       apiRequest<{ appointments: Appointment[] }>('/api/appointments'),
       apiRequest<{ patients: Patient[] }>('/api/patients'),
@@ -2311,8 +2627,400 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ? { patients: patientsRes.data.patients }
           : {}),
       }));
+      setLastSyncedAt(new Date());
     }
   }, [dataMode]);
+
+  // Live auto-refresh appointments & patients every 15s and on window focus
+  useEffect(() => {
+    const user = state.currentUser;
+    if (!user || user.role === 'platform_admin' || dataMode !== 'api') return;
+    const onFocus = () => {
+      void refreshAppointments();
+    };
+    window.addEventListener('focus', onFocus);
+    const id = window.setInterval(() => {
+      void refreshAppointments();
+    }, 15000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(id);
+    };
+  }, [state.currentUser, dataMode, refreshAppointments]);
+
+  const loadClinicUsers = useCallback(async () => {
+    if (dataMode === 'api') {
+      const res = await apiRequest<{ users: ClinicUser[] }>('/api/users');
+      if (res.ok && res.data?.users) {
+        setClinicUsers(res.data.users);
+      }
+      return;
+    }
+    const activeClinicId = state.currentUser?.clinicId || 'clinic_demo_1';
+    const mapped: ClinicUser[] = state.accounts
+      .filter((a) => a.role !== 'platform_admin' && (a.clinicId || 'clinic_demo_1') === activeClinicId)
+      .map((a) => {
+        const doc = a.doctorId ? state.doctors.find((d) => d.id === a.doctorId) : undefined;
+        return {
+          id: a.id,
+          name: a.ownerName,
+          username: a.username,
+          email: a.email,
+          role: normalizeRole(a.role),
+          doctorId: a.doctorId,
+          doctorName: doc?.name,
+          doctorSpecialty: doc?.specialty,
+          mustChangePassword: Boolean(a.mustChangePassword),
+          guidanceSeen: Boolean(a.guidanceSeen),
+          active: true,
+        };
+      });
+    setClinicUsers(mapped);
+  }, [dataMode, state.accounts, state.currentUser?.clinicId, state.doctors]);
+
+  const createClinicUser = useCallback(
+    async (input: CreateClinicUserInput): Promise<{ ok: boolean; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest<{ user?: ClinicUser }>('/api/users', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        if (!res.ok || !res.data?.user) {
+          return { ok: false, error: res.error || 'Could not create user.' };
+        }
+        setClinicUsers((prev) => [res.data!.user!, ...prev]);
+        showToast(`${input.name} login created (must change password on first login)`);
+        return { ok: true };
+      }
+      const cleanEmail = input.email.trim().toLowerCase();
+      if (state.accounts.some((a) => a.email.toLowerCase() === cleanEmail)) {
+        return { ok: false, error: 'A user with this email already exists.' };
+      }
+      const id = generateId('acc');
+      setState((prev) => ({
+        ...prev,
+        accounts: [
+          ...prev.accounts,
+          {
+            id,
+            clinicId: prev.currentUser?.clinicId || 'clinic_demo_1',
+            clinicName: prev.settings.clinicName,
+            ownerName: input.name.trim(),
+            username: input.username?.trim().toLowerCase() || cleanEmail.split('@')[0],
+            email: cleanEmail,
+            phone: input.phone || '',
+            city: prev.settings.city,
+            password: input.tempPassword,
+            plan: prev.settings.plan,
+            role: normalizeRole(input.role),
+            doctorId: input.doctorId,
+            mustChangePassword: true,
+            guidanceSeen: false,
+          },
+        ],
+      }));
+      setClinicUsers((prev) => [
+        {
+          id,
+          name: input.name.trim(),
+          username: input.username?.trim().toLowerCase() || cleanEmail.split('@')[0],
+          email: cleanEmail,
+          role: normalizeRole(input.role),
+          doctorId: input.doctorId,
+          mustChangePassword: true,
+          guidanceSeen: false,
+          active: true,
+        },
+        ...prev,
+      ]);
+      showToast(`${input.name} login created (demo mode)`);
+      return { ok: true };
+    },
+    [dataMode, state.accounts, showToast]
+  );
+
+  const updateClinicUser = useCallback(
+    async (
+      userId: string,
+      updates: { active?: boolean; role?: UserRole; name?: string }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest(`/api/users/${encodeURIComponent(userId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(updates),
+        });
+        if (!res.ok) return { ok: false, error: res.error || 'Could not update user.' };
+      }
+      setClinicUsers((prev) =>
+        prev.map((u) => (u.id === userId ? { ...u, ...updates } : u))
+      );
+      showToast('User account updated');
+      return { ok: true };
+    },
+    [dataMode, showToast]
+  );
+
+  const resetClinicUserPassword = useCallback(
+    async (userId: string, tempPassword: string): Promise<{ ok: boolean; error?: string }> => {
+      if (tempPassword.length < 6) {
+        return { ok: false, error: 'Temporary password must be at least 6 characters.' };
+      }
+      if (dataMode === 'api') {
+        const res = await apiRequest(`/api/users/${encodeURIComponent(userId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ resetPassword: tempPassword }),
+        });
+        if (!res.ok) return { ok: false, error: res.error || 'Could not reset password.' };
+      } else {
+        setState((prev) => ({
+          ...prev,
+          accounts: prev.accounts.map((a) =>
+            a.id === userId ? { ...a, password: tempPassword, mustChangePassword: true } : a
+          ),
+        }));
+      }
+      setClinicUsers((prev) =>
+        prev.map((u) => (u.id === userId ? { ...u, mustChangePassword: true, active: true } : u))
+      );
+      showToast('Password reset. User must change password on next login.');
+      return { ok: true };
+    },
+    [dataMode, showToast]
+  );
+
+  const deleteClinicUser = useCallback(
+    async (userId: string): Promise<{ ok: boolean; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest(`/api/users/${encodeURIComponent(userId)}`, {
+          method: 'DELETE',
+        });
+        if (!res.ok) return { ok: false, error: res.error || 'Could not delete user.' };
+      } else {
+        setState((prev) => ({
+          ...prev,
+          accounts: prev.accounts.filter((a) => a.id !== userId),
+        }));
+      }
+      setClinicUsers((prev) => prev.filter((u) => u.id !== userId));
+      showToast('User account removed', 'info');
+      return { ok: true };
+    },
+    [dataMode, showToast]
+  );
+
+  const loadMyPlan = useCallback(async () => {
+    if (dataMode === 'api') {
+      const res = await apiRequest<{
+        plan?: { currentPlan: PlanTier; expiresAt?: string; websiteEnabled?: boolean; slug?: string };
+        requests?: SubscriptionRequest[];
+      }>('/api/plan');
+      if (res.ok && res.data) {
+        if (res.data.plan) {
+          setState((prev) => ({
+            ...prev,
+            settings: {
+              ...prev.settings,
+              plan: res.data!.plan!.currentPlan,
+              expiresAt: res.data!.plan!.expiresAt || prev.settings.expiresAt,
+              websiteEnabled: res.data!.plan!.websiteEnabled ?? prev.settings.websiteEnabled,
+              slug: res.data!.plan!.slug || prev.settings.slug,
+            },
+          }));
+        }
+        if (res.data.requests) {
+          setClinicPlanRequests(res.data.requests);
+        }
+      }
+      return;
+    }
+    const activeClinicId = state.currentUser?.clinicId || 'clinic_demo_1';
+    setClinicPlanRequests(
+      state.subscriptionRequests.filter(
+        (r) => r.clinicId === activeClinicId || r.createdClinicId === activeClinicId
+      )
+    );
+  }, [dataMode, state.currentUser?.clinicId, state.subscriptionRequests]);
+
+  const submitPlanUpgradeRequest = useCallback(
+    async (
+      input: SubmitPlanUpgradeInput
+    ): Promise<{ ok: boolean; request?: SubscriptionRequest; error?: string }> => {
+      if (dataMode === 'api') {
+        try {
+          const fd = new FormData();
+          fd.append('toPlan', input.toPlan);
+          fd.append('paymentMethod', input.paymentMethod);
+          fd.append('transactionId', input.transactionId);
+          fd.append('notes', input.notes || '');
+          if (input.screenshotFile) {
+            fd.append('screenshot', input.screenshotFile);
+          }
+          const res = await fetch('/api/plan', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'X-Requested-With': 'MediSaaS' },
+            body: fd,
+          });
+          const data = (await res.json()) as { request?: SubscriptionRequest; error?: string };
+          if (!res.ok || !data.request) {
+            return { ok: false, error: data.error || 'Could not submit upgrade request.' };
+          }
+          setClinicPlanRequests((prev) => [data.request!, ...prev]);
+          showToast(`Plan change request ${data.request.referenceNo} submitted`);
+          return { ok: true, request: data.request };
+        } catch {
+          return { ok: false, error: 'Could not reach server.' };
+        }
+      }
+
+      const id = generateId('req');
+      const referenceNo = `UPG-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+      let screenshotName = '';
+      let screenshotType = '';
+      if (input.screenshotFile) {
+        const dataUrl = await fileToDataUrl(input.screenshotFile);
+        await saveDemoFileDataUrl(`sub_${id}`, dataUrl);
+        screenshotName = input.screenshotFile.name;
+        screenshotType = input.screenshotFile.type;
+      }
+      const activeClinicId = state.currentUser?.clinicId || 'clinic_demo_1';
+      const record: SubscriptionRequest = {
+        id,
+        referenceNo,
+        clinicId: activeClinicId,
+        clinicName: state.settings.clinicName,
+        ownerName: state.settings.ownerName,
+        email: state.settings.email,
+        phone: state.settings.phone,
+        city: state.settings.city,
+        requestType: 'upgrade',
+        fromPlan: state.settings.plan,
+        toPlan: input.toPlan,
+        plan: input.toPlan,
+        billingCycle: 'monthly',
+        amountPkr: computePlanPrice(input.toPlan, 'monthly', state.plans),
+        paymentMethod: input.paymentMethod,
+        transactionId: input.transactionId.trim(),
+        screenshotName,
+        screenshotType,
+        hasScreenshot: Boolean(input.screenshotFile),
+        notes: input.notes?.trim() || '',
+        status: 'Pending',
+        rejectReason: '',
+        createdAt: todayISO(),
+        isDemo: true,
+      };
+      setState((prev) => ({
+        ...prev,
+        subscriptionRequests: [record, ...prev.subscriptionRequests],
+      }));
+      setClinicPlanRequests((prev) => [record, ...prev]);
+      showToast(`Plan request ${referenceNo} submitted (demo mode)`);
+      return { ok: true, request: record };
+    },
+    [dataMode, state.currentUser?.clinicId, state.plans, state.settings, showToast]
+  );
+
+  const generateClinicApiKey = useCallback(async (): Promise<{
+    ok: boolean;
+    apiKey?: string;
+    prefix?: string;
+    error?: string;
+  }> => {
+    if (dataMode === 'api') {
+      const res = await apiRequest<{
+        apiKey: string;
+        apiKeyPrefix: string;
+        apiKeyCreatedAt: string;
+      }>('/api/settings/api-key', { method: 'POST' });
+      if (!res.ok || !res.data?.apiKey) {
+        return { ok: false, error: res.error || 'Could not generate API key.' };
+      }
+      setState((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          hasApiKey: true,
+          apiKeyPrefix: res.data!.apiKeyPrefix,
+          apiKeyCreatedAt: res.data!.apiKeyCreatedAt,
+        },
+      }));
+      showToast('New API key generated. Copy it now—it will not be shown again.');
+      return { ok: true, apiKey: res.data.apiKey, prefix: res.data.apiKeyPrefix };
+    }
+
+    const bytes = new Uint8Array(18);
+    crypto.getRandomValues(bytes);
+    const plain = `msk_live_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+    const prefix = `${plain.slice(0, 15)}…${plain.slice(-4)}`;
+    const nowIso = new Date().toISOString();
+    setState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, hasApiKey: true, apiKeyPrefix: prefix, apiKeyCreatedAt: nowIso },
+    }));
+    showToast('Demo API key generated. Copy it now.');
+    return { ok: true, apiKey: plain, prefix };
+  }, [dataMode, showToast]);
+
+  const revokeClinicApiKey = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    if (dataMode === 'api') {
+      const res = await apiRequest('/api/settings/api-key', { method: 'DELETE' });
+      if (!res.ok) return { ok: false, error: res.error || 'Could not revoke API key.' };
+    }
+    setState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, hasApiKey: false, apiKeyPrefix: '', apiKeyCreatedAt: '' },
+    }));
+    showToast('API key revoked', 'info');
+    return { ok: true };
+  }, [dataMode, showToast]);
+
+  const updateApiSettings = useCallback(
+    async (input: {
+      allowedOrigins?: string;
+      doctorCanEditFee?: boolean;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest('/api/settings/api-key', {
+          method: 'PATCH',
+          body: JSON.stringify(input),
+        });
+        if (!res.ok) return { ok: false, error: res.error || 'Could not save settings.' };
+      }
+      setState((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          ...(input.allowedOrigins !== undefined ? { allowedOrigins: input.allowedOrigins } : {}),
+          ...(input.doctorCanEditFee !== undefined ? { doctorCanEditFee: input.doctorCanEditFee } : {}),
+        },
+      }));
+      showToast('API & clinic policy saved');
+      return { ok: true };
+    },
+    [dataMode, showToast]
+  );
+
+  const revokePlatformClinicApiKey = useCallback(
+    async (clinicId: string): Promise<{ ok: boolean; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest(`/api/platform/clinics/${encodeURIComponent(clinicId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ revokeApiKey: true }),
+        });
+        if (!res.ok) return { ok: false, error: res.error || 'Could not revoke clinic API key.' };
+      }
+      setState((prev) => ({
+        ...prev,
+        clientClinics: prev.clientClinics.map((c) =>
+          c.id === clinicId ? { ...c, hasApiKey: false, apiKeyPrefix: '', apiKeyCreatedAt: '' } : c
+        ),
+      }));
+      showToast('Clinic API key revoked', 'info');
+      return { ok: true };
+    },
+    [dataMode, showToast]
+  );
 
   const resetDemoData = useCallback(() => {
     const fresh = createSeedData();
@@ -2332,6 +3040,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       value={{
         state,
         dataMode,
+        lastSyncedAt,
+        clinicUsers,
+        clinicPlanRequests,
         toasts,
         showToast,
         dismissToast,
@@ -2351,11 +3062,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         callNextToken,
         addDoctor,
         updateDoctor,
+        manageDoctorLogin,
         toggleDoctorAvailability,
         createBill,
         markBillPaid,
         addStaff,
         toggleStaffActive,
+        loadClinicUsers,
+        createClinicUser,
+        updateClinicUser,
+        resetClinicUserPassword,
+        deleteClinicUser,
+        loadMyPlan,
+        submitPlanUpgradeRequest,
+        generateClinicApiKey,
+        revokeClinicApiKey,
+        updateApiSettings,
+        revokePlatformClinicApiKey,
         uploadPatientFile,
         deletePatientFile,
         resolveFileUrl,

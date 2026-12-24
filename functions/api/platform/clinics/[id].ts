@@ -78,6 +78,16 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
     });
   }
 
+  // Action 1b: Revoke Clinic API Key
+  if (body.revokeApiKey === true) {
+    await env.DB.prepare(
+      "UPDATE clinics SET api_key_hash = NULL, api_key_prefix = NULL, api_key_created_at = NULL, updated_at = datetime('now') WHERE id = ?"
+    )
+      .bind(clinicId)
+      .run();
+    return json({ ok: true, hasApiKey: false, apiKeyPrefix: '', apiKeyCreatedAt: '' });
+  }
+
   // Action 2: Status transition (active | hold | banned | removed; also maps legacy 'suspended' -> 'hold')
   const allowedStatuses = new Set(['active', 'hold', 'banned', 'removed', 'suspended']);
   if (typeof body.status === 'string' && allowedStatuses.has(body.status)) {

@@ -34,10 +34,23 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
   if (!row) return errorJson('Settings not found.', 404);
 
   const clinicRow = await env.DB.prepare(
-    'SELECT slug, plan, custom_domain, website_enabled FROM clinics WHERE id = ? LIMIT 1'
+    `SELECT slug, plan, custom_domain, website_enabled, expires_at,
+            api_key_prefix, api_key_created_at, allowed_origins,
+            COALESCE(doctor_can_edit_fee, 1) AS doctor_can_edit_fee
+     FROM clinics WHERE id = ? LIMIT 1`
   )
     .bind(clinicId)
-    .first<{ slug: string | null; plan: string; custom_domain: string; website_enabled: number }>();
+    .first<{
+      slug: string | null;
+      plan: string;
+      custom_domain: string;
+      website_enabled: number;
+      expires_at: string | null;
+      api_key_prefix: string | null;
+      api_key_created_at: string | null;
+      allowed_origins: string | null;
+      doctor_can_edit_fee: number;
+    }>();
 
   const { results: serviceRows } = await env.DB.prepare(
     `SELECT id, name, description, price_pkr AS pricePkr, duration_min AS durationMin, active, sort_order AS sortOrder
@@ -80,6 +93,12 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
       ),
       websiteEnabled: Boolean(Number(clinicRow?.website_enabled ?? row.website_enabled ?? 1)),
       customDomain: String(clinicRow?.custom_domain ?? row.custom_domain ?? ''),
+      expiresAt: clinicRow?.expires_at || undefined,
+      hasApiKey: Boolean(clinicRow?.api_key_prefix),
+      apiKeyPrefix: String(clinicRow?.api_key_prefix || ''),
+      apiKeyCreatedAt: String(clinicRow?.api_key_created_at || ''),
+      allowedOrigins: String(clinicRow?.allowed_origins || ''),
+      doctorCanEditFee: Boolean(Number(clinicRow?.doctor_can_edit_fee ?? 1)),
       services: (serviceRows || []).map((s) => ({
         id: String(s.id),
         name: String(s.name),
@@ -139,6 +158,10 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
     .replace(/^https?:\/\//, '')
     .replace(/\/.*$/, '');
   const websiteEnabled = body.websiteEnabled === undefined ? 1 : body.websiteEnabled ? 1 : 0;
+  const allowedOrigins =
+    body.allowedOrigins !== undefined ? cleanStr(String(body.allowedOrigins), 600) : undefined;
+  const doctorCanEditFee =
+    body.doctorCanEditFee !== undefined ? (body.doctorCanEditFee ? 1 : 0) : undefined;
   const guidanceVideoUrl = cleanStr(body.guidanceVideoUrl, 500);
   const guidanceVideoTitle = cleanStr(body.guidanceVideoTitle, 160) || 'Getting Started with MediSaaS';
   const rawLogo = typeof body.logoDataUrl === 'string' ? body.logoDataUrl.trim() : '';
@@ -200,6 +223,7 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
            tagline = ?, about = ?, maps_url = ?, cover_image_url = ?, gallery_json = ?,
            faqs_json = COALESCE(?, faqs_json), reviews_json = COALESCE(?, reviews_json),
            website_enabled = ?, custom_domain = ?,
+           doctor_can_edit_fee = COALESCE(?, doctor_can_edit_fee),
            guidance_video_url = ?, guidance_video_title = ?, updated_at = datetime('now')
        WHERE clinic_id = ?`
     ).bind(
@@ -233,6 +257,7 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
       reviews !== undefined ? JSON.stringify(reviews) : null,
       websiteEnabled,
       customDomain,
+      doctorCanEditFee !== undefined ? doctorCanEditFee : null,
       guidanceVideoUrl,
       guidanceVideoTitle,
       clinicId
@@ -241,6 +266,8 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
       `UPDATE clinics
        SET name = ?, slug = ?, owner_name = ?, city = ?, address = ?, phone = ?, plan = ?,
            primary_color = ?, logo_data_url = ?, custom_domain = ?, website_enabled = ?,
+           allowed_origins = COALESCE(?, allowed_origins),
+           doctor_can_edit_fee = COALESCE(?, doctor_can_edit_fee),
            updated_at = datetime('now')
        WHERE id = ?`
     ).bind(
@@ -255,6 +282,8 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
       rawLogo,
       customDomain,
       websiteEnabled,
+      allowedOrigins !== undefined ? allowedOrigins : null,
+      doctorCanEditFee !== undefined ? doctorCanEditFee : null,
       clinicId
     ),
   ];

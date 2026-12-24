@@ -76,6 +76,7 @@ export type UserRole =
 export interface SessionData {
   userId: string;
   clinicId: string;
+  clinicSlug?: string;
   name: string;
   username?: string;
   email: string;

@@ -5,18 +5,30 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
   const auth = await requireAuth(request, env);
   if ('response' in auth) return auth.response;
 
-  const { clinicId } = auth.session;
-  const { results } = await env.DB.prepare(
-    `SELECT id, patient_id AS patientId, patient_name AS patientName,
-            doctor_id AS doctorId, doctor_name AS doctorName,
-            date, time, reason, token_number AS tokenNumber, status,
-            COALESCE(source, 'desk') AS source, created_at AS createdAt
-     FROM appointments WHERE clinic_id = ? ORDER BY date DESC, token_number ASC`
-  )
-    .bind(clinicId)
-    .all();
+  const { clinicId, role, doctorId } = auth.session;
+  const isDoctorScoped = role === 'doctor' && Boolean(doctorId);
 
-  return json({ appointments: results });
+  const { results } = isDoctorScoped
+    ? await env.DB.prepare(
+        `SELECT id, patient_id AS patientId, patient_name AS patientName,
+                doctor_id AS doctorId, doctor_name AS doctorName,
+                date, time, reason, token_number AS tokenNumber, status,
+                COALESCE(source, 'desk') AS source, created_at AS createdAt
+         FROM appointments WHERE clinic_id = ? AND doctor_id = ? ORDER BY date DESC, token_number ASC`
+      )
+        .bind(clinicId, doctorId)
+        .all()
+    : await env.DB.prepare(
+        `SELECT id, patient_id AS patientId, patient_name AS patientName,
+                doctor_id AS doctorId, doctor_name AS doctorName,
+                date, time, reason, token_number AS tokenNumber, status,
+                COALESCE(source, 'desk') AS source, created_at AS createdAt
+         FROM appointments WHERE clinic_id = ? ORDER BY date DESC, token_number ASC`
+      )
+        .bind(clinicId)
+        .all();
+
+  return json({ appointments: results, serverDate: todayISO() });
 };
 
 export const onRequestPost: PagesFunction = async ({ request, env }) => {
@@ -27,9 +39,16 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
   if (!body) return errorJson('Invalid JSON payload.', 400);
 
   const patientId = cleanStr(body.patientId, 80);
-  const doctorId = cleanStr(body.doctorId, 80);
-  const date = cleanStr(body.date, 20) || todayISO();
-  const time = cleanStr(body.time, 10) || '10:00';
+  const requestedDoctorId = cleanStr(body.doctorId, 80);
+  const doctorId =
+    auth.session.role === 'doctor' && auth.session.doctorId
+      ? auth.session.doctorId
+      : requestedDoctorId;
+  const rawDate = cleanStr(body.date, 20);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : todayISO();
+  const rawTime = cleanStr(body.time, 10);
+  const tm = rawTime.match(/^(\d{1,2}):(\d{2})$/);
+  const time = tm ? `${tm[1].padStart(2, '0')}:${tm[2]}` : '10:00';
   const reason = cleanStr(body.reason, 250);
   const source = body.source === 'website_ai' || body.source === 'website' ? body.source : 'desk';
 

@@ -95,8 +95,8 @@ export const ReportsPage: React.FC = () => {
   return (
     <div className="space-y-6 print-surface">
       <PageHeader
-        title="Monthly Report"
-        description={`${state.settings.clinicName} · ${monthLabel} · Demo data`}
+        title={state.currentUser?.role === 'doctor' ? 'My Monthly Report' : 'Monthly Report'}
+        description={`${state.settings.clinicName} · ${monthLabel}`}
         actions={
           <div className="flex items-center gap-2 no-print">
             <button type="button" onClick={handleExportCSV} className={btnSecondary}>
@@ -114,7 +114,9 @@ export const ReportsPage: React.FC = () => {
       {/* Summary KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 print-page-break">
         <div className="bg-white rounded-xl border border-slate-200 p-5">
-          <div className="text-sm font-medium text-slate-500">Total Patients</div>
+          <div className="text-sm font-medium text-slate-500">
+            {state.currentUser?.role === 'doctor' ? 'My Patients' : 'Total Patients'}
+          </div>
           <div className="text-3xl font-bold font-mono tabular-nums text-slate-900 mt-2">
             {metrics.totalPatients}
           </div>
@@ -123,7 +125,9 @@ export const ReportsPage: React.FC = () => {
           </div>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-5">
-          <div className="text-sm font-medium text-slate-500">Appointments</div>
+          <div className="text-sm font-medium text-slate-500">
+            {state.currentUser?.role === 'doctor' ? 'My Appointments' : 'Appointments'}
+          </div>
           <div className="text-3xl font-bold font-mono tabular-nums text-slate-900 mt-2">
             {metrics.totalAppointments}
           </div>
@@ -132,7 +136,9 @@ export const ReportsPage: React.FC = () => {
           </div>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-5">
-          <div className="text-sm font-medium text-slate-500">Collected Income</div>
+          <div className="text-sm font-medium text-slate-500">
+            {state.currentUser?.role === 'doctor' ? 'My Collected Income' : 'Collected Income'}
+          </div>
           <div className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-2">
             {formatPKR(metrics.income)}
           </div>

@@ -14,6 +14,7 @@ import {
 interface UserRow {
   id: string;
   clinic_id: string;
+  clinic_slug: string | null;
   name: string;
   username: string | null;
   email: string;
@@ -32,6 +33,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
 
   const identifier = cleanStr(body.email || body.username, 120).toLowerCase();
   const password = typeof body.password === 'string' ? body.password : '';
+  const requestedClinicSlug = cleanStr(body.clinicSlug, 80).toLowerCase();
 
   if (!identifier || !password) {
     return errorJson('Email/username and password are required.', 400);
@@ -39,7 +41,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
 
   try {
     const user = await env.DB.prepare(
-      `SELECT u.id, u.clinic_id, u.name, u.username, u.email, u.password_hash, u.role,
+      `SELECT u.id, u.clinic_id, c.slug AS clinic_slug, u.name, u.username, u.email, u.password_hash, u.role,
               u.doctor_id, u.must_change_password, u.guidance_seen, u.active,
               c.status AS clinic_status
        FROM users u
@@ -60,6 +62,12 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       if (blockMsg) {
         return errorJson(blockMsg, 403);
       }
+      if (requestedClinicSlug && (user.clinic_slug || '').toLowerCase() !== requestedClinicSlug) {
+        return errorJson(
+          'These credentials belong to a different clinic. Please use your own clinic software link.',
+          403
+        );
+      }
     }
 
     const valid = await verifyPassword(password, user.password_hash);
@@ -67,9 +75,11 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       return errorJson('Invalid email/username or password.', 401);
     }
 
+    const clinicSlug = user.clinic_slug || '';
     const sessionData = {
       userId: user.id,
       clinicId: user.clinic_id,
+      clinicSlug,
       name: user.name,
       username: user.username || undefined,
       email: user.email,
@@ -91,10 +101,12 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
           email: user.email,
           role,
           doctorId: user.doctor_id || undefined,
+          clinicSlug: clinicSlug || undefined,
           mustChangePassword: Boolean(user.must_change_password),
           guidanceSeen: Boolean(user.guidance_seen),
         },
         clinicId: user.clinic_id,
+        clinicSlug,
       },
       200,
       { 'Set-Cookie': buildSessionCookie(token, request) }

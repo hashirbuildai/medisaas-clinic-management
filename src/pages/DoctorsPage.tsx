@@ -1,5 +1,15 @@
 import React, { useRef, useState } from 'react';
-import { UserPlus, Clock, DoorOpen, Phone, Pencil, Upload, Globe } from 'lucide-react';
+import {
+  UserPlus,
+  Clock,
+  DoorOpen,
+  Phone,
+  Pencil,
+  Upload,
+  Globe,
+  KeyRound,
+  ShieldCheck,
+} from 'lucide-react';
 import { useStore } from '../store';
 import { Doctor } from '../types';
 import { formatPKR, todayISO } from '../utils';
@@ -16,9 +26,21 @@ import {
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export const DoctorsPage: React.FC = () => {
-  const { state, addDoctor, updateDoctor, toggleDoctorAvailability, uploadPublicMedia, showToast } =
-    useStore();
+  const {
+    state,
+    addDoctor,
+    updateDoctor,
+    manageDoctorLogin,
+    toggleDoctorAvailability,
+    uploadPublicMedia,
+    showToast,
+  } = useStore();
   const today = todayISO();
+  const user = state.currentUser;
+  const canManage = user?.role === 'super_admin' || user?.role === 'admin';
+  const isDoctor = user?.role === 'doctor' && Boolean(user.doctorId);
+  const doctorCanEditFee = state.settings.doctorCanEditFee !== false;
+
   const [modalOpen, setModalOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState<Doctor | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -37,8 +59,25 @@ export const DoctorsPage: React.FC = () => {
   const [bio, setBio] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
   const [showOnWebsite, setShowOnWebsite] = useState(true);
+
+  // ERP login fields (Add modal)
+  const [allowErpLogin, setAllowErpLogin] = useState(false);
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [tempPassword, setTempPassword] = useState('');
+
+  // Manage login modal (existing doctor)
+  const [loginDoc, setLoginDoc] = useState<Doctor | null>(null);
+  const [mlEmail, setMlEmail] = useState('');
+  const [mlUsername, setMlUsername] = useState('');
+  const [mlPassword, setMlPassword] = useState('');
+  const [mlSaving, setMlSaving] = useState(false);
+
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const isEditingSelf = Boolean(isDoctor && editingDoc && editingDoc.id === user?.doctorId);
+  const feeLocked = isEditingSelf && !canManage && !doctorCanEditFee;
 
   const resetForm = () => {
     setEditingDoc(null);
@@ -55,6 +94,10 @@ export const DoctorsPage: React.FC = () => {
     setBio('');
     setAvatarUrl('');
     setShowOnWebsite(true);
+    setAllowErpLogin(false);
+    setLoginUsername('');
+    setLoginEmail('');
+    setTempPassword('');
     setFormError('');
   };
 
@@ -78,8 +121,19 @@ export const DoctorsPage: React.FC = () => {
     setBio(doc.bio || '');
     setAvatarUrl(doc.avatarUrl || '');
     setShowOnWebsite(doc.showOnWebsite !== false);
+    setAllowErpLogin(false);
+    setLoginUsername('');
+    setLoginEmail(doc.email || '');
+    setTempPassword('');
     setFormError('');
     setModalOpen(true);
+  };
+
+  const openManageLogin = (doc: Doctor) => {
+    setLoginDoc(doc);
+    setMlEmail(doc.loginEmail || doc.email || '');
+    setMlUsername(doc.loginUsername || '');
+    setMlPassword('');
   };
 
   const toggleDay = (day: string) => {
@@ -113,11 +167,23 @@ export const DoctorsPage: React.FC = () => {
       setFormError('Select at least one working day.');
       return;
     }
+    if (!editingDoc && allowErpLogin) {
+      if (!(loginEmail.trim() || email.trim())) {
+        setFormError('Provide a login email for the doctor ERP account.');
+        return;
+      }
+      if (tempPassword.length < 6) {
+        setFormError('Temporary password must be at least 6 characters.');
+        return;
+      }
+    }
+
+    const normalizedName = name.trim().startsWith('Dr.') ? name.trim() : `Dr. ${name.trim()}`;
     const payload = {
-      name: name.trim().startsWith('Dr.') ? name.trim() : `Dr. ${name.trim()}`,
+      name: normalizedName,
       specialty: specialty.trim(),
       qualification: qualification.trim() || 'MBBS',
-      fee: Number(fee) || 2000,
+      fee: feeLocked && editingDoc ? editingDoc.fee : Number(fee) || 2000,
       room: room.trim() || 'Room 101',
       phone: phone.trim(),
       email: email.trim() || `${name.toLowerCase().replace(/\s+/g, '.')}@medisaas.demo`,
@@ -138,30 +204,84 @@ export const DoctorsPage: React.FC = () => {
         return;
       }
     } else {
-      addDoctor({
+      setSaving(true);
+      const res = await addDoctor({
         ...payload,
         available: true,
         maxTokensPerDay: 25,
+        enableLogin: allowErpLogin,
+        loginEmail: allowErpLogin ? (loginEmail.trim() || payload.email) : undefined,
+        loginUsername: allowErpLogin ? loginUsername.trim().toLowerCase() || undefined : undefined,
+        tempPassword: allowErpLogin ? tempPassword : undefined,
       });
+      setSaving(false);
+      if (!res.ok) {
+        setFormError(res.error || 'Could not add doctor.');
+        return;
+      }
     }
     resetForm();
     setModalOpen(false);
   };
 
-  const canManage = state.currentUser?.role === 'super_admin' || state.currentUser?.role === 'admin';
+  const handleSaveDoctorLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!loginDoc) return;
+    if (!loginDoc.hasLogin && mlPassword.length < 6) {
+      showToast('Temporary password must be at least 6 characters.', 'error');
+      return;
+    }
+    if (mlPassword && mlPassword.length < 6) {
+      showToast('Password must be at least 6 characters.', 'error');
+      return;
+    }
+    setMlSaving(true);
+    const res = await manageDoctorLogin(loginDoc.id, {
+      enableLogin: !loginDoc.hasLogin ? true : undefined,
+      loginEmail: mlEmail.trim() || undefined,
+      loginUsername: mlUsername.trim().toLowerCase() || undefined,
+      tempPassword: mlPassword || undefined,
+      resetLoginPassword: loginDoc.hasLogin && mlPassword ? mlPassword : undefined,
+    });
+    setMlSaving(false);
+    if (!res.ok) {
+      showToast(res.error || 'Could not update doctor login.', 'error');
+      return;
+    }
+    setLoginDoc(null);
+    showToast(loginDoc.hasLogin ? 'Doctor login updated' : 'Doctor ERP login enabled');
+  };
+
+  const handleToggleLoginActive = async (doc: Doctor) => {
+    const res = await manageDoctorLogin(doc.id, {
+      loginActive: !(doc.loginActive !== false),
+    });
+    if (!res.ok) showToast(res.error || 'Could not update login status.', 'error');
+    else showToast(doc.loginActive !== false ? 'Doctor ERP login disabled' : 'Doctor ERP login enabled');
+  };
+
+  const myDoctorProfile = isDoctor ? state.doctors.find((d) => d.id === user?.doctorId) : undefined;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Doctors & Schedule"
-        description={`${state.doctors.length} specialists · Weekly rotation, public bios, and today's queues`}
+        description={`${state.doctors.length} specialists · Weekly rotation, ERP logins, public bios, and today's queues`}
         actions={
-          canManage ? (
-            <button type="button" onClick={openAddModal} className={btnPrimary}>
-              <UserPlus className="w-4 h-4" />
-              Add Doctor
-            </button>
-          ) : undefined
+          <>
+            {myDoctorProfile && (
+              <button type="button" onClick={() => openEditModal(myDoctorProfile)} className={btnPrimary}>
+                <Pencil className="w-4 h-4" />
+                Edit My Profile
+              </button>
+            )}
+            {canManage && (
+              <button type="button" onClick={openAddModal} className={btnPrimary}>
+                <UserPlus className="w-4 h-4" />
+                Add Doctor
+              </button>
+            )}
+          </>
         }
       />
 
@@ -173,6 +293,7 @@ export const DoctorsPage: React.FC = () => {
             .sort((a, b) => a.tokenNumber - b.tokenNumber);
           const waitingCount = docQueue.filter((a) => a.status === 'Waiting').length;
           const activeToken = docQueue.find((a) => a.status === 'In Consultation');
+          const canEditThis = canManage || (isDoctor && doc.id === user?.doctorId);
 
           return (
             <div key={doc.id} className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col gap-4">
@@ -197,14 +318,14 @@ export const DoctorsPage: React.FC = () => {
                   >
                     {doc.available ? 'Available' : 'Off duty'}
                   </button>
-                  {canManage && (
+                  {canEditThis && (
                     <button
                       type="button"
                       onClick={() => openEditModal(doc)}
                       className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800 cursor-pointer"
                     >
                       <Pencil className="w-3 h-3" />
-                      Edit profile
+                      {isDoctor && doc.id === user?.doctorId ? 'Edit my profile' : 'Edit profile'}
                     </button>
                   )}
                 </div>
@@ -238,7 +359,9 @@ export const DoctorsPage: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-                <span>Days: <strong className="text-slate-800">{doc.days.join(', ')}</strong></span>
+                <span>
+                  Days: <strong className="text-slate-800">{doc.days.join(', ')}</strong>
+                </span>
                 <div className="flex items-center gap-3">
                   {doc.showOnWebsite !== false && (
                     <span className="inline-flex items-center gap-1 text-teal-700 font-semibold">
@@ -251,10 +374,51 @@ export const DoctorsPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Admin ERP Login Controls */}
+              {canManage && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <ShieldCheck
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        doc.hasLogin && doc.loginActive !== false
+                          ? 'text-emerald-700'
+                          : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="font-medium text-slate-700 truncate">
+                      {doc.hasLogin
+                        ? doc.loginActive !== false
+                          ? `ERP Login: ${doc.loginUsername || doc.loginEmail}`
+                          : 'ERP Login Disabled'
+                        : 'No ERP Login'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openManageLogin(doc)}
+                      className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 font-semibold text-slate-700 cursor-pointer"
+                    >
+                      <KeyRound className="w-3 h-3 inline mr-1" />
+                      {doc.hasLogin ? 'Reset PW' : 'Enable Login'}
+                    </button>
+                    {doc.hasLogin && (
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleLoginActive(doc)}
+                        className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 font-semibold text-slate-600 cursor-pointer"
+                      >
+                        {doc.loginActive !== false ? 'Disable' : 'Enable'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Today's Queue Snapshot */}
               <div className="bg-slate-50 rounded-lg p-3.5 text-xs space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-800">Today's Token Queue</span>
+                  <span className="font-semibold text-slate-800">Today&apos;s Token Queue</span>
                   <span className="font-mono tabular-nums text-slate-600">
                     {docQueue.length} total · {waitingCount} waiting
                   </span>
@@ -340,7 +504,13 @@ export const DoctorsPage: React.FC = () => {
           setModalOpen(false);
           resetForm();
         }}
-        title={editingDoc ? `Edit ${editingDoc.name}` : 'Add New Doctor'}
+        title={
+          editingDoc
+            ? isEditingSelf
+              ? 'Edit My Doctor Profile'
+              : `Edit ${editingDoc.name}`
+            : 'Add New Doctor'
+        }
         subtitle="Changes sync automatically to your public Pro clinic website."
         size="lg"
       >
@@ -416,12 +586,13 @@ export const DoctorsPage: React.FC = () => {
                 className={inputClass}
               />
             </FormField>
-            <FormField label="Fee (PKR)">
+            <FormField label={feeLocked ? 'Fee (PKR · Admin only)' : 'Fee (PKR)'}>
               <input
                 type="number"
                 value={fee}
+                disabled={feeLocked}
                 onChange={(e) => setFee(e.target.value)}
-                className={`${inputClass} font-mono`}
+                className={`${inputClass} font-mono ${feeLocked ? 'bg-slate-100 text-slate-500' : ''}`}
               />
             </FormField>
             <FormField label="Room">
@@ -514,8 +685,74 @@ export const DoctorsPage: React.FC = () => {
               onChange={(e) => setShowOnWebsite(e.target.checked)}
               className="w-4 h-4 accent-teal-700"
             />
-            Show this doctor on the public clinic website & AI Booking Assistant
+            Show this doctor on the public clinic website &amp; AI Booking Assistant
           </label>
+
+          {/* Allow doctor ERP login toggle (Add mode only) */}
+          {!editingDoc && canManage && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-bold text-slate-900">Allow doctor ERP login?</div>
+                  <div className="text-xs text-slate-500">
+                    Creates a linked login scoped strictly to this doctor&apos;s queue, patients, and income.
+                  </div>
+                </div>
+                <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-white shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setAllowErpLogin(false)}
+                    className={`px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                      !allowErpLogin ? 'bg-slate-900 text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    No
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAllowErpLogin(true)}
+                    className={`px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                      allowErpLogin ? 'bg-teal-700 text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    Yes
+                  </button>
+                </div>
+              </div>
+
+              {allowErpLogin && (
+                <div className="grid sm:grid-cols-3 gap-3 pt-1">
+                  <FormField label="Login Email" required>
+                    <input
+                      type="email"
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
+                      placeholder={email || 'dr@clinic.pk'}
+                      className={inputClass}
+                    />
+                  </FormField>
+                  <FormField label="Username (optional)">
+                    <input
+                      type="text"
+                      value={loginUsername}
+                      onChange={(e) => setLoginUsername(e.target.value)}
+                      placeholder="dr.kamran"
+                      className={`${inputClass} font-mono`}
+                    />
+                  </FormField>
+                  <FormField label="Temp Password" required>
+                    <input
+                      type="password"
+                      value={tempPassword}
+                      onChange={(e) => setTempPassword(e.target.value)}
+                      placeholder="Min 6 chars"
+                      className={inputClass}
+                    />
+                  </FormField>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
             <button
@@ -534,7 +771,52 @@ export const DoctorsPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      {/* Manage Doctor ERP Login Modal */}
+      <Modal
+        open={Boolean(loginDoc)}
+        onClose={() => setLoginDoc(null)}
+        title={loginDoc?.hasLogin ? `Manage ERP Login — ${loginDoc.name}` : `Enable ERP Login — ${loginDoc?.name || ''}`}
+        subtitle="Doctor must change their password on their next sign-in."
+        size="sm"
+      >
+        <form onSubmit={(e) => void handleSaveDoctorLogin(e)} className="space-y-4">
+          <FormField label="Login Email" required>
+            <input
+              type="email"
+              value={mlEmail}
+              onChange={(e) => setMlEmail(e.target.value)}
+              className={inputClass}
+            />
+          </FormField>
+          <FormField label="Username">
+            <input
+              type="text"
+              value={mlUsername}
+              onChange={(e) => setMlUsername(e.target.value)}
+              placeholder="dr.name"
+              className={`${inputClass} font-mono`}
+            />
+          </FormField>
+          <FormField label={loginDoc?.hasLogin ? 'New Temp Password (optional)' : 'Temporary Password (6+ chars)'} required={!loginDoc?.hasLogin}>
+            <input
+              type="password"
+              value={mlPassword}
+              onChange={(e) => setMlPassword(e.target.value)}
+              placeholder="Min 6 characters"
+              className={inputClass}
+            />
+          </FormField>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setLoginDoc(null)} className={btnSecondary}>
+              Cancel
+            </button>
+            <button type="submit" disabled={mlSaving} className={btnPrimary}>
+              {mlSaving ? 'Saving...' : 'Save Login'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };
-

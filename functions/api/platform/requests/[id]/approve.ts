@@ -35,11 +35,65 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({ request, en
       plan: string;
       billing_cycle: string;
       status: string;
+      request_type?: string | null;
+      clinic_id?: string | null;
+      from_plan?: string | null;
+      to_plan?: string | null;
     }>();
 
   if (!subReq) return errorJson('Subscription request not found.', 404);
   if (subReq.status === 'Approved') return errorJson('Request is already approved.', 409);
 
+  // Branch A: Plan upgrade / downgrade request for an existing clinic
+  if (subReq.request_type === 'upgrade' && subReq.clinic_id) {
+    const targetPlan = ['Starter', 'Growth', 'Pro'].includes(String(body.plan || subReq.to_plan || subReq.plan))
+      ? String(body.plan || subReq.to_plan || subReq.plan)
+      : subReq.plan;
+
+    const existingClinic = await env.DB.prepare(
+      'SELECT id, name, slug, expires_at, plan FROM clinics WHERE id = ? LIMIT 1'
+    )
+      .bind(subReq.clinic_id)
+      .first<{ id: string; name: string; slug: string | null; expires_at: string | null; plan: string }>();
+
+    if (!existingClinic) {
+      return errorJson('Target clinic not found for this upgrade request.', 404);
+    }
+
+    const baseDate =
+      existingClinic.expires_at && new Date(existingClinic.expires_at).getTime() > Date.now()
+        ? existingClinic.expires_at
+        : undefined;
+    const nextExpiry = isValidIsoDate(body.expiresAt)
+      ? String(body.expiresAt).trim()
+      : computeExpiryDate('monthly', baseDate);
+    const websiteEnabled = targetPlan === 'Pro' ? 1 : 0;
+
+    await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE clinics SET plan = ?, billing_cycle = 'monthly', expires_at = ?, website_enabled = ?, updated_at = datetime('now') WHERE id = ?`
+      ).bind(targetPlan, nextExpiry, websiteEnabled, existingClinic.id),
+      env.DB.prepare(
+        `UPDATE settings SET plan = ?, website_enabled = ?, updated_at = datetime('now') WHERE clinic_id = ?`
+      ).bind(targetPlan, websiteEnabled, existingClinic.id),
+      env.DB.prepare(
+        `UPDATE subscription_requests SET status = 'Approved', reject_reason = '', reviewed_by = ?, reviewed_at = datetime('now') WHERE id = ?`
+      ).bind(auth.session.name, reqId),
+    ]);
+
+    return json({
+      ok: true,
+      upgraded: true,
+      clinicId: existingClinic.id,
+      clinicName: existingClinic.name,
+      slug: existingClinic.slug || '',
+      plan: targetPlan,
+      websiteEnabled: Boolean(websiteEnabled),
+      expiresAt: nextExpiry,
+    });
+  }
+
+  // Branch B: New clinic purchase & provisioning
   const clinicName = cleanStr(body.clinicName, 120) || subReq.clinic_name;
   const ownerName = cleanStr(body.ownerName, 100) || subReq.owner_name;
   const email = (cleanStr(body.email, 120) || subReq.email).toLowerCase();
@@ -169,6 +223,7 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({ request, en
       email,
       tempPassword,
       slug,
+      softwareLoginPath: `#/software/${slug}/login`,
       websitePath: `#/clinic/${slug}`,
       aiBookingPath: `#/clinic/${slug}?book=1`,
     },

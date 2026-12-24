@@ -5,6 +5,7 @@ import {
   parseJsonObjectArray,
   publicJson,
   publicOptions,
+  validatePublicApiAccess,
 } from '../../../_lib';
 import { PagesFunction } from '../../../_types';
 
@@ -18,7 +19,7 @@ export const onRequestGet: PagesFunction<{ slug: string }> = async ({ request, e
 
   const clinic = await env.DB.prepare(
     `SELECT id, name, slug, city, plan, status, primary_color, logo_data_url,
-            custom_domain, website_enabled, phone, address
+            custom_domain, website_enabled, phone, address, api_key_hash, allowed_origins
      FROM clinics
      WHERE lower(slug) = ? AND id != 'platform' AND status != 'removed'
      LIMIT 1`
@@ -31,6 +32,17 @@ export const onRequestGet: PagesFunction<{ slug: string }> = async ({ request, e
   }
 
   const clinicId = String(clinic.id);
+  const access = await validatePublicApiAccess(
+    request,
+    env,
+    {
+      id: clinicId,
+      api_key_hash: clinic.api_key_hash ? String(clinic.api_key_hash) : null,
+      allowed_origins: clinic.allowed_origins ? String(clinic.allowed_origins) : '',
+    },
+    `clinic:${slug}`
+  );
+  if (!access.ok) return access.response;
   const plan = String(clinic.plan || 'Starter');
   const proEnabled = isProPlan(plan);
   const clinicActive = String(clinic.status || 'active').toLowerCase() === 'active';

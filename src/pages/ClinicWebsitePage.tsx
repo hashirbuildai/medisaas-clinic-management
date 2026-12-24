@@ -8,12 +8,14 @@ import {
   Hash,
   Lock,
   MapPin,
+  Menu,
   MessageCircle,
   Phone,
   ShieldCheck,
   Sparkles,
   Star,
   Stethoscope,
+  X,
 } from 'lucide-react';
 import {
   AiBookingAssistant,
@@ -118,6 +120,41 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
   const [preselectKey, setPreselectKey] = useState(0);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState('services');
+
+  // Inline same-page Token Status checker
+  const [tokPhone, setTokPhone] = useState('');
+  const [tokNum, setTokNum] = useState('');
+  const [tokLoading, setTokLoading] = useState(false);
+  const [tokError, setTokError] = useState('');
+  const [tokResult, setTokResult] = useState<PublicTokenLookupResult | null>(null);
+
+  const scrollToSection = useCallback((sectionId: string) => {
+    setMobileMenuOpen(false);
+    setActiveSection(sectionId);
+    const el = document.getElementById(sectionId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, []);
+
+  useEffect(() => {
+    const ids = ['services', 'doctors', 'timings', 'location', 'token-status', 'faq'];
+    const handleScroll = () => {
+      const y = window.scrollY + 120;
+      let current = 'services';
+      for (const id of ids) {
+        const el = document.getElementById(id);
+        if (el && el.offsetTop <= y) {
+          current = id;
+        }
+      }
+      setActiveSection(current);
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
 
   // Build offline/preview bundle from a snapshot of local store
   const buildDemoBundleFromSnapshot = useCallback(
@@ -489,6 +526,28 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
     setAssistantOpen(true);
   };
 
+  const handleInlineTokenSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTokError('');
+    setTokResult(null);
+    const parsedNum = Number(tokNum);
+    if (!tokPhone.trim() || !Number.isFinite(parsedNum) || parsedNum <= 0) {
+      setTokError('Enter a valid phone number and token number.');
+      return;
+    }
+    setTokLoading(true);
+    try {
+      const res = await handleCheckTokenStatus(tokPhone.trim(), Math.round(parsedNum));
+      if (!res.ok || !res.token) {
+        setTokError(res.error || 'Token not found.');
+      } else {
+        setTokResult(res.token);
+      }
+    } finally {
+      setTokLoading(false);
+    }
+  };
+
   const mapEmbedUrl = useMemo(() => {
     if (!bundle) return '';
     return getEmbedMapUrl(bundle.clinic.mapsUrl, bundle.clinic.address, bundle.clinic.city);
@@ -625,7 +684,14 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <a href={`#/clinic/${clinic.slug}`} className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+          >
             <div
               className="w-9 h-9 rounded-xl text-white font-bold text-sm flex items-center justify-center shrink-0 overflow-hidden"
               style={{ backgroundColor: primaryColor }}
@@ -650,45 +716,89 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
                 {clinic.city}
               </div>
             </div>
-          </a>
+          </button>
 
-          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600">
-            <a href="#services" className="hover:text-slate-900">
-              Services
-            </a>
-            <a href="#doctors" className="hover:text-slate-900">
-              Doctors
-            </a>
-            <a href="#location" className="hover:text-slate-900">
-              Timings & Location
-            </a>
-            <a href="#faq" className="hover:text-slate-900">
-              FAQ
-            </a>
-            <a href={`#/clinic/${clinic.slug}/token`} className="hover:text-slate-900">
-              Token Status
-            </a>
+          <nav className="hidden lg:flex items-center gap-5 text-sm font-medium">
+            {[
+              { id: 'services', label: 'Services' },
+              { id: 'doctors', label: 'Doctors' },
+              { id: 'timings', label: 'Timings' },
+              { id: 'location', label: 'Location' },
+              { id: 'token-status', label: 'Check Token' },
+              { id: 'faq', label: 'FAQ' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => scrollToSection(item.id)}
+                className={`cursor-pointer transition-colors whitespace-nowrap pb-0.5 ${
+                  activeSection === item.id
+                    ? 'text-slate-950 font-bold border-b-2 border-teal-700'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
-            <a
-              href={`#/clinic/${clinic.slug}/token`}
-              className="lg:hidden inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 min-h-[40px]"
-            >
-              <Hash className="w-3.5 h-3.5" />
-              Token
-            </a>
             <button
               type="button"
               onClick={openAssistantGeneral}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white min-h-[42px] hover:opacity-95 transition"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white min-h-[42px] hover:opacity-95 transition cursor-pointer"
               style={{ backgroundColor: primaryColor }}
             >
               <Calendar className="w-4 h-4" />
               Book Now
             </button>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Toggle menu"
+              className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
           </div>
         </div>
+
+        {mobileMenuOpen && (
+          <div className="lg:hidden border-t border-slate-200 bg-white px-4 py-3 space-y-1 shadow-lg">
+            {[
+              { id: 'services', label: 'Services' },
+              { id: 'doctors', label: 'Doctors' },
+              { id: 'timings', label: 'Timings' },
+              { id: 'location', label: 'Location' },
+              { id: 'token-status', label: 'Check Token' },
+              { id: 'faq', label: 'FAQ' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => scrollToSection(item.id)}
+                className={`w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer ${
+                  activeSection === item.id
+                    ? 'bg-teal-50 text-teal-800'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                openAssistantGeneral();
+              }}
+              className="w-full mt-2 rounded-xl py-2.5 px-4 text-sm font-bold text-white cursor-pointer"
+              style={{ backgroundColor: primaryColor }}
+            >
+              Book Appointment
+            </button>
+          </div>
+        )}
       </header>
 
       {/* Hero Section */}
@@ -809,7 +919,7 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
 
       {/* Services */}
       {services.length > 0 && (
-        <section id="services" className="bg-slate-50 border-y border-slate-200/80 py-14 sm:py-18">
+        <section id="services" className="scroll-mt-20 bg-slate-50 border-y border-slate-200/80 py-14 sm:py-18">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
@@ -858,7 +968,7 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
       )}
 
       {/* Doctors */}
-      <section id="doctors" className="max-w-6xl mx-auto px-4 sm:px-6 py-14 sm:py-18 space-y-8">
+      <section id="doctors" className="scroll-mt-20 max-w-6xl mx-auto px-4 sm:px-6 py-14 sm:py-18 space-y-8">
         <div>
           <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
             Meet our Doctors
@@ -967,7 +1077,7 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
       )}
 
       {/* Location & Timings */}
-      <section id="location" className="max-w-6xl mx-auto px-4 sm:px-6 py-14 sm:py-18">
+      <section id="location" className="scroll-mt-20 max-w-6xl mx-auto px-4 sm:px-6 py-14 sm:py-18">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           <div className="lg:col-span-5 space-y-5 flex flex-col justify-center">
             <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
@@ -984,7 +1094,7 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
                   </div>
                 </div>
               </div>
-              <div className="flex items-start gap-3">
+              <div id="timings" className="scroll-mt-24 flex items-start gap-3">
                 <Clock className="w-5 h-5 shrink-0 mt-0.5" style={{ color: primaryColor }} />
                 <div>
                   <div className="font-semibold text-slate-900">Working Days & Hours</div>
@@ -1081,9 +1191,77 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
         </section>
       )}
 
+      {/* Inline Live Token Status */}
+      <section id="token-status" className="scroll-mt-20 max-w-6xl mx-auto px-4 sm:px-6 py-14">
+        <div className="rounded-3xl bg-slate-50 border border-slate-200 p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+          <div className="lg:col-span-6 space-y-2.5">
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 flex items-center gap-2.5">
+              <Hash className="w-6 h-6" style={{ color: primaryColor }} />
+              Check Live Token Status
+            </h2>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Already booked a visit? Enter the phone number and token number from your confirmation to see how many patients are ahead of you right now.
+            </p>
+          </div>
+          <form onSubmit={(e) => void handleInlineTokenSubmit(e)} className="lg:col-span-6 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <input
+                type="tel"
+                value={tokPhone}
+                onChange={(e) => setTokPhone(e.target.value)}
+                placeholder="Phone (0300-1234567)"
+                className="sm:col-span-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm min-h-[44px]"
+              />
+              <input
+                type="number"
+                min={1}
+                value={tokNum}
+                onChange={(e) => setTokNum(e.target.value)}
+                placeholder="Token #"
+                className="rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-mono min-h-[44px]"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={tokLoading}
+              className="w-full sm:w-auto rounded-xl px-6 py-2.5 text-sm font-bold text-white min-h-[44px] cursor-pointer"
+              style={{ backgroundColor: primaryColor }}
+            >
+              {tokLoading ? 'Checking...' : 'Check My Token'}
+            </button>
+            {tokError && (
+              <div className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                {tokError}
+              </div>
+            )}
+            {tokResult && (
+              <div className="rounded-xl bg-white border border-slate-200 p-4 space-y-1.5 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-extrabold text-lg text-slate-900 tabular-nums">
+                    Token #{tokResult.tokenNumber}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 text-xs font-bold">
+                    {tokResult.status}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-600">
+                  {tokResult.doctorName}
+                  {tokResult.room ? ` (${tokResult.room})` : ''} · {tokResult.date} at {tokResult.time}
+                </div>
+                {tokResult.status === 'Waiting' && (
+                  <div className="text-xs font-bold text-teal-800">
+                    Patients ahead of you: {tokResult.patientsAhead}
+                  </div>
+                )}
+              </div>
+            )}
+          </form>
+        </div>
+      </section>
+
       {/* FAQ */}
       {faqs.length > 0 && (
-        <section id="faq" className="max-w-3xl mx-auto px-4 sm:px-6 py-14 sm:py-18 space-y-6">
+        <section id="faq" className="scroll-mt-20 max-w-3xl mx-auto px-4 sm:px-6 py-14 sm:py-18 space-y-6">
           <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 text-center">
             Frequently Asked Questions
           </h2>
@@ -1129,10 +1307,16 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
               </div>
             </div>
             <div className="flex flex-wrap gap-4 text-xs font-medium">
-              <a href={`#/clinic/${clinic.slug}/token`} className="hover:text-white">
+              <button type="button" onClick={() => scrollToSection('services')} className="hover:text-white cursor-pointer">
+                Services
+              </button>
+              <button type="button" onClick={() => scrollToSection('doctors')} className="hover:text-white cursor-pointer">
+                Doctors
+              </button>
+              <button type="button" onClick={() => scrollToSection('token-status')} className="hover:text-white cursor-pointer">
                 Check Token Status
-              </a>
-              <button type="button" onClick={openAssistantGeneral} className="hover:text-white">
+              </button>
+              <button type="button" onClick={openAssistantGeneral} className="hover:text-white cursor-pointer">
                 Book Appointment
               </button>
               <a href="#/" className="hover:text-white">

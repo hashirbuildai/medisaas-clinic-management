@@ -7,6 +7,7 @@ import {
   Hash,
   Lock,
   MapPin,
+  Menu,
   MessageCircle,
   Phone,
   ShieldCheck,
@@ -19,6 +20,11 @@ const CLINIC_SLUG = (import.meta.env.VITE_CLINIC_SLUG as string | undefined) || 
 const API_BASE_URL = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined) || 'https://medisaas-clinic.pages.dev'
 ).replace(/\/+$/, '');
+const API_KEY = (import.meta.env.VITE_API_KEY as string | undefined) || '';
+const apiHeaders = (extra?: Record<string, string>): Record<string, string> => ({
+  ...(API_KEY ? { 'X-Api-Key': API_KEY } : {}),
+  ...(extra || {}),
+});
 
 interface ClinicProfile {
   slug: string;
@@ -124,9 +130,35 @@ export default function App() {
   const [tokNum, setTokNum] = useState('');
   const [tokResult, setTokResult] = useState<TokenInfo | null>(null);
   const [tokError, setTokError] = useState('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState('services');
+
+  const scrollToSection = (sectionId: string) => {
+    setMobileMenuOpen(false);
+    setActiveSection(sectionId);
+    const el = document.getElementById(sectionId);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/api/public/clinic/${encodeURIComponent(CLINIC_SLUG)}`)
+    const ids = ['services', 'doctors', 'timings', 'location', 'token-status', 'faq'];
+    const onScroll = () => {
+      const y = window.scrollY + 120;
+      let curr = 'services';
+      for (const id of ids) {
+        const el = document.getElementById(id);
+        if (el && el.offsetTop <= y) curr = id;
+      }
+      setActiveSection(curr);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/api/public/clinic/${encodeURIComponent(CLINIC_SLUG)}`, {
+      headers: apiHeaders(),
+    })
       .then(async (res) => {
         const data = (await res.json()) as {
           error?: string;
@@ -254,7 +286,14 @@ export default function App() {
     <div className="min-h-screen bg-white text-slate-900">
       <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200">
         <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="flex items-center gap-2.5 min-w-0 cursor-pointer text-left"
+          >
             <div
               className="w-9 h-9 rounded-xl text-white font-bold text-sm flex items-center justify-center shrink-0 overflow-hidden"
               style={{ backgroundColor: primary }}
@@ -266,24 +305,95 @@ export default function App() {
               )}
             </div>
             <span className="font-bold truncate">{clinic.name}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setConfirmation(null);
-              setBookOpen(true);
-            }}
-            className="rounded-xl px-4 py-2 text-sm font-semibold text-white min-h-[40px]"
-            style={{ backgroundColor: primary }}
-          >
-            Book Appointment
           </button>
+
+          <nav className="hidden md:flex items-center gap-5 text-sm font-medium">
+            {[
+              { id: 'services', label: 'Services' },
+              { id: 'doctors', label: 'Doctors' },
+              { id: 'timings', label: 'Timings' },
+              { id: 'location', label: 'Location' },
+              { id: 'token-status', label: 'Check Token' },
+              { id: 'faq', label: 'FAQ' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => scrollToSection(item.id)}
+                className={`cursor-pointer whitespace-nowrap pb-0.5 ${
+                  activeSection === item.id
+                    ? 'text-slate-950 font-bold border-b-2 border-teal-700'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmation(null);
+                setBookOpen(true);
+              }}
+              className="hidden sm:inline-flex rounded-xl px-4 py-2 text-sm font-semibold text-white min-h-[40px] cursor-pointer"
+              style={{ backgroundColor: primary }}
+            >
+              Book
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Toggle menu"
+              className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-lg border border-slate-200 text-slate-700"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </div>
         </div>
+
+        {mobileMenuOpen && (
+          <div className="md:hidden border-t border-slate-200 bg-white px-4 py-3 space-y-1 shadow-lg">
+            {[
+              { id: 'services', label: 'Services' },
+              { id: 'doctors', label: 'Doctors' },
+              { id: 'timings', label: 'Timings' },
+              { id: 'location', label: 'Location' },
+              { id: 'token-status', label: 'Check Token' },
+              { id: 'faq', label: 'FAQ' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => scrollToSection(item.id)}
+                className={`w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold ${
+                  activeSection === item.id ? 'bg-teal-50 text-teal-800' : 'text-slate-700'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setConfirmation(null);
+                setBookOpen(true);
+              }}
+              className="w-full mt-2 rounded-xl py-2.5 text-sm font-bold text-white"
+              style={{ backgroundColor: primary }}
+            >
+              Book Appointment
+            </button>
+          </div>
+        )}
       </header>
 
       <section className="bg-slate-900 text-white py-16 sm:py-24 px-4">
         <div className="max-w-5xl mx-auto space-y-5">
-          <div className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-xs">
+          <div id="timings" className="scroll-mt-24 inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-xs">
             <Clock className="w-3.5 h-3.5" />
             <span>
               {(clinic.workingDays || []).join(', ')} · {clinic.openTime} – {clinic.closeTime}
@@ -329,7 +439,7 @@ export default function App() {
       </section>
 
       {services.length > 0 && (
-        <section className="max-w-5xl mx-auto px-4 py-14 space-y-6">
+        <section id="services" className="scroll-mt-20 max-w-5xl mx-auto px-4 py-14 space-y-6">
           <h2 className="text-2xl font-bold">Services & Fees</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {services.map((s) => (
@@ -348,7 +458,7 @@ export default function App() {
       )}
 
       {doctors.length > 0 && (
-        <section className="bg-slate-50 border-y border-slate-200 py-14 px-4">
+        <section id="doctors" className="scroll-mt-20 bg-slate-50 border-y border-slate-200 py-14 px-4">
           <div className="max-w-5xl mx-auto space-y-6">
             <h2 className="text-2xl font-bold">Our Doctors</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -394,7 +504,7 @@ export default function App() {
       )}
 
       {/* Live Token Status */}
-      <section className="max-w-5xl mx-auto px-4 py-14 grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
+      <section id="token-status" className="scroll-mt-20 max-w-5xl mx-auto px-4 py-14 grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
         <div className="space-y-3">
           <h2 className="text-2xl font-bold flex items-center gap-2">
             <Hash className="w-5 h-5" style={{ color: primary }} />
@@ -404,7 +514,7 @@ export default function App() {
             Enter your phone number and token number to see live queue progress. Other patients’
             names are never displayed.
           </p>
-          <div className="text-sm text-slate-700 flex items-start gap-2 pt-2">
+          <div id="location" className="scroll-mt-24 text-sm text-slate-700 flex items-start gap-2 pt-2">
             <MapPin className="w-4 h-4 shrink-0 mt-0.5" style={{ color: primary }} />
             <span>
               {clinic.address}, {clinic.city}
@@ -455,7 +565,7 @@ export default function App() {
       </section>
 
       {faqs.length > 0 && (
-        <section className="max-w-3xl mx-auto px-4 pb-14 space-y-4">
+        <section id="faq" className="scroll-mt-20 max-w-3xl mx-auto px-4 pb-14 space-y-4">
           <h2 className="text-2xl font-bold">FAQ</h2>
           {faqs.map((f, i) => (
             <div key={i} className="rounded-xl border border-slate-200 p-4 space-y-1">

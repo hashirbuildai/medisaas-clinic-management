@@ -138,14 +138,14 @@ export function computeExpiryDate(cycle: BillingCycle, baseIso?: string): string
   if (Number.isNaN(d.getTime())) {
     const f = new Date();
     f.setDate(f.getDate() + (cycle === 'yearly' ? 365 : 30));
-    return f.toISOString().slice(0, 10);
+    return formatKarachiISO(f);
   }
   if (cycle === 'yearly') {
     d.setFullYear(d.getFullYear() + 1);
   } else {
     d.setDate(d.getDate() + 30);
   }
-  return d.toISOString().slice(0, 10);
+  return formatKarachiISO(d);
 }
 
 export function normalizeRole(role: string | undefined | null): UserRole {
@@ -183,21 +183,33 @@ export function isClinicAdminRole(role: UserRole | string): boolean {
   return r === 'super_admin' || r === 'admin';
 }
 
+export function formatKarachiISO(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Karachi',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
 export function todayISO(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return formatKarachiISO(new Date());
 }
 
 export function offsetDateISO(daysOffset: number): string {
   const d = new Date();
   d.setDate(d.getDate() + daysOffset);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return formatKarachiISO(d);
+}
+
+export function formatPKTTime(date: Date): string {
+  return date.toLocaleTimeString('en-GB', {
+    timeZone: 'Asia/Karachi',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
 }
 
 export function formatPKR(amount: number): string {
@@ -241,7 +253,7 @@ export function canAccessRoute(role: UserRole, path: string): boolean {
   if (path === '/platform-admin') {
     return r === 'platform_admin';
   }
-  if (path === '/staff' || path === '/settings') {
+  if (path === '/staff' || path === '/settings' || path === '/your-plan') {
     return r === 'super_admin' || r === 'admin';
   }
   if (path === '/reports') {

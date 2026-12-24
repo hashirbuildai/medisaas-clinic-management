@@ -98,7 +98,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
     statements.push(
       env.DB.prepare(
         `INSERT INTO users (id, clinic_id, name, username, email, password_hash, role, must_change_password, guidance_seen, active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 1)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 1)`
       ).bind(makeId('usr'), clinicId, name, username || null, email, passwordHash, role)
     );
   }

@@ -16,10 +16,11 @@ import {
   X,
   Plus,
   PlayCircle,
+  CreditCard,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { canAccessRoute, formatRoleLabel } from '../utils';
-import { navigate } from '../router';
+import { navigate, softwarePath } from '../router';
 import { Avatar } from './UI';
 
 interface NavItem {
@@ -36,8 +37,9 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Appointments', shortLabel: 'Queue', path: '/appointments', icon: CalendarClock, mobilePrimary: true },
   { label: 'Doctors & Schedule', shortLabel: 'Doctors', path: '/doctors', icon: Stethoscope },
   { label: 'Billing', shortLabel: 'Billing', path: '/billing', icon: Receipt, mobilePrimary: true },
-  { label: 'Staff & Roles', shortLabel: 'Staff', path: '/staff', icon: UserCog },
+  { label: 'Admins & Users', shortLabel: 'Users', path: '/staff', icon: UserCog },
   { label: 'Reports', shortLabel: 'Reports', path: '/reports', icon: BarChart3 },
+  { label: 'Your Plan', shortLabel: 'Plan', path: '/your-plan', icon: CreditCard },
   { label: 'Settings', shortLabel: 'Settings', path: '/settings', icon: Settings },
 ];
 
@@ -72,9 +74,10 @@ export const BrandMark: React.FC<{
 
 export const AppLayout: React.FC<{
   currentPath: string;
+  clinicSlug?: string;
   onOpenGuidance?: () => void;
   children: React.ReactNode;
-}> = ({ currentPath, onOpenGuidance, children }) => {
+}> = ({ currentPath, clinicSlug, onOpenGuidance, children }) => {
   const { state, dataMode, logout } = useStore();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -86,6 +89,7 @@ export const AppLayout: React.FC<{
   const role = user?.role || 'receptionist';
   const isDemo = dataMode !== 'api';
   const brandColor = state.settings.primaryColor || '#0F766E';
+  const activeSlug = clinicSlug || user?.clinicSlug || state.settings.slug || '';
 
   const visibleNav = useMemo(
     () => NAV_ITEMS.filter((item) => canAccessRoute(role, item.path)),
@@ -147,18 +151,23 @@ export const AppLayout: React.FC<{
   };
 
   const handleNavClick = (path: string) => {
-    navigate(path);
+    navigate(softwarePath(activeSlug, path));
     setMobileMenuOpen(false);
   };
 
   const handleLogout = () => {
+    const slugForLogin = activeSlug;
     logout();
-    navigate('/login');
+    if (slugForLogin) {
+      navigate(`/software/${encodeURIComponent(slugForLogin)}/login`);
+    } else {
+      navigate('/');
+    }
   };
 
   const handleGuidanceClick = () => {
     if (onOpenGuidance) onOpenGuidance();
-    else navigate('/guidance');
+    else navigate(softwarePath(activeSlug, '/guidance'));
   };
 
   return (
@@ -175,7 +184,7 @@ export const AppLayout: React.FC<{
           }`}
         >
           <a
-            href="#/dashboard"
+            href={`#${softwarePath(activeSlug, '/dashboard')}`}
             className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 rounded-lg min-w-0"
           >
             <BrandMark
@@ -396,7 +405,7 @@ export const AppLayout: React.FC<{
                               onClick={() => {
                                 setSearchFocused(false);
                                 setSearchQuery('');
-                                navigate(`/patient/${p.id}`);
+                                navigate(softwarePath(activeSlug, `/patient/${p.id}`));
                               }}
                               className="w-full flex items-center justify-between px-2.5 py-2 text-left text-sm hover:bg-slate-50 rounded-lg cursor-pointer"
                             >
@@ -416,7 +425,7 @@ export const AppLayout: React.FC<{
                               onClick={() => {
                                 setSearchFocused(false);
                                 setSearchQuery('');
-                                navigate('/doctors');
+                                navigate(softwarePath(activeSlug, '/doctors'));
                               }}
                               className="w-full flex items-center justify-between px-2.5 py-2 text-left text-sm hover:bg-slate-50 rounded-lg cursor-pointer"
                             >
@@ -436,7 +445,7 @@ export const AppLayout: React.FC<{
                               onClick={() => {
                                 setSearchFocused(false);
                                 setSearchQuery('');
-                                navigate('/billing');
+                                navigate(softwarePath(activeSlug, '/billing'));
                               }}
                               className="w-full flex items-center justify-between px-2.5 py-2 text-left text-sm hover:bg-slate-50 rounded-lg cursor-pointer"
                             >

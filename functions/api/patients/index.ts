@@ -5,14 +5,30 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
   const auth = await requireAuth(request, env);
   if ('response' in auth) return auth.response;
 
-  const { clinicId } = auth.session;
-  const { results } = await env.DB.prepare(
-    `SELECT id, mrn, name, age, gender, phone, cnic, blood_group AS bloodGroup, city, allergies,
-            chronic_conditions AS chronicConditions, created_at AS createdAt, last_visit AS lastVisit
-     FROM patients WHERE clinic_id = ? ORDER BY created_at DESC, rowid DESC`
-  )
-    .bind(clinicId)
-    .all();
+  const { clinicId, role, doctorId } = auth.session;
+  const isDoctorScoped = role === 'doctor' && Boolean(doctorId);
+
+  const { results } = isDoctorScoped
+    ? await env.DB.prepare(
+        `SELECT p.id, p.mrn, p.name, p.age, p.gender, p.phone, p.cnic, p.blood_group AS bloodGroup, p.city, p.allergies,
+                p.chronic_conditions AS chronicConditions, p.created_at AS createdAt, p.last_visit AS lastVisit
+         FROM patients p
+         WHERE p.clinic_id = ?
+           AND (
+             EXISTS (SELECT 1 FROM appointments a WHERE a.clinic_id = p.clinic_id AND a.patient_id = p.id AND a.doctor_id = ?)
+             OR EXISTS (SELECT 1 FROM prescriptions rx WHERE rx.clinic_id = p.clinic_id AND rx.patient_id = p.id AND rx.doctor_id = ?)
+           )
+         ORDER BY p.created_at DESC, p.rowid DESC`
+      )
+        .bind(clinicId, doctorId, doctorId)
+        .all()
+    : await env.DB.prepare(
+        `SELECT id, mrn, name, age, gender, phone, cnic, blood_group AS bloodGroup, city, allergies,
+                chronic_conditions AS chronicConditions, created_at AS createdAt, last_visit AS lastVisit
+         FROM patients WHERE clinic_id = ? ORDER BY created_at DESC, rowid DESC`
+      )
+        .bind(clinicId)
+        .all();
 
   return json({ patients: results });
 };

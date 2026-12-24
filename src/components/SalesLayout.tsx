@@ -63,20 +63,6 @@ export const SalesLayout: React.FC<{
           <div className="hidden md:flex items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => handleNav('/platform-admin')}
-              className="px-3 py-2 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer whitespace-nowrap"
-            >
-              Platform Admin
-            </button>
-            <button
-              type="button"
-              onClick={() => handleNav('/login')}
-              className="px-4 py-2 text-sm font-semibold text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer min-h-[42px] whitespace-nowrap"
-            >
-              Clinic Login
-            </button>
-            <button
-              type="button"
               onClick={() => handleNav('/pricing')}
               className="px-4 py-2 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors cursor-pointer min-h-[42px] whitespace-nowrap"
             >
@@ -114,24 +100,10 @@ export const SalesLayout: React.FC<{
             <div className="pt-2 border-t border-slate-100 space-y-2">
               <button
                 type="button"
-                onClick={() => handleNav('/login')}
-                className="w-full px-4 py-3 rounded-lg text-base font-semibold text-slate-800 border border-slate-300 min-h-[46px]"
-              >
-                Clinic Login
-              </button>
-              <button
-                type="button"
                 onClick={() => handleNav('/pricing')}
                 className="w-full px-4 py-3 rounded-lg text-base font-semibold text-white bg-teal-700 min-h-[46px]"
               >
-                View Plans & Pricing
-              </button>
-              <button
-                type="button"
-                onClick={() => handleNav('/platform-admin')}
-                className="w-full px-4 py-2.5 text-sm font-medium text-slate-500 text-center"
-              >
-                Platform Admin Console
+                View Plans &amp; Pricing
               </button>
             </div>
           </div>
@@ -186,19 +158,18 @@ export const SalesLayout: React.FC<{
           </div>
 
           <div className="space-y-2.5 text-sm">
-            <h3 className="font-semibold text-white">Portals</h3>
+            <h3 className="font-semibold text-white">Company</h3>
             <ul className="space-y-2 text-slate-400">
-              <li>
-                <button type="button" onClick={() => handleNav('/login')} className="hover:text-white cursor-pointer">
-                  Clinic Software Login
+              <li className="text-slate-400">Lahore · Karachi · Islamabad</li>
+              <li className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => handleNav('/platform-admin')}
+                  className="text-xs text-slate-500 hover:text-slate-300 cursor-pointer"
+                >
+                  Platform Admin
                 </button>
               </li>
-              <li>
-                <button type="button" onClick={() => handleNav('/platform-admin')} className="hover:text-white cursor-pointer">
-                  Platform Admin Panel
-                </button>
-              </li>
-              <li className="text-slate-500 pt-1">Lahore · Karachi · Islamabad</li>
             </ul>
           </div>
         </div>
