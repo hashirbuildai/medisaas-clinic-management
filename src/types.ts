@@ -1,6 +1,14 @@
-export type UserRole = 'Admin' | 'Doctor' | 'Receptionist' | 'Nurse';
+export type UserRole =
+  | 'platform_admin'
+  | 'super_admin'
+  | 'admin'
+  | 'doctor'
+  | 'receptionist'
+  | 'nurse';
 
 export type PlanTier = 'Starter' | 'Growth' | 'Pro';
+
+export type BillingCycle = 'monthly' | 'yearly';
 
 export type Gender = 'Male' | 'Female' | 'Other';
 
@@ -14,18 +22,30 @@ export type BillItemCategory = 'Consultation' | 'Lab' | 'Medicine' | 'Procedure'
 
 export type PaymentMethod = 'Cash' | 'JazzCash' | 'EasyPaisa' | 'Card' | 'Bank Transfer';
 
+export type ManualPaymentMethod = 'Bank Transfer' | 'JazzCash' | 'EasyPaisa';
+
+export type SubscriptionRequestStatus = 'Pending' | 'Approved' | 'Rejected';
+
+export type ClinicStatus = 'active' | 'hold' | 'banned' | 'removed' | 'suspended';
+
 export interface AuthUser {
   id: string;
   name: string;
+  username?: string;
   email: string;
   role: UserRole;
   doctorId?: string;
+  clinicId?: string;
+  mustChangePassword?: boolean;
+  guidanceSeen?: boolean;
 }
 
 export interface RegisteredAccount {
   id: string;
+  clinicId?: string;
   clinicName: string;
   ownerName: string;
+  username?: string;
   email: string;
   phone: string;
   city: string;
@@ -33,12 +53,63 @@ export interface RegisteredAccount {
   plan: PlanTier;
   role: UserRole;
   doctorId?: string;
+  mustChangePassword?: boolean;
+  guidanceSeen?: boolean;
+}
+
+export interface SubscriptionRequest {
+  id: string;
+  referenceNo: string;
+  clinicName: string;
+  ownerName: string;
+  email: string;
+  phone: string;
+  city: string;
+  plan: PlanTier;
+  billingCycle: BillingCycle;
+  amountPkr: number;
+  paymentMethod: ManualPaymentMethod;
+  transactionId: string;
+  screenshotName?: string;
+  screenshotType?: string;
+  screenshotDataUrl?: string;
+  hasScreenshot?: boolean;
+  notes?: string;
+  status: SubscriptionRequestStatus;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  createdClinicId?: string;
+  createdAt: string;
+  isDemo?: boolean;
+}
+
+export interface ClientClinic {
+  id: string;
+  name: string;
+  ownerName: string;
+  email: string;
+  phone: string;
+  city: string;
+  plan: PlanTier;
+  billingCycle: BillingCycle;
+  status: ClinicStatus;
+  primaryColor: string;
+  logoDataUrl?: string;
+  guidanceVideoUrl?: string;
+  superAdminUsername?: string;
+  superAdminEmail?: string;
+  expiresAt?: string;
+  removedAt?: string;
+  usersCount?: number;
+  patientsCount?: number;
+  createdAt: string;
 }
 
 export interface ClinicSettings {
   clinicName: string;
   logoInitials: string;
   logoDataUrl?: string;
+  primaryColor?: string;
   ownerName: string;
   email: string;
   phone: string;
@@ -54,6 +125,10 @@ export interface ClinicSettings {
   taxPercent: number;
   receiptFooter: string;
   registrationNo: string;
+  guidanceVideoUrl?: string;
+  guidanceVideoTitle?: string;
+  guidanceVideoHasFile?: boolean;
+  guidanceVideoDemoDataUrl?: string;
 }
 
 export interface VitalRecord {
@@ -163,6 +238,7 @@ export interface Bill {
 export interface StaffMember {
   id: string;
   name: string;
+  username?: string;
   email: string;
   phone: string;
   role: UserRole;
@@ -205,5 +281,7 @@ export interface ClinicDataState {
   staff: StaffMember[];
   files: PatientFile[];
   accounts: RegisteredAccount[];
+  subscriptionRequests: SubscriptionRequest[];
+  clientClinics: ClientClinic[];
   currentUser: AuthUser | null;
 }

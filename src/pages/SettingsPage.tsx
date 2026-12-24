@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Save, RotateCcw, Download, Users, ArrowRight, Upload, Trash2 } from 'lucide-react';
+import { Save, RotateCcw, Download, Users, ArrowRight, Upload, Trash2, PlayCircle, Video } from 'lucide-react';
 import { useStore } from '../store';
 import { navigate } from '../router';
 import { PlanTier } from '../types';
@@ -16,14 +16,16 @@ import {
 } from '../components/UI';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const BRAND_COLORS = ['#0F766E', '#0369A1', '#1D4ED8', '#0F172A', '#047857', '#7C3AED'];
 
-export const SettingsPage: React.FC = () => {
-  const { state, dataMode, updateSettings, resetDemoData, showToast } = useStore();
+export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpenGuidance }) => {
+  const { state, dataMode, updateSettings, uploadGuidanceVideo, resetDemoData, showToast } = useStore();
   const s = state.settings;
 
   const [clinicName, setClinicName] = useState(s.clinicName);
   const [logoInitials, setLogoInitials] = useState(s.logoInitials || 'SC');
   const [logoDataUrl, setLogoDataUrl] = useState(s.logoDataUrl || '');
+  const [primaryColor, setPrimaryColor] = useState(s.primaryColor || '#0F766E');
   const [ownerName, setOwnerName] = useState(s.ownerName);
   const [email, setEmail] = useState(s.email);
   const [phone, setPhone] = useState(s.phone);
@@ -39,13 +41,20 @@ export const SettingsPage: React.FC = () => {
   const [emergencyFee, setEmergencyFee] = useState(String(s.emergencyFee));
   const [taxPercent, setTaxPercent] = useState(String(s.taxPercent || 0));
   const [receiptFooter, setReceiptFooter] = useState(s.receiptFooter);
+  const [guidanceVideoTitle, setGuidanceVideoTitle] = useState(
+    s.guidanceVideoTitle || 'Getting Started with MediSaaS'
+  );
+  const [guidanceVideoUrl, setGuidanceVideoUrl] = useState(s.guidanceVideoUrl || '');
+  const [uploadingVideo, setUploadingVideo] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const logoInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setClinicName(s.clinicName);
     setLogoInitials(s.logoInitials || 'SC');
     setLogoDataUrl(s.logoDataUrl || '');
+    setPrimaryColor(s.primaryColor || '#0F766E');
     setOwnerName(s.ownerName);
     setEmail(s.email);
     setPhone(s.phone);
@@ -61,6 +70,8 @@ export const SettingsPage: React.FC = () => {
     setEmergencyFee(String(s.emergencyFee));
     setTaxPercent(String(s.taxPercent || 0));
     setReceiptFooter(s.receiptFooter);
+    setGuidanceVideoTitle(s.guidanceVideoTitle || 'Getting Started with MediSaaS');
+    setGuidanceVideoUrl(s.guidanceVideoUrl || '');
   }, [s]);
 
   const handleLogoUpload = async (file: File | undefined) => {
@@ -101,6 +112,7 @@ export const SettingsPage: React.FC = () => {
       clinicName: clinicName.trim() || s.clinicName,
       logoInitials: cleanedInitials,
       logoDataUrl,
+      primaryColor,
       ownerName: ownerName.trim() || s.ownerName,
       email: email.trim() || s.email,
       phone: phone.trim() || s.phone,
@@ -116,7 +128,23 @@ export const SettingsPage: React.FC = () => {
       emergencyFee: Math.max(0, Number(emergencyFee) || 3500),
       taxPercent: Math.max(0, Math.min(50, Number(taxPercent) || 0)),
       receiptFooter: receiptFooter.trim(),
+      guidanceVideoTitle: guidanceVideoTitle.trim() || 'Getting Started with MediSaaS',
+      guidanceVideoUrl: guidanceVideoUrl.trim(),
     });
+  };
+
+  const handleVideoUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadingVideo(true);
+    const res = await uploadGuidanceVideo(
+      guidanceVideoTitle.trim() || 'Getting Started with MediSaaS',
+      file
+    );
+    setUploadingVideo(false);
+    if (!res.ok && res.error) {
+      showToast(res.error, 'error');
+    }
+    if (videoInputRef.current) videoInputRef.current.value = '';
   };
 
   const handleExportJSON = () => {
@@ -306,6 +334,92 @@ export const SettingsPage: React.FC = () => {
                 <option value="Pro">Pro</option>
               </select>
             </FormField>
+            <FormField label="Primary brand color">
+              <div className="flex items-center gap-2 pt-1.5">
+                {BRAND_COLORS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => setPrimaryColor(hex)}
+                    className={`w-9 h-9 rounded-lg border-2 cursor-pointer transition-transform ${
+                      primaryColor === hex ? 'border-slate-900 scale-105' : 'border-transparent'
+                    }`}
+                    style={{ backgroundColor: hex }}
+                    aria-label={`Select brand color ${hex}`}
+                  />
+                ))}
+              </div>
+            </FormField>
+          </div>
+        </section>
+
+        {/* Guidance Video Configuration */}
+        <section className="bg-white rounded-xl border border-slate-200 p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">
+                <Video className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Guidance Video</h2>
+                <p className="text-xs text-slate-500">
+                  Shown after first login and via the permanent topbar button for all staff roles.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => (onOpenGuidance ? onOpenGuidance() : navigate('/guidance'))}
+              className={btnSecondary}
+            >
+              <PlayCircle className="w-4 h-4" />
+              Preview Video
+            </button>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-4">
+            <FormField label="Video title">
+              <input
+                type="text"
+                value={guidanceVideoTitle}
+                onChange={(e) => setGuidanceVideoTitle(e.target.value)}
+                placeholder="Getting Started with MediSaaS"
+                className={inputClass}
+              />
+            </FormField>
+            <FormField label="YouTube / Vimeo embed URL">
+              <input
+                type="url"
+                value={guidanceVideoUrl}
+                onChange={(e) => setGuidanceVideoUrl(e.target.value)}
+                placeholder="https://www.youtube.com/watch?v=..."
+                className={inputClass}
+              />
+            </FormField>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <input
+              ref={videoInputRef}
+              type="file"
+              accept="video/mp4,video/webm"
+              className="hidden"
+              onChange={(e) => void handleVideoUpload(e.target.files?.[0])}
+            />
+            <button
+              type="button"
+              disabled={uploadingVideo}
+              onClick={() => videoInputRef.current?.click()}
+              className={btnSecondary}
+            >
+              <Upload className="w-4 h-4" />
+              {uploadingVideo ? 'Uploading Video...' : 'Or Upload MP4/WebM (max 18 MB)'}
+            </button>
+            {s.guidanceVideoHasFile && (
+              <span className="text-xs font-medium text-emerald-700">
+                Uploaded training video active ({dataMode === 'api' ? 'KV/R2' : 'Demo IndexedDB'})
+              </span>
+            )}
           </div>
         </section>
 

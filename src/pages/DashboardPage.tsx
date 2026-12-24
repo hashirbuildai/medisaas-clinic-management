@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   UserPlus,
   CalendarPlus,
@@ -9,6 +9,7 @@ import {
   CalendarClock,
   Wallet,
   Clock,
+  Sparkles,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { navigate } from '../router';
@@ -23,11 +24,13 @@ import {
 } from '../components/UI';
 
 export const DashboardPage: React.FC = () => {
-  const { state, dataMode, callNextToken, updateAppointmentStatus } = useStore();
+  const { state, dataMode, callNextToken, updateAppointmentStatus, resetDemoData } = useStore();
+  const [dismissEmptyBanner, setDismissEmptyBanner] = useState(false);
+  const isEmptyClinic = state.patients.length === 0 && state.doctors.length === 0;
   const isDemo = dataMode !== 'api';
   const today = todayISO();
   const user = state.currentUser;
-  const isDoctor = user?.role === 'Doctor' && Boolean(user.doctorId);
+  const isDoctor = user?.role === 'doctor' && Boolean(user.doctorId);
 
   const todayAppointments = useMemo(() => {
     const list = state.appointments.filter((a) => a.date === today);
@@ -136,6 +139,53 @@ export const DashboardPage: React.FC = () => {
           </>
         }
       />
+
+      {/* Empty / Demo-Seed Choice for Newly Provisioned Clinics */}
+      {isEmptyClinic && !dismissEmptyBanner && (
+        <div className="bg-white border-2 border-teal-200 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="font-display font-bold text-slate-900">
+                Welcome to {state.settings.clinicName}
+              </h2>
+              <p className="text-sm text-slate-600 mt-0.5">
+                Your clinic workspace is clean and ready. Start empty by adding your first doctor, or load sample Pakistani clinic data to explore right away.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate('/doctors')}
+              className={btnPrimary}
+            >
+              Start Empty — Add Doctor
+            </button>
+            {isDemo && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetDemoData();
+                  setDismissEmptyBanner(true);
+                }}
+                className={btnSecondary}
+              >
+                Load Sample Demo Data
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setDismissEmptyBanner(true)}
+              className="px-3 py-2 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Data Mode Notice Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm">

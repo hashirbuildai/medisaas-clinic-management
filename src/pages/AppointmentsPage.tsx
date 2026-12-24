@@ -25,7 +25,7 @@ const STATUS_FILTERS: ('All' | AppointmentStatus)[] = [
 
 export const AppointmentsPage: React.FC = () => {
   const { state, bookAppointment, updateAppointmentStatus, callNextToken } = useStore();
-  const isDoctor = state.currentUser?.role === 'Doctor' && Boolean(state.currentUser.doctorId);
+  const isDoctor = state.currentUser?.role === 'doctor' && Boolean(state.currentUser.doctorId);
 
   const [doctorFilter, setDoctorFilter] = useState(
     isDoctor ? state.currentUser!.doctorId! : 'All'

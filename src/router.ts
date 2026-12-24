@@ -4,20 +4,29 @@ export interface ParsedRoute {
   raw: string;
   path: string;
   param?: string;
+  query: Record<string, string>;
 }
 
 function parseHash(): ParsedRoute {
   const hash = window.location.hash || '';
   const cleaned = hash.startsWith('#') ? hash.slice(1) : hash;
   const normalized = cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
-  const pathOnly = normalized.split('?')[0];
+  const [pathOnly, queryString] = normalized.split('?');
+
+  const query: Record<string, string> = {};
+  if (queryString) {
+    const params = new URLSearchParams(queryString);
+    params.forEach((value, key) => {
+      query[key] = value;
+    });
+  }
 
   if (pathOnly.startsWith('/patient/')) {
     const id = decodeURIComponent(pathOnly.slice('/patient/'.length));
-    return { raw: pathOnly, path: '/patient/:id', param: id };
+    return { raw: pathOnly, path: '/patient/:id', param: id, query };
   }
 
-  return { raw: pathOnly, path: pathOnly || '/' };
+  return { raw: pathOnly, path: pathOnly || '/', query };
 }
 
 export function navigate(to: string): void {

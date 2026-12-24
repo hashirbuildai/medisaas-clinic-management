@@ -150,6 +150,46 @@ export function verifySameOrigin(request: Request): boolean {
   }
 }
 
+export function normalizeRole(role: string): UserRole {
+  const lower = String(role || '').trim().toLowerCase();
+  if (lower === 'platform_admin') return 'platform_admin';
+  if (lower === 'super_admin') return 'super_admin';
+  if (lower === 'admin') return 'admin';
+  if (lower === 'doctor') return 'doctor';
+  if (lower === 'receptionist') return 'receptionist';
+  if (lower === 'nurse') return 'nurse';
+  return 'receptionist';
+}
+
+export function roleAllowed(userRole: string, allowedRoles?: UserRole[]): boolean {
+  if (!allowedRoles || allowedRoles.length === 0) return true;
+  const normalizedUser = normalizeRole(userRole);
+  if (normalizedUser === 'platform_admin') {
+    return allowedRoles.some((r) => normalizeRole(r) === 'platform_admin');
+  }
+  const expandedAllowed = new Set(allowedRoles.map((r) => normalizeRole(r)));
+  if (expandedAllowed.has(normalizedUser)) return true;
+  // super_admin inherits all clinic admin permissions
+  if (normalizedUser === 'super_admin' && expandedAllowed.has('admin')) return true;
+  return false;
+}
+
+export async function updateSession(env: Env, request: Request, patch: Partial<SessionData>): Promise<void> {
+  const token = getCookie(request, SESSION_COOKIE);
+  if (!token) return;
+  const raw = await env.SESSIONS.get(`session:${token}`);
+  if (!raw) return;
+  try {
+    const current = JSON.parse(raw) as SessionData;
+    const next: SessionData = { ...current, ...patch };
+    await env.SESSIONS.put(`session:${token}`, JSON.stringify(next), {
+      expirationTtl: SESSION_TTL_SECONDS,
+    });
+  } catch {
+    // ignore corrupt session
+  }
+}
+
 export async function requireAuth(
   request: Request,
   env: Env,
@@ -172,10 +212,165 @@ export async function requireAuth(
   } catch {
     return { response: errorJson('Invalid session. Please sign in again.', 401) };
   }
-  if (allowedRoles && !allowedRoles.includes(session.role)) {
+  session.role = normalizeRole(session.role);
+  if (!roleAllowed(session.role, allowedRoles)) {
     return { response: errorJson('You do not have permission for this action.', 403) };
   }
+  // Enforce clinic Hold / Ban / Remove immediately even for existing sessions
+  if (session.role !== 'platform_admin' && session.clinicId) {
+    try {
+      const clinic = await env.DB.prepare('SELECT status FROM clinics WHERE id = ?')
+        .bind(session.clinicId)
+        .first<{ status: string }>();
+      const blockMsg = getClinicAccessBlockMessage(clinic?.status);
+      if (blockMsg) {
+        await destroySession(env, request);
+        return { response: errorJson(blockMsg, 403) };
+      }
+    } catch {
+      // Allow graceful fail-closed only if explicitly blocked
+    }
+  }
   return { session };
+}
+
+export type ClinicStatusValue = 'active' | 'hold' | 'banned' | 'removed';
+
+export function normalizeClinicStatus(raw: string | null | undefined): ClinicStatusValue {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'hold' || s === 'suspended') return 'hold';
+  if (s === 'banned') return 'banned';
+  if (s === 'removed') return 'removed';
+  return 'active';
+}
+
+export function getClinicAccessBlockMessage(rawStatus: string | null | undefined): string | null {
+  if (!rawStatus) return null;
+  const status = normalizeClinicStatus(rawStatus);
+  if (status === 'hold') {
+    return 'This clinic account is currently on hold. Please contact MediSaaS support to restore access.';
+  }
+  if (status === 'banned') {
+    return 'This clinic account has been banned by the platform administrator. Contact MediSaaS support if you believe this is an error.';
+  }
+  if (status === 'removed') {
+    return 'This clinic account has been removed and can no longer be accessed.';
+  }
+  return null;
+}
+
+export function computeExpiryDate(billingCycle: string, baseIso?: string): string {
+  const d = baseIso ? new Date(baseIso) : new Date();
+  if (Number.isNaN(d.getTime())) {
+    const fallback = new Date();
+    fallback.setDate(fallback.getDate() + (billingCycle === 'yearly' ? 365 : 30));
+    return fallback.toISOString().slice(0, 10);
+  }
+  if (billingCycle === 'yearly') {
+    d.setFullYear(d.getFullYear() + 1);
+  } else {
+    d.setDate(d.getDate() + 30);
+  }
+  return d.toISOString().slice(0, 10);
+}
+
+export function isValidIsoDate(raw: unknown): boolean {
+  return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim());
+}
+
+export function isValidVideoUrl(raw: string): boolean {
+  if (!raw) return true;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeFilename(raw: string): string {
+  const base = raw.replace(/[/\\]/g, '').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const trimmed = base.replace(/^_+/, '').slice(0, 120);
+  return trimmed || 'document';
+}
+
+export function safeHeaderFilename(raw: string): string {
+  return raw.replace(/[/\\"'\r\n]/g, '_').slice(0, 120) || 'document';
+}
+
+export function computePlanPrice(plan: string, cycle: string): number {
+  const monthly = plan === 'Starter' ? 2999 : plan === 'Pro' ? 9999 : 5999;
+  return cycle === 'yearly' ? monthly * 10 : monthly;
+}
+
+export async function storeBinary(
+  env: Env,
+  baseKey: string,
+  buffer: ArrayBuffer,
+  contentType: string,
+  fileName: string
+): Promise<{ storedKey: string; backend: 'kv' | 'r2' } | null> {
+  if (env.FILES_KV) {
+    await env.FILES_KV.put(baseKey, buffer, {
+      metadata: { contentType, fileName, size: buffer.byteLength },
+    });
+    return { storedKey: `kv:${baseKey}`, backend: 'kv' };
+  }
+  if (env.FILES) {
+    await env.FILES.put(baseKey, buffer, {
+      httpMetadata: {
+        contentType,
+        contentDisposition: `inline; filename="${safeHeaderFilename(fileName)}"`,
+      },
+    });
+    return { storedKey: baseKey, backend: 'r2' };
+  }
+  return null;
+}
+
+export async function readBinary(
+  env: Env,
+  storedKey: string
+): Promise<{ body: ArrayBuffer | ReadableStream<Uint8Array>; size?: number } | null> {
+  const isKvKey = storedKey.startsWith('kv:');
+  const key = isKvKey ? storedKey.slice(3) : storedKey;
+  if (env.FILES_KV && (isKvKey || !env.FILES)) {
+    const buffer = await env.FILES_KV.get(key, 'arrayBuffer');
+    if (!buffer) return null;
+    return { body: buffer, size: buffer.byteLength };
+  }
+  if (env.FILES) {
+    const obj = await env.FILES.get(key);
+    if (!obj) return null;
+    return { body: obj.body, size: obj.size };
+  }
+  return null;
+}
+
+export async function deleteBinary(env: Env, storedKey: string): Promise<void> {
+  if (!storedKey) return;
+  const isKvKey = storedKey.startsWith('kv:');
+  const key = isKvKey ? storedKey.slice(3) : storedKey;
+  try {
+    if (env.FILES_KV && (isKvKey || !env.FILES)) {
+      await env.FILES_KV.delete(key);
+    } else if (env.FILES) {
+      await env.FILES.delete(key);
+    }
+  } catch {
+    // ignore missing binary
+  }
+}
+
+export function isValidHexColor(raw: unknown): boolean {
+  return typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.trim());
+}
+
+export function isValidLogoDataUrl(raw: string): boolean {
+  return (
+    raw === '' ||
+    (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(raw) && raw.length <= 2_800_000)
+  );
 }
 
 export async function parseJsonBody<T = Record<string, unknown>>(request: Request): Promise<T | null> {

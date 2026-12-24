@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { UserPlus, Check, Minus } from 'lucide-react';
 import { useStore } from '../store';
 import { UserRole } from '../types';
-import { formatShortDate, todayISO } from '../utils';
+import { formatRoleLabel, formatShortDate, todayISO } from '../utils';
 import {
   Avatar,
   FormField,
@@ -13,17 +13,26 @@ import {
   inputClass,
 } from '../components/UI';
 
-const ROLES: UserRole[] = ['Admin', 'Doctor', 'Receptionist', 'Nurse'];
+const ASSIGNABLE_ROLES: UserRole[] = ['admin', 'doctor', 'receptionist', 'nurse'];
+const MATRIX_ROLES: UserRole[] = ['super_admin', 'admin', 'doctor', 'receptionist', 'nurse'];
 
-const PERMISSIONS_MATRIX: { module: string; Admin: boolean; Doctor: boolean; Receptionist: boolean; Nurse: boolean }[] = [
-  { module: 'Dashboard & Queue', Admin: true, Doctor: true, Receptionist: true, Nurse: true },
-  { module: 'Patient Records', Admin: true, Doctor: true, Receptionist: true, Nurse: true },
-  { module: 'Write Prescriptions', Admin: true, Doctor: true, Receptionist: false, Nurse: false },
-  { module: 'Record Vitals', Admin: true, Doctor: true, Receptionist: false, Nurse: true },
-  { module: 'Book Appointments', Admin: true, Doctor: true, Receptionist: true, Nurse: false },
-  { module: 'Billing & Receipts', Admin: true, Doctor: true, Receptionist: true, Nurse: false },
-  { module: 'Monthly Reports', Admin: true, Doctor: true, Receptionist: false, Nurse: false },
-  { module: 'Staff & Settings', Admin: true, Doctor: false, Receptionist: false, Nurse: false },
+const PERMISSIONS_MATRIX: {
+  module: string;
+  super_admin: boolean;
+  admin: boolean;
+  doctor: boolean;
+  receptionist: boolean;
+  nurse: boolean;
+}[] = [
+  { module: 'Dashboard & Queue', super_admin: true, admin: true, doctor: true, receptionist: true, nurse: true },
+  { module: 'Patient Records', super_admin: true, admin: true, doctor: true, receptionist: true, nurse: true },
+  { module: 'Write Prescriptions', super_admin: true, admin: true, doctor: true, receptionist: false, nurse: false },
+  { module: 'Record Vitals', super_admin: true, admin: true, doctor: true, receptionist: false, nurse: true },
+  { module: 'Book Appointments', super_admin: true, admin: true, doctor: true, receptionist: true, nurse: false },
+  { module: 'Billing & Receipts', super_admin: true, admin: true, doctor: true, receptionist: true, nurse: false },
+  { module: 'Monthly Reports', super_admin: true, admin: true, doctor: true, receptionist: false, nurse: false },
+  { module: 'Add Clinic Admins & Staff', super_admin: true, admin: true, doctor: false, receptionist: false, nurse: false },
+  { module: 'Branding & Guidance Video', super_admin: true, admin: true, doctor: false, receptionist: false, nurse: false },
 ];
 
 export const StaffPage: React.FC = () => {
@@ -31,31 +40,48 @@ export const StaffPage: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
 
   const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [role, setRole] = useState<UserRole>('Receptionist');
+  const [password, setPassword] = useState('');
+  const [role, setRole] = useState<UserRole>('admin');
   const [shift, setShift] = useState('09:00 AM – 05:00 PM');
   const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const handleAdd = (e: React.FormEvent) => {
+  const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
     if (!name.trim() || !email.trim() || !phone.trim()) {
       setFormError('Name, email, and phone number are required.');
       return;
     }
-    addStaff({
+    if (password && password.length < 6) {
+      setFormError('Login password must be at least 6 characters.');
+      return;
+    }
+    setSaving(true);
+    const res = await addStaff({
       name: name.trim(),
-      email: email.trim(),
+      username: username.trim().toLowerCase() || undefined,
+      email: email.trim().toLowerCase(),
       phone: phone.trim(),
       role,
       shift: shift.trim() || '09:00 AM – 05:00 PM',
       joinedDate: todayISO(),
       active: true,
+      password: password || undefined,
     });
+    setSaving(false);
+    if (!res.ok) {
+      setFormError(res.error || 'Could not add staff member.');
+      return;
+    }
     setName('');
+    setUsername('');
     setEmail('');
     setPhone('');
+    setPassword('');
     setModalOpen(false);
   };
 
@@ -63,11 +89,11 @@ export const StaffPage: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Staff & Roles"
-        description={`${state.staff.filter((s) => s.active).length} active team members across clinic roles`}
+        description={`${state.staff.filter((s) => s.active).length} active team members · Super Admin can add new clinic Admins, Doctors, and Receptionists with login access.`}
         actions={
           <button type="button" onClick={() => setModalOpen(true)} className={btnPrimary}>
             <UserPlus className="w-4 h-4" />
-            Add Staff
+            Add Staff / Admin
           </button>
         }
       />
@@ -82,7 +108,9 @@ export const StaffPage: React.FC = () => {
                   <Avatar name={member.name} size="sm" />
                   <div className="min-w-0">
                     <div className="font-bold text-slate-900 truncate">{member.name}</div>
-                    <div className="text-xs text-slate-500">{member.role} · {member.shift}</div>
+                    <div className="text-xs text-slate-500">
+                      {formatRoleLabel(member.role)} · {member.shift}
+                    </div>
                   </div>
                 </div>
                 <span
@@ -94,7 +122,7 @@ export const StaffPage: React.FC = () => {
                 </span>
               </div>
               <div className="text-xs font-mono text-slate-600 truncate">
-                {member.email} · {member.phone}
+                {member.username ? `@${member.username} · ` : ''}{member.email} · {member.phone}
               </div>
               <button
                 type="button"
@@ -128,12 +156,14 @@ export const StaffPage: React.FC = () => {
                       <Avatar name={member.name} size="sm" />
                       <div>
                         <div className="font-semibold text-slate-900">{member.name}</div>
-                        <div className="text-xs text-slate-500 font-mono">{member.email}</div>
+                        <div className="text-xs text-slate-500 font-mono">
+                          {member.username ? `@${member.username} · ` : ''}{member.email}
+                        </div>
                       </div>
                     </div>
                   </td>
                   <td className="py-3 px-4 font-medium text-slate-800 whitespace-nowrap">
-                    {member.role}
+                    {formatRoleLabel(member.role)}
                   </td>
                   <td className="py-3 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
                     {member.phone}
@@ -176,7 +206,7 @@ export const StaffPage: React.FC = () => {
         <div className="px-5 py-4 border-b border-slate-100">
           <h2 className="text-base font-bold text-slate-900">Role Permissions Matrix</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Access rules applied automatically across navigation and pages
+            Access rules strictly scoped to this clinic tenant
           </p>
         </div>
         <div className="overflow-x-auto">
@@ -184,9 +214,9 @@ export const StaffPage: React.FC = () => {
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                 <th className="py-3 px-5">Module / Action</th>
-                {ROLES.map((r) => (
-                  <th key={r} className="py-3 px-4 text-center whitespace-nowrap">
-                    {r}
+                {MATRIX_ROLES.map((r) => (
+                  <th key={r} className="py-3 px-3 text-center whitespace-nowrap">
+                    {formatRoleLabel(r)}
                   </th>
                 ))}
               </tr>
@@ -197,10 +227,10 @@ export const StaffPage: React.FC = () => {
                   <td className="py-3 px-5 font-medium text-slate-800 whitespace-nowrap">
                     {row.module}
                   </td>
-                  {ROLES.map((r) => {
-                    const allowed = row[r];
+                  {MATRIX_ROLES.map((r) => {
+                    const allowed = row[r as 'super_admin' | 'admin' | 'doctor' | 'receptionist' | 'nurse'];
                     return (
-                      <td key={r} className="py-3 px-4 text-center">
+                      <td key={r} className="py-3 px-3 text-center">
                         {allowed ? (
                           <Check className="w-4 h-4 text-emerald-700 mx-auto" aria-label="Allowed" />
                         ) : (
@@ -216,12 +246,12 @@ export const StaffPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Add Staff Modal */}
+      {/* Add Staff / Admin Modal */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title="Add Staff Member"
-        subtitle="Create a staff directory entry and assign a clinic role."
+        title="Add Staff or Clinic Admin"
+        subtitle="Set a username and password to grant login access for this clinic only."
       >
         <form onSubmit={handleAdd} className="space-y-4">
           {formError && (
@@ -265,8 +295,10 @@ export const StaffPage: React.FC = () => {
                 onChange={(e) => setRole(e.target.value as UserRole)}
                 className={inputClass}
               >
-                {ROLES.map((r) => (
-                  <option key={r} value={r}>{r}</option>
+                {ASSIGNABLE_ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {formatRoleLabel(r)}
+                  </option>
                 ))}
               </select>
             </FormField>
@@ -279,12 +311,39 @@ export const StaffPage: React.FC = () => {
               />
             </FormField>
           </div>
+
+          <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 space-y-3">
+            <div className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+              Optional Login Credentials
+            </div>
+            <div className="grid sm:grid-cols-2 gap-4">
+              <FormField label="Login username">
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="e.g. hassan.admin"
+                  className={`${inputClass} font-mono`}
+                />
+              </FormField>
+              <FormField label="Login password (6+ chars)">
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Leave blank if no login"
+                  className={inputClass}
+                />
+              </FormField>
+            </div>
+          </div>
+
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
             <button type="button" onClick={() => setModalOpen(false)} className={btnSecondary}>
               Cancel
             </button>
-            <button type="submit" className={btnPrimary}>
-              Add Staff Member
+            <button type="submit" disabled={saving} className={btnPrimary}>
+              {saving ? 'Adding...' : 'Add Staff Member'}
             </button>
           </div>
         </form>

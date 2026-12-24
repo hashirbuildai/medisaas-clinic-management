@@ -1,5 +1,3 @@
-export type UserRole = 'Admin' | 'Doctor' | 'Receptionist' | 'Nurse';
-
 export interface D1Meta {
   changes?: number;
   last_row_id?: number;
@@ -63,13 +61,28 @@ export interface Env {
   FILES?: R2Bucket;
 }
 
+export type UserRole =
+  | 'platform_admin'
+  | 'super_admin'
+  | 'admin'
+  | 'doctor'
+  | 'receptionist'
+  | 'nurse'
+  | 'Admin'
+  | 'Doctor'
+  | 'Receptionist'
+  | 'Nurse';
+
 export interface SessionData {
   userId: string;
   clinicId: string;
   name: string;
+  username?: string;
   email: string;
   role: UserRole;
   doctorId?: string | null;
+  mustChangePassword?: boolean;
+  guidanceSeen?: boolean;
   createdAt: string;
 }
 

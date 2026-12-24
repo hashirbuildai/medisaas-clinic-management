@@ -10,9 +10,12 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
     user: {
       id: session.userId,
       name: session.name,
+      username: session.username || undefined,
       email: session.email,
       role: session.role,
       doctorId: session.doctorId || undefined,
+      mustChangePassword: Boolean(session.mustChangePassword),
+      guidanceSeen: Boolean(session.guidanceSeen),
     },
     clinicId: session.clinicId,
   });

@@ -34,7 +34,10 @@ export const PatientDocuments: React.FC<{ patientId: string; patientName: string
   const { state, dataMode, uploadPatientFile, deletePatientFile, resolveFileUrl, showToast } =
     useStore();
 
-  const canDelete = state.currentUser?.role === 'Admin' || state.currentUser?.role === 'Doctor';
+  const canDelete =
+    state.currentUser?.role === 'super_admin' ||
+    state.currentUser?.role === 'admin' ||
+    state.currentUser?.role === 'doctor';
 
   const patientFiles = useMemo(
     () =>

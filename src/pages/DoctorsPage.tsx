@@ -69,7 +69,7 @@ export const DoctorsPage: React.FC = () => {
     setModalOpen(false);
   };
 
-  const canManage = state.currentUser?.role === 'Admin';
+  const canManage = state.currentUser?.role === 'super_admin' || state.currentUser?.role === 'admin';
 
   return (
     <div className="space-y-6">

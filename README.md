@@ -6,13 +6,20 @@ When the `/api` backend is not reachable (for example, during local static previ
 
 ---
 
-## Demo Accounts (Password: `demo123`)
+## Demo Accounts (Preview & Seeded D1)
 
-| Role | Email | Access |
-| --- | --- | --- |
-| **Admin** | `admin@medisaas.demo` | Full clinic control, staff, settings, billing, reports |
-| **Doctor** | `doctor@medisaas.demo` | Personal queue focus, patients, prescriptions, vitals, reports |
-| **Receptionist** | `reception@medisaas.demo` | Dashboard, patients, appointments, doctors, billing |
+| Role | Email | Password | Notes |
+| --- | --- | --- | --- |
+| **Platform Admin** | `platform@medisaas.demo` | `demo123` | Sales console at `#/platform-admin` (approve requests, manage clinics) |
+| **Super Admin** | `super@medisaas.demo` | `demo123` | Clinic owner (`must_change_password = false` for demo ease) |
+| **First-Login Demo** | `first@medisaas.demo` | `temp123` | Demonstrates forced username/password change + Guidance Video |
+| **Admin** | `admin@medisaas.demo` | `demo123` | Full clinic control for assigned clinic |
+| **Doctor** | `doctor@medisaas.demo` | `demo123` | Personal queue focus, patients, prescriptions, vitals, reports |
+| **Receptionist** | `reception@medisaas.demo` | `demo123` | Dashboard, patients, appointments, doctors, billing |
+
+### Two-Section Routes
+- **Sales Website (Public)**: `#/` (landing page), `#/pricing` (PKR plans & yearly 2-months-free toggle), `#/checkout` (manual Bank / JazzCash / EasyPaisa + screenshot upload), `#/platform-admin` (admin verification console).
+- **Clinic Software**: `#/login`, `#/change-credentials`, `#/guidance`, `#/dashboard`, `#/patients`, `#/patient/:id`, `#/appointments`, `#/doctors`, `#/billing`, `#/staff`, `#/reports`, `#/settings`.
 
 ---
 
@@ -97,17 +104,25 @@ All endpoints enforce `httpOnly` cookie session auth (stored in KV), parameteriz
 - `POST /api/auth/signup` — Create clinic, admin user (PBKDF2 hashed), default settings, and session
 - `POST /api/auth/login` — Verify PBKDF2 password hash and issue `httpOnly` session cookie
 - `POST /api/auth/logout` — Delete KV session and clear cookie
-- `GET /api/auth/me` — Return active authenticated user
+- `GET /api/auth/me` — Return active authenticated user (incl. onboarding flags)
+- `POST /api/auth/change-credentials` — Forced first-login username & strong password update
+- `POST /api/auth/guidance-seen` — Mark guidance video watched/skipped per user
+- `POST /api/subscription-requests` — Public manual payment request with screenshot upload (KV/R2)
+- `GET /api/platform/requests` — List subscription requests (`platform_admin` only)
+- `GET /api/platform/requests/:id/screenshot` — View payment proof screenshot (`platform_admin` only)
+- `POST /api/platform/requests/:id/approve` & `/reject` — Provision clinic tenant + `super_admin` (`platform_admin` only)
+- `GET / POST /api/platform/clinics` & `PATCH /api/platform/clinics/:id` — List, create, suspend/reactivate, reset Super Admin password (`platform_admin` only)
+- `GET / PUT / POST /api/guidance` & `GET /api/guidance/video` — Get, set URL, or upload/stream guidance video (KV/R2)
 - `GET / POST /api/patients` & `GET / PUT / DELETE /api/patients/:id`
 - `GET / POST /api/doctors` & `PATCH / DELETE /api/doctors/:id`
 - `GET / POST /api/appointments` & `PATCH / DELETE /api/appointments/:id` (auto token numbering per doctor per day)
 - `GET / POST /api/prescriptions`
 - `GET / POST /api/vitals`
 - `GET / POST /api/bills` & `PATCH / DELETE /api/bills/:id` (with clinic tax % calculation)
-- `GET / POST /api/staff` & `PATCH / DELETE /api/staff/:id` (Admin only)
-- `GET / PUT /api/settings` (PUT is Admin only; supports validated clinic logo image data URL)
+- `GET / POST /api/staff` & `PATCH / DELETE /api/staff/:id` (`super_admin` / `admin`; supports optional login credentials)
+- `GET / PUT /api/settings` (PUT is `super_admin` / `admin`; supports logo, primary color, and guidance video URL/title)
 - `GET /api/files?patient_id=` — List patient document metadata for the active clinic
 - `POST /api/files` — Multipart upload (PDF/JPG/PNG/WebP, max 10 MB) to KV `FILES_KV` (or optional R2 `FILES`) + D1 metadata insert
 - `GET /api/files/:id/download` — Stream private document from KV `FILES_KV` (or optional R2 `FILES`, `?inline=1` for preview) with `X-Content-Type-Options: nosniff`
-- `DELETE /api/files/:id` — Delete document from KV `FILES_KV` / R2 `FILES` + D1 (Admin & Doctor only)
-- `GET /api/reports/summary` (Admin & Doctor only)
+- `DELETE /api/files/:id` — Delete document from KV `FILES_KV` / R2 `FILES` + D1 (`super_admin`, `admin`, `doctor`)
+- `GET /api/reports/summary` (`super_admin`, `admin`, `doctor`)

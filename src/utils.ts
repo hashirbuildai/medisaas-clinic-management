@@ -1,4 +1,148 @@
-import { UserRole } from './types';
+import { BillingCycle, PlanTier, UserRole } from './types';
+
+export interface PlanSpec {
+  tier: PlanTier;
+  monthlyPkr: number;
+  doctorLimit: string;
+  tagline: string;
+  popular?: boolean;
+  features: string[];
+}
+
+export const PLAN_CATALOG: PlanSpec[] = [
+  {
+    tier: 'Starter',
+    monthlyPkr: 2999,
+    doctorLimit: '1 Doctor',
+    tagline: 'Essential digital desk for solo practitioners and small clinics.',
+    features: [
+      '1 Doctor profile & schedule',
+      'Patient records & visit history',
+      'Token queue & appointments',
+      'PKR billing & printable receipts',
+      'WhatsApp-ready clinic support',
+    ],
+  },
+  {
+    tier: 'Growth',
+    monthlyPkr: 5999,
+    doctorLimit: 'Up to 5 Doctors',
+    tagline: 'Complete clinic operations with files, reports, and staff roles.',
+    popular: true,
+    features: [
+      'Up to 5 Doctors with live queues',
+      'Everything in Starter',
+      'Digital prescriptions & vitals',
+      'Patient lab & scan file uploads',
+      'Monthly revenue & doctor reports',
+      'Staff roles & admin permissions',
+    ],
+  },
+  {
+    tier: 'Pro',
+    monthlyPkr: 9999,
+    doctorLimit: 'Unlimited Doctors',
+    tagline: 'Multi-branch ready platform for busy medical centers.',
+    features: [
+      'Unlimited doctors & staff accounts',
+      'Everything in Growth',
+      'Multi-branch ready architecture',
+      'Custom clinic branding & guidance video',
+      'Priority onboarding & phone support',
+    ],
+  },
+];
+
+export function computePlanPrice(plan: PlanTier, cycle: BillingCycle): number {
+  const spec = PLAN_CATALOG.find((p) => p.tier === plan) || PLAN_CATALOG[1];
+  return cycle === 'yearly' ? spec.monthlyPkr * 10 : spec.monthlyPkr;
+}
+
+export function normalizeClinicStatus(raw: string | undefined | null): 'active' | 'hold' | 'banned' | 'removed' {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'hold' || s === 'suspended') return 'hold';
+  if (s === 'banned') return 'banned';
+  if (s === 'removed') return 'removed';
+  return 'active';
+}
+
+export function formatClinicStatusLabel(raw: string | undefined | null): string {
+  switch (normalizeClinicStatus(raw)) {
+    case 'hold':
+      return 'On Hold';
+    case 'banned':
+      return 'Banned';
+    case 'removed':
+      return 'Removed';
+    default:
+      return 'Active';
+  }
+}
+
+export function getClinicAccessBlockMessage(raw: string | undefined | null): string | null {
+  if (!raw) return null;
+  const s = normalizeClinicStatus(raw);
+  if (s === 'hold') {
+    return 'This clinic account is currently on hold. Please contact MediSaaS support to restore access.';
+  }
+  if (s === 'banned') {
+    return 'This clinic account has been banned by the platform administrator. Contact MediSaaS support if you believe this is an error.';
+  }
+  if (s === 'removed') {
+    return 'This clinic account has been removed and can no longer be accessed.';
+  }
+  return null;
+}
+
+export function computeExpiryDate(cycle: BillingCycle, baseIso?: string): string {
+  const d = baseIso ? new Date(baseIso) : new Date();
+  if (Number.isNaN(d.getTime())) {
+    const f = new Date();
+    f.setDate(f.getDate() + (cycle === 'yearly' ? 365 : 30));
+    return f.toISOString().slice(0, 10);
+  }
+  if (cycle === 'yearly') {
+    d.setFullYear(d.getFullYear() + 1);
+  } else {
+    d.setDate(d.getDate() + 30);
+  }
+  return d.toISOString().slice(0, 10);
+}
+
+export function normalizeRole(role: string | undefined | null): UserRole {
+  const lower = String(role || '').trim().toLowerCase();
+  if (lower === 'platform_admin') return 'platform_admin';
+  if (lower === 'super_admin') return 'super_admin';
+  if (lower === 'admin') return 'admin';
+  if (lower === 'doctor') return 'doctor';
+  if (lower === 'receptionist') return 'receptionist';
+  if (lower === 'nurse') return 'nurse';
+  return 'receptionist';
+}
+
+export function formatRoleLabel(role: UserRole | string): string {
+  switch (normalizeRole(role)) {
+    case 'platform_admin':
+      return 'Platform Admin';
+    case 'super_admin':
+      return 'Super Admin';
+    case 'admin':
+      return 'Admin';
+    case 'doctor':
+      return 'Doctor';
+    case 'receptionist':
+      return 'Receptionist';
+    case 'nurse':
+      return 'Nurse';
+    default:
+      return 'Staff';
+  }
+}
+
+export function isClinicAdminRole(role: UserRole | string): boolean {
+  const r = normalizeRole(role);
+  return r === 'super_admin' || r === 'admin';
+}
 
 export function todayISO(): string {
   const now = new Date();
@@ -24,7 +168,7 @@ export function formatPKR(amount: number): string {
 
 export function formatShortDate(isoDate: string): string {
   if (!isoDate) return '—';
-  const parts = isoDate.split('-');
+  const parts = isoDate.slice(0, 10).split('-');
   if (parts.length !== 3) return isoDate;
   const date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
   return date.toLocaleDateString('en-GB', {
@@ -45,12 +189,24 @@ export function generateId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+export function generateTempPassword(): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const pick = (chars: string) => chars[Math.floor(Math.random() * chars.length)];
+  return `Ms${pick(upper)}${pick(lower)}${pick(lower)}-${pick(digits)}${pick(digits)}${pick(digits)}${pick(upper)}`;
+}
+
 export function canAccessRoute(role: UserRole, path: string): boolean {
+  const r = normalizeRole(role);
+  if (path === '/platform-admin') {
+    return r === 'platform_admin';
+  }
   if (path === '/staff' || path === '/settings') {
-    return role === 'Admin';
+    return r === 'super_admin' || r === 'admin';
   }
   if (path === '/reports') {
-    return role === 'Admin' || role === 'Doctor';
+    return r === 'super_admin' || r === 'admin' || r === 'doctor';
   }
   return true;
 }
@@ -60,4 +216,54 @@ export function getInitials(name: string): string {
   const parts = cleaned.split(/\s+/);
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+export function parseEmbedVideoUrl(rawUrl: string): { kind: 'embed' | 'direct' | 'none'; src: string } {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return { kind: 'none', src: '' };
+  if (trimmed.startsWith('data:video/') || /\.(mp4|webm)(\?|$)/i.test(trimmed)) {
+    return { kind: 'direct', src: trimmed };
+  }
+  try {
+    const u = new URL(trimmed);
+    if (u.hostname.includes('youtube.com')) {
+      const v = u.searchParams.get('v');
+      if (v) return { kind: 'embed', src: `https://www.youtube.com/embed/${v}` };
+      if (u.pathname.startsWith('/embed/')) return { kind: 'embed', src: trimmed };
+      if (u.pathname.startsWith('/shorts/')) {
+        const id = u.pathname.split('/')[2];
+        if (id) return { kind: 'embed', src: `https://www.youtube.com/embed/${id}` };
+      }
+    }
+    if (u.hostname === 'youtu.be') {
+      const id = u.pathname.replace('/', '').trim();
+      if (id) return { kind: 'embed', src: `https://www.youtube.com/embed/${id}` };
+    }
+    if (u.hostname.includes('vimeo.com')) {
+      if (u.hostname.includes('player.vimeo.com')) return { kind: 'embed', src: trimmed };
+      const id = u.pathname.split('/').filter(Boolean)[0];
+      if (id && /^\d+$/.test(id)) return { kind: 'embed', src: `https://player.vimeo.com/video/${id}` };
+    }
+    if (u.protocol === 'https:' || u.protocol === 'http:') {
+      return { kind: 'embed', src: trimmed };
+    }
+  } catch {
+    return { kind: 'none', src: '' };
+  }
+  return { kind: 'none', src: '' };
+}
+
+export function getPasswordStrength(password: string): {
+  score: number;
+  valid: boolean;
+  checks: { label: string; ok: boolean }[];
+} {
+  const checks = [
+    { label: 'At least 8 characters', ok: password.length >= 8 },
+    { label: 'One uppercase letter (A–Z)', ok: /[A-Z]/.test(password) },
+    { label: 'One lowercase letter (a–z)', ok: /[a-z]/.test(password) },
+    { label: 'One number (0–9)', ok: /\d/.test(password) },
+  ];
+  const score = checks.filter((c) => c.ok).length;
+  return { score, valid: score === checks.length, checks };
 }

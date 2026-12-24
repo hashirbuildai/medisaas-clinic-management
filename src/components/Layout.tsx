@@ -15,9 +15,10 @@ import {
   Menu,
   X,
   Plus,
+  PlayCircle,
 } from 'lucide-react';
 import { useStore } from '../store';
-import { canAccessRoute } from '../utils';
+import { canAccessRoute, formatRoleLabel } from '../utils';
 import { navigate } from '../router';
 import { Avatar } from './UI';
 
@@ -40,10 +41,12 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Settings', shortLabel: 'Settings', path: '/settings', icon: Settings },
 ];
 
-export const BrandMark: React.FC<{ collapsed?: boolean; logoUrl?: string }> = ({
-  collapsed = false,
-  logoUrl,
-}) => (
+export const BrandMark: React.FC<{
+  collapsed?: boolean;
+  logoUrl?: string;
+  clinicName?: string;
+  primaryColor?: string;
+}> = ({ collapsed = false, logoUrl, clinicName, primaryColor }) => (
   <div className="flex items-center gap-2.5 min-w-0">
     {logoUrl ? (
       <img
@@ -52,13 +55,16 @@ export const BrandMark: React.FC<{ collapsed?: boolean; logoUrl?: string }> = ({
         className="w-8 h-8 rounded-lg object-contain bg-white p-0.5 shrink-0"
       />
     ) : (
-      <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center shrink-0">
+      <div
+        className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+        style={{ backgroundColor: primaryColor || '#0F766E' }}
+      >
         <Plus className="w-5 h-5 text-white stroke-[3]" />
       </div>
     )}
     {!collapsed && (
-      <span className="font-display text-lg font-extrabold tracking-tight text-white whitespace-nowrap">
-        MediSaaS
+      <span className="font-display text-base font-extrabold tracking-tight text-white truncate max-w-[140px]">
+        {clinicName || 'MediSaaS'}
       </span>
     )}
   </div>
@@ -66,8 +72,9 @@ export const BrandMark: React.FC<{ collapsed?: boolean; logoUrl?: string }> = ({
 
 export const AppLayout: React.FC<{
   currentPath: string;
+  onOpenGuidance?: () => void;
   children: React.ReactNode;
-}> = ({ currentPath, children }) => {
+}> = ({ currentPath, onOpenGuidance, children }) => {
   const { state, dataMode, logout } = useStore();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -76,8 +83,9 @@ export const AppLayout: React.FC<{
   const searchRef = useRef<HTMLDivElement>(null);
 
   const user = state.currentUser;
-  const role = user?.role || 'Receptionist';
+  const role = user?.role || 'receptionist';
   const isDemo = dataMode !== 'api';
+  const brandColor = state.settings.primaryColor || '#0F766E';
 
   const visibleNav = useMemo(
     () => NAV_ITEMS.filter((item) => canAccessRoute(role, item.path)),
@@ -148,6 +156,11 @@ export const AppLayout: React.FC<{
     navigate('/login');
   };
 
+  const handleGuidanceClick = () => {
+    if (onOpenGuidance) onOpenGuidance();
+    else navigate('/guidance');
+  };
+
   return (
     <div className="min-h-screen flex bg-[#F4F7F9] text-slate-900">
       {/* Desktop Sidebar */}
@@ -158,21 +171,26 @@ export const AppLayout: React.FC<{
       >
         <div
           className={`h-16 flex items-center border-b border-slate-800/80 shrink-0 ${
-            collapsed ? 'justify-center px-3' : 'justify-between px-5'
+            collapsed ? 'justify-center px-3' : 'justify-between px-4'
           }`}
         >
           <a
             href="#/dashboard"
-            className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 rounded-lg"
+            className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 rounded-lg min-w-0"
           >
-            <BrandMark collapsed={collapsed} logoUrl={state.settings.logoDataUrl} />
+            <BrandMark
+              collapsed={collapsed}
+              logoUrl={state.settings.logoDataUrl}
+              clinicName={state.settings.clinicName}
+              primaryColor={brandColor}
+            />
           </a>
           {!collapsed && (
             <button
               type="button"
               onClick={() => setCollapsed(true)}
               aria-label="Collapse sidebar"
-              className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+              className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer shrink-0"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -202,11 +220,12 @@ export const AppLayout: React.FC<{
                 type="button"
                 onClick={() => handleNavClick(item.path)}
                 title={collapsed ? item.label : undefined}
+                style={active ? { backgroundColor: `${brandColor}33` } : undefined}
                 className={`w-full flex items-center gap-3 rounded-lg text-sm font-medium transition-colors min-h-[42px] cursor-pointer whitespace-nowrap ${
                   collapsed ? 'justify-center px-2' : 'px-3.5'
                 } ${
                   active
-                    ? 'bg-teal-600/20 text-teal-300'
+                    ? 'text-white'
                     : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
                 }`}
               >
@@ -221,10 +240,10 @@ export const AppLayout: React.FC<{
           {!collapsed && (
             <div className="px-3 py-2 rounded-lg bg-slate-900/90 border border-slate-800 text-xs text-slate-400">
               <div className="font-semibold text-teal-400">
-                {isDemo ? 'Offline demo mode' : 'Cloudflare D1 live'}
+                {isDemo ? 'Offline demo mode' : 'Cloudflare D1 + KV live'}
               </div>
               <div className="mt-0.5 truncate">
-                {state.settings.logoInitials || 'MS'} · {state.settings.plan} Plan · {state.settings.city}
+                {state.settings.logoInitials || 'MS'} · {state.settings.plan} · {state.settings.city}
               </div>
             </div>
           )}
@@ -240,7 +259,7 @@ export const AppLayout: React.FC<{
                 <div className="text-sm font-semibold text-white truncate">
                   {user?.name || 'Staff User'}
                 </div>
-                <div className="text-xs text-slate-400 truncate">{role}</div>
+                <div className="text-xs text-slate-400 truncate">{formatRoleLabel(role)}</div>
               </div>
             )}
           </div>
@@ -270,7 +289,11 @@ export const AppLayout: React.FC<{
             onClick={(e) => e.stopPropagation()}
           >
             <div className="h-14 flex items-center justify-between px-4 border-b border-slate-800">
-              <BrandMark logoUrl={state.settings.logoDataUrl} />
+              <BrandMark
+                logoUrl={state.settings.logoDataUrl}
+                clinicName={state.settings.clinicName}
+                primaryColor={brandColor}
+              />
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -289,10 +312,9 @@ export const AppLayout: React.FC<{
                     key={item.path}
                     type="button"
                     onClick={() => handleNavClick(item.path)}
+                    style={active ? { backgroundColor: `${brandColor}33` } : undefined}
                     className={`w-full flex items-center gap-3 px-3.5 rounded-lg text-sm font-medium min-h-[46px] ${
-                      active
-                        ? 'bg-teal-600/20 text-teal-300'
-                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                      active ? 'text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                     }`}
                   >
                     <Icon className="w-5 h-5 shrink-0" />
@@ -300,11 +322,22 @@ export const AppLayout: React.FC<{
                   </button>
                 );
               })}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  handleGuidanceClick();
+                }}
+                className="w-full flex items-center gap-3 px-3.5 rounded-lg text-sm font-medium min-h-[46px] text-teal-300 hover:bg-slate-800"
+              >
+                <PlayCircle className="w-5 h-5 shrink-0" />
+                <span>Guidance Video</span>
+              </button>
             </nav>
             <div className="p-4 border-t border-slate-800 space-y-3">
               <div className="text-xs text-slate-400">
                 <span className="text-teal-400 font-semibold">
-                  {isDemo ? 'Offline demo mode' : 'Cloudflare D1 live'}
+                  {isDemo ? 'Offline demo mode' : 'Cloudflare D1 + KV live'}
                 </span>{' '}
                 · {state.settings.clinicName}
               </div>
@@ -324,13 +357,13 @@ export const AppLayout: React.FC<{
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Topbar */}
-        <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white border-b border-slate-200 px-4 lg:px-6 flex items-center justify-between gap-4 no-print">
-          <div className="flex items-center gap-3 min-w-0 flex-1 max-w-xl">
+        <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white border-b border-slate-200 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-3 no-print">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 max-w-xl">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open menu"
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:bg-slate-100 rounded-lg min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0"
+              className="lg:hidden p-2 -ml-1 text-slate-600 hover:bg-slate-100 rounded-lg min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -420,28 +453,40 @@ export const AppLayout: React.FC<{
             </div>
           </div>
 
-          <div className="hidden md:flex items-center gap-3 text-sm shrink-0">
-            {state.settings.logoDataUrl ? (
-              <img
-                src={state.settings.logoDataUrl}
-                alt={state.settings.clinicName}
-                className="w-8 h-8 rounded-md object-contain border border-slate-200 bg-white p-0.5 shrink-0"
-              />
-            ) : (
-              <div className="w-7 h-7 rounded-md bg-teal-700 text-white text-xs font-bold flex items-center justify-center shrink-0">
-                {(state.settings.logoInitials || 'MS').slice(0, 3).toUpperCase()}
-              </div>
-            )}
-            <span className="font-semibold text-slate-900 truncate max-w-[200px]">
-              {state.settings.clinicName}
-            </span>
-            <span className="text-slate-300" aria-hidden="true">·</span>
-            <span className="px-2.5 py-1 rounded-md bg-teal-50 text-teal-800 border border-teal-200/70 text-xs font-semibold whitespace-nowrap">
-              {role}
-            </span>
-            <span className="hidden xl:inline-flex text-xs font-medium text-slate-500 whitespace-nowrap">
-              {isDemo ? 'Offline demo' : 'D1 synced'}
-            </span>
+          <div className="flex items-center gap-2 sm:gap-3 text-sm shrink-0">
+            {/* Permanent Guidance Video button — always visible for all roles */}
+            <button
+              type="button"
+              onClick={handleGuidanceClick}
+              title="Watch Guidance Video"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold transition-colors cursor-pointer min-h-[40px] whitespace-nowrap"
+            >
+              <PlayCircle className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Guidance Video</span>
+            </button>
+
+            <div className="hidden md:flex items-center gap-2.5">
+              {state.settings.logoDataUrl ? (
+                <img
+                  src={state.settings.logoDataUrl}
+                  alt={state.settings.clinicName}
+                  className="w-8 h-8 rounded-md object-contain border border-slate-200 bg-white p-0.5 shrink-0"
+                />
+              ) : (
+                <div
+                  className="w-7 h-7 rounded-md text-white text-xs font-bold flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: brandColor }}
+                >
+                  {(state.settings.logoInitials || 'MS').slice(0, 3).toUpperCase()}
+                </div>
+              )}
+              <span className="font-semibold text-slate-900 truncate max-w-[160px] hidden xl:inline">
+                {state.settings.clinicName}
+              </span>
+              <span className="px-2.5 py-1 rounded-md bg-slate-100 text-slate-800 border border-slate-200 text-xs font-semibold whitespace-nowrap">
+                {formatRoleLabel(role)}
+              </span>
+            </div>
           </div>
         </header>
 
@@ -464,8 +509,9 @@ export const AppLayout: React.FC<{
               key={item.path}
               type="button"
               onClick={() => handleNavClick(item.path)}
+              style={active ? { color: brandColor } : undefined}
               className={`flex flex-col items-center justify-center h-full min-h-[44px] gap-1 text-[11px] font-medium transition-colors ${
-                active ? 'text-teal-700 font-semibold' : 'text-slate-500 hover:text-slate-800'
+                active ? 'font-semibold' : 'text-slate-500 hover:text-slate-800'
               }`}
             >
               <Icon className="w-5 h-5" />

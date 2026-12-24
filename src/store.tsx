@@ -11,17 +11,31 @@ import {
   BillLineItem,
   BillStatus,
   PaymentMethod,
+  ManualPaymentMethod,
   StaffMember,
   ClinicSettings,
   PlanTier,
+  BillingCycle,
   ToastMessage,
   UserRole,
   AuthUser,
   FileCategory,
   PatientFile,
+  SubscriptionRequest,
+  ClientClinic,
+  ClinicStatus,
 } from './types';
 import { createSeedData } from './seed';
-import { generateId, todayISO } from './utils';
+import {
+  computeExpiryDate,
+  computePlanPrice,
+  generateId,
+  getClinicAccessBlockMessage,
+  isClinicAdminRole,
+  normalizeClinicStatus,
+  normalizeRole,
+  todayISO,
+} from './utils';
 import { apiRequest } from './api';
 import {
   saveDemoFileDataUrl,
@@ -30,9 +44,18 @@ import {
   fileToDataUrl,
 } from './fileDb';
 
-const STORAGE_KEY = 'medisaas_clinic_data_v1';
+const STORAGE_KEY = 'medisaas_clinic_data_v2';
+const LEGACY_STORAGE_KEY = 'medisaas_clinic_data_v1';
 
 export type DataMode = 'checking' | 'api' | 'demo';
+
+export type DemoLoginKey =
+  | 'platform_admin'
+  | 'super_admin'
+  | 'first_login'
+  | 'admin'
+  | 'doctor'
+  | 'receptionist';
 
 interface SignupInput {
   clinicName: string;
@@ -44,6 +67,60 @@ interface SignupInput {
   plan: PlanTier;
 }
 
+export interface SubmitSubscriptionInput {
+  clinicName: string;
+  ownerName: string;
+  email: string;
+  phone: string;
+  city: string;
+  plan: PlanTier;
+  billingCycle: BillingCycle;
+  paymentMethod: ManualPaymentMethod;
+  transactionId: string;
+  notes?: string;
+  screenshotFile?: File | null;
+}
+
+export interface ProvisionClinicInput {
+  clinicName: string;
+  ownerName: string;
+  email: string;
+  phone: string;
+  city: string;
+  plan: PlanTier;
+  billingCycle?: BillingCycle;
+  primaryColor: string;
+  logoDataUrl?: string;
+  guidanceVideoUrl?: string;
+  expiresAt?: string;
+  username: string;
+  tempPassword: string;
+}
+
+export interface EditClinicInput {
+  name: string;
+  ownerName: string;
+  email: string;
+  phone: string;
+  city: string;
+  plan: PlanTier;
+  billingCycle: BillingCycle;
+  primaryColor: string;
+  logoDataUrl?: string;
+  guidanceVideoUrl?: string;
+  expiresAt?: string;
+}
+
+export interface IssuedCredentials {
+  clinicName: string;
+  ownerName: string;
+  username: string;
+  email: string;
+  phone: string;
+  tempPassword: string;
+  plan: PlanTier;
+}
+
 interface StoreContextValue {
   state: ClinicDataState;
   dataMode: DataMode;
@@ -51,10 +128,16 @@ interface StoreContextValue {
   showToast: (message: string, type?: ToastMessage['type']) => void;
   dismissToast: (id: string) => void;
   // Auth
-  login: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
-  demoLogin: (role: UserRole) => void;
+  login: (identifier: string, password: string) => Promise<{ ok: boolean; user?: AuthUser; error?: string }>;
+  demoLogin: (key: DemoLoginKey) => AuthUser | null;
   signup: (input: SignupInput) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
+  changeCredentials: (input: {
+    username: string;
+    password: string;
+    confirmPassword: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  markGuidanceSeen: () => Promise<void>;
   // Patients
   addPatient: (patient: Omit<Patient, 'id' | 'mrn' | 'createdAt' | 'lastVisit'>) => Patient;
   updatePatient: (id: string, updates: Partial<Omit<Patient, 'id' | 'mrn'>>) => void;
@@ -89,7 +172,9 @@ interface StoreContextValue {
   }) => Bill | null;
   markBillPaid: (id: string, method?: PaymentMethod) => void;
   // Staff
-  addStaff: (member: Omit<StaffMember, 'id'>) => void;
+  addStaff: (
+    member: Omit<StaffMember, 'id'> & { password?: string }
+  ) => Promise<{ ok: boolean; error?: string }>;
   toggleStaffActive: (id: string) => void;
   // Files
   uploadPatientFile: (input: {
@@ -101,6 +186,40 @@ interface StoreContextValue {
   }) => Promise<{ ok: boolean; error?: string }>;
   deletePatientFile: (id: string) => Promise<void>;
   resolveFileUrl: (file: PatientFile, inline?: boolean) => Promise<string | null>;
+  // Guidance Video
+  uploadGuidanceVideo: (
+    title: string,
+    file: File
+  ) => Promise<{ ok: boolean; error?: string }>;
+  resolveGuidanceVideoUrl: () => Promise<string | null>;
+  // Sales & Platform Admin
+  submitSubscriptionRequest: (
+    input: SubmitSubscriptionInput
+  ) => Promise<{ ok: boolean; request?: SubscriptionRequest; error?: string }>;
+  loadPlatformData: () => Promise<void>;
+  resolveScreenshotUrl: (req: SubscriptionRequest, download?: boolean) => Promise<string | null>;
+  approveSubscriptionRequest: (
+    reqId: string,
+    input: ProvisionClinicInput
+  ) => Promise<{ ok: boolean; credentials?: IssuedCredentials; error?: string }>;
+  rejectSubscriptionRequest: (reqId: string) => Promise<void>;
+  createClientClinic: (
+    input: ProvisionClinicInput
+  ) => Promise<{ ok: boolean; credentials?: IssuedCredentials; error?: string }>;
+  updateClientClinic: (
+    clinicId: string,
+    input: EditClinicInput
+  ) => Promise<{ ok: boolean; error?: string }>;
+  setClinicStatus: (
+    clinicId: string,
+    status: Exclude<ClinicStatus, 'suspended'>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteClientClinic: (clinicId: string) => Promise<{ ok: boolean; error?: string }>;
+  toggleClinicStatus: (clinicId: string) => Promise<void>;
+  resetClinicSuperAdminPassword: (
+    clinicId: string,
+    newTempPassword: string
+  ) => Promise<{ ok: boolean; credentials?: IssuedCredentials; error?: string }>;
   // Settings
   updateSettings: (updates: Partial<ClinicSettings>) => void;
   resetDemoData: () => void;
@@ -113,21 +232,51 @@ function normalizeSettings(raw: Partial<ClinicSettings> | undefined, fallback: C
     ...fallback,
     ...(raw || {}),
     logoInitials: (raw?.logoInitials || fallback.logoInitials || 'MS').slice(0, 3).toUpperCase(),
+    primaryColor: raw?.primaryColor || fallback.primaryColor || '#0F766E',
     taxPercent: Number.isFinite(Number(raw?.taxPercent)) ? Number(raw?.taxPercent) : 0,
+    guidanceVideoTitle:
+      raw?.guidanceVideoTitle || fallback.guidanceVideoTitle || 'Getting Started with MediSaaS',
   };
 }
 
 function loadInitialState(): ClinicDataState {
   const seed = createSeedData();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as ClinicDataState;
       if (parsed && Array.isArray(parsed.patients) && parsed.settings) {
+        const mergedAccounts = [...(Array.isArray(parsed.accounts) ? parsed.accounts : [])].map((a) => ({
+          ...a,
+          role: normalizeRole(a.role),
+        }));
+        for (const seedAcc of seed.accounts) {
+          if (!mergedAccounts.some((a) => a.email.toLowerCase() === seedAcc.email.toLowerCase())) {
+            mergedAccounts.push(seedAcc);
+          }
+        }
         return {
           ...parsed,
           files: Array.isArray(parsed.files) ? parsed.files : seed.files,
+          staff: Array.isArray(parsed.staff)
+            ? parsed.staff.map((s) => ({ ...s, role: normalizeRole(s.role) }))
+            : seed.staff,
+          accounts: mergedAccounts,
+          subscriptionRequests: Array.isArray(parsed.subscriptionRequests)
+            ? parsed.subscriptionRequests
+            : seed.subscriptionRequests,
+          clientClinics: Array.isArray(parsed.clientClinics)
+            ? parsed.clientClinics.map((c) => ({
+                ...c,
+                status: normalizeClinicStatus(c.status),
+                usersCount: c.usersCount ?? 1,
+                patientsCount: c.patientsCount ?? 0,
+              }))
+            : seed.clientClinics,
           settings: normalizeSettings(parsed.settings, seed.settings),
+          currentUser: parsed.currentUser
+            ? { ...parsed.currentUser, role: normalizeRole(parsed.currentUser.role) }
+            : null,
         };
       }
     }
@@ -152,6 +301,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [state, dataMode]);
 
+  // Apply personalized clinic primary color to CSS variable
+  useEffect(() => {
+    const color = state.settings.primaryColor || '#0F766E';
+    document.documentElement.style.setProperty('--clinic-primary', color);
+  }, [state.settings.primaryColor]);
+
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
@@ -161,10 +316,42 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3200);
+    }, 3400);
   }, []);
 
+  const loadPlatformData = useCallback(async () => {
+    if (dataMode !== 'api') return;
+    const [reqRes, clinicsRes] = await Promise.all([
+      apiRequest<{ requests: SubscriptionRequest[] }>('/api/platform/requests'),
+      apiRequest<{ clinics: ClientClinic[] }>('/api/platform/clinics'),
+    ]);
+    setState((prev) => ({
+      ...prev,
+      subscriptionRequests:
+        reqRes.ok && reqRes.data?.requests ? reqRes.data.requests : prev.subscriptionRequests,
+      clientClinics:
+        clinicsRes.ok && clinicsRes.data?.clinics ? clinicsRes.data.clinics : prev.clientClinics,
+    }));
+  }, [dataMode]);
+
   const hydrateFromApi = useCallback(async (user: AuthUser) => {
+    const normalizedUser: AuthUser = { ...user, role: normalizeRole(user.role) };
+    if (normalizedUser.role === 'platform_admin') {
+      const [reqRes, clinicsRes] = await Promise.all([
+        apiRequest<{ requests: SubscriptionRequest[] }>('/api/platform/requests'),
+        apiRequest<{ clinics: ClientClinic[] }>('/api/platform/clinics'),
+      ]);
+      setState((prev) => ({
+        ...prev,
+        currentUser: normalizedUser,
+        subscriptionRequests:
+          reqRes.ok && reqRes.data?.requests ? reqRes.data.requests : prev.subscriptionRequests,
+        clientClinics:
+          clinicsRes.ok && clinicsRes.data?.clinics ? clinicsRes.data.clinics : prev.clientClinics,
+      }));
+      return;
+    }
+
     const seed = createSeedData();
     const [settingsRes, patientsRes, doctorsRes, aptsRes, rxRes, vitalsRes, billsRes, filesRes, staffRes] =
       await Promise.all([
@@ -176,14 +363,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         apiRequest<{ vitals: VitalRecord[] }>('/api/vitals'),
         apiRequest<{ bills: Bill[] }>('/api/bills'),
         apiRequest<{ files: PatientFile[] }>('/api/files'),
-        user.role === 'Admin'
+        isClinicAdminRole(normalizedUser.role)
           ? apiRequest<{ staff: StaffMember[] }>('/api/staff')
           : Promise.resolve({ available: true, ok: false, status: 403, data: undefined }),
       ]);
 
     setState((prev) => ({
       ...prev,
-      currentUser: user,
+      currentUser: normalizedUser,
       settings: settingsRes.ok && settingsRes.data?.settings
         ? normalizeSettings(settingsRes.data.settings, seed.settings)
         : prev.settings,
@@ -194,7 +381,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       vitals: vitalsRes.ok && vitalsRes.data?.vitals ? vitalsRes.data.vitals : prev.vitals,
       bills: billsRes.ok && billsRes.data?.bills ? billsRes.data.bills : prev.bills,
       files: filesRes.ok && filesRes.data?.files ? filesRes.data.files : prev.files,
-      staff: staffRes.ok && staffRes.data?.staff ? staffRes.data.staff : prev.staff,
+      staff:
+        staffRes.ok && staffRes.data?.staff
+          ? staffRes.data.staff.map((s) => ({ ...s, role: normalizeRole(s.role) }))
+          : prev.staff,
     }));
   }, []);
 
@@ -218,77 +408,124 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [hydrateFromApi]);
 
   const login = useCallback(
-    async (email: string, password: string) => {
-      const cleanEmail = email.trim().toLowerCase();
+    async (identifier: string, password: string) => {
+      const cleanId = identifier.trim().toLowerCase();
 
-      // Try Cloudflare backend first
       const apiRes = await apiRequest<{ user: AuthUser }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: cleanEmail, password }),
+        body: JSON.stringify({ email: cleanId, username: cleanId, password }),
       });
 
       if (apiRes.available) {
         setDataMode('api');
         if (!apiRes.ok || !apiRes.data?.user) {
-          return { ok: false, error: apiRes.error || 'Invalid email or password.' };
+          return { ok: false, error: apiRes.error || 'Invalid email/username or password.' };
         }
-        await hydrateFromApi(apiRes.data.user);
-        showToast(`Welcome back, ${apiRes.data.user.name}`);
-        return { ok: true };
+        const user: AuthUser = { ...apiRes.data.user, role: normalizeRole(apiRes.data.user.role) };
+        await hydrateFromApi(user);
+        showToast(`Welcome back, ${user.name}`);
+        return { ok: true, user };
       }
 
       // Offline localStorage demo fallback
       setDataMode('demo');
       const found = state.accounts.find(
-        (acc) => acc.email.toLowerCase() === cleanEmail && acc.password === password
+        (acc) =>
+          (acc.email.toLowerCase() === cleanId ||
+            (acc.username && acc.username.toLowerCase() === cleanId)) &&
+          acc.password === password
       );
       if (!found) {
-        return { ok: false, error: 'Invalid email or password. Try a demo account below.' };
+        return { ok: false, error: 'Invalid email/username or password. Try a demo account below.' };
       }
+      // Enforce hold / banned / removed status for non-platform clinics in demo mode
+      if (found.role !== 'platform_admin' && found.clinicId) {
+        const clinic = state.clientClinics.find((c) => c.id === found.clinicId);
+        const blockMsg = getClinicAccessBlockMessage(clinic?.status);
+        if (blockMsg) {
+          return {
+            ok: false,
+            error: blockMsg,
+          };
+        }
+      }
+      const user: AuthUser = {
+        id: found.id,
+        name: found.ownerName,
+        username: found.username,
+        email: found.email,
+        role: normalizeRole(found.role),
+        doctorId: found.doctorId,
+        clinicId: found.clinicId,
+        mustChangePassword: Boolean(found.mustChangePassword),
+        guidanceSeen: Boolean(found.guidanceSeen),
+      };
+      const matchedClinic = state.clientClinics.find((c) => c.id === found.clinicId);
       setState((prev) => ({
         ...prev,
-        currentUser: {
-          id: found.id,
-          name: found.ownerName,
-          email: found.email,
-          role: found.role,
-          doctorId: found.doctorId,
-        },
+        currentUser: user,
+        settings: matchedClinic
+          ? {
+              ...prev.settings,
+              clinicName: matchedClinic.name,
+              ownerName: matchedClinic.ownerName,
+              email: matchedClinic.email,
+              city: matchedClinic.city,
+              phone: matchedClinic.phone,
+              plan: matchedClinic.plan,
+              primaryColor: matchedClinic.primaryColor || prev.settings.primaryColor,
+              logoDataUrl: matchedClinic.logoDataUrl ?? prev.settings.logoDataUrl,
+              guidanceVideoUrl:
+                matchedClinic.guidanceVideoUrl !== undefined
+                  ? matchedClinic.guidanceVideoUrl
+                  : prev.settings.guidanceVideoUrl,
+            }
+          : prev.settings,
       }));
-      showToast(`Welcome back, ${found.ownerName}`);
-      return { ok: true };
+      showToast(`Welcome back, ${user.name}`);
+      return { ok: true, user };
     },
-    [state.accounts, hydrateFromApi, showToast]
+    [state.accounts, state.clientClinics, hydrateFromApi, showToast]
   );
 
   const demoLogin = useCallback(
-    (role: UserRole) => {
-      const targetEmail =
-        role === 'Admin'
-          ? 'admin@medisaas.demo'
-          : role === 'Doctor'
-            ? 'doctor@medisaas.demo'
-            : 'reception@medisaas.demo';
+    (key: DemoLoginKey): AuthUser | null => {
+      const emailMap: Record<DemoLoginKey, string> = {
+        platform_admin: 'platform@medisaas.demo',
+        super_admin: 'super@medisaas.demo',
+        first_login: 'first@medisaas.demo',
+        admin: 'admin@medisaas.demo',
+        doctor: 'doctor@medisaas.demo',
+        receptionist: 'reception@medisaas.demo',
+      };
+      const pw = key === 'first_login' ? 'temp123' : 'demo123';
+      const targetEmail = emailMap[key];
 
       if (dataMode === 'api') {
-        void login(targetEmail, 'demo123');
-        return;
+        void login(targetEmail, pw);
+        return null;
       }
 
       const found =
         state.accounts.find((a) => a.email === targetEmail) ||
         createSeedData().accounts.find((a) => a.email === targetEmail)!;
+      const user: AuthUser = {
+        id: found.id,
+        name: found.ownerName,
+        username: found.username,
+        email: found.email,
+        role: normalizeRole(found.role),
+        doctorId: found.doctorId,
+        clinicId: found.clinicId,
+        mustChangePassword: key === 'first_login' ? true : Boolean(found.mustChangePassword),
+        guidanceSeen: key === 'first_login' ? false : Boolean(found.guidanceSeen),
+      };
       setState((prev) => ({
         ...prev,
-        currentUser: {
-          id: found.id,
-          name: found.ownerName,
-          email: found.email,
-          role: found.role,
-          doctorId: found.doctorId,
-        },
+        currentUser: user,
       }));
-      showToast(`Signed in as ${found.role} (${found.ownerName})`);
+      showToast(`Signed in as ${user.name}`);
+      return user;
     },
     [dataMode, login, state.accounts, showToast]
   );
@@ -316,22 +553,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (state.accounts.some((a) => a.email.toLowerCase() === cleanEmail)) {
         return { ok: false, error: 'An account with this email already exists.' };
       }
-      const initials = input.clinicName
-        .trim()
-        .split(/\s+/)
-        .slice(0, 2)
-        .map((w) => w[0]?.toUpperCase() || '')
-        .join('') || 'MS';
+      const initials =
+        input.clinicName
+          .trim()
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((w) => w[0]?.toUpperCase() || '')
+          .join('') || 'MS';
       const newAccount = {
         id: generateId('acc'),
+        clinicId: 'clinic_demo_1',
         clinicName: input.clinicName.trim(),
         ownerName: input.ownerName.trim(),
+        username: cleanEmail.split('@')[0],
         email: cleanEmail,
         phone: input.phone.trim(),
         city: input.city.trim(),
         password: input.password,
         plan: input.plan,
-        role: 'Admin' as UserRole,
+        role: 'super_admin' as UserRole,
+        mustChangePassword: false,
+        guidanceSeen: false,
       };
       setState((prev) => ({
         ...prev,
@@ -349,8 +591,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         currentUser: {
           id: newAccount.id,
           name: newAccount.ownerName,
+          username: newAccount.username,
           email: newAccount.email,
-          role: 'Admin',
+          role: 'super_admin',
+          mustChangePassword: false,
+          guidanceSeen: false,
         },
       }));
       showToast(`Clinic account created for ${newAccount.clinicName}`);
@@ -358,6 +603,87 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     },
     [state.accounts, hydrateFromApi, showToast]
   );
+
+  const changeCredentials = useCallback(
+    async (input: { username: string; password: string; confirmPassword: string }) => {
+      const cleanUsername = input.username.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+      if (cleanUsername.length < 4) {
+        return { ok: false, error: 'Username must be at least 4 characters.' };
+      }
+      if (
+        input.password.length < 8 ||
+        !/[A-Z]/.test(input.password) ||
+        !/[a-z]/.test(input.password) ||
+        !/\d/.test(input.password)
+      ) {
+        return { ok: false, error: 'Password must be 8+ characters with uppercase, lowercase, and a number.' };
+      }
+      if (input.password !== input.confirmPassword) {
+        return { ok: false, error: 'Passwords do not match.' };
+      }
+
+      if (dataMode === 'api') {
+        const res = await apiRequest<{ user: AuthUser }>('/api/auth/change-credentials', {
+          method: 'POST',
+          body: JSON.stringify({
+            username: cleanUsername,
+            password: input.password,
+            confirmPassword: input.confirmPassword,
+          }),
+        });
+        if (!res.ok || !res.data?.user) {
+          return { ok: false, error: res.error || 'Could not update credentials.' };
+        }
+        setState((prev) => ({
+          ...prev,
+          currentUser: {
+            ...res.data!.user,
+            role: normalizeRole(res.data!.user.role),
+            mustChangePassword: false,
+          },
+        }));
+        showToast('Username and password updated securely');
+        return { ok: true };
+      }
+
+      // Demo mode
+      setState((prev) => {
+        if (!prev.currentUser) return prev;
+        return {
+          ...prev,
+          accounts: prev.accounts.map((a) =>
+            a.id === prev.currentUser!.id || a.email === prev.currentUser!.email
+              ? { ...a, username: cleanUsername, password: input.password, mustChangePassword: false }
+              : a
+          ),
+          currentUser: {
+            ...prev.currentUser,
+            username: cleanUsername,
+            mustChangePassword: false,
+          },
+        };
+      });
+      showToast('Username and password updated securely (demo mode)');
+      return { ok: true };
+    },
+    [dataMode, showToast]
+  );
+
+  const markGuidanceSeen = useCallback(async () => {
+    if (dataMode === 'api') {
+      await apiRequest('/api/auth/guidance-seen', { method: 'POST' });
+    }
+    setState((prev) => {
+      if (!prev.currentUser) return prev;
+      return {
+        ...prev,
+        accounts: prev.accounts.map((a) =>
+          a.id === prev.currentUser!.id ? { ...a, guidanceSeen: true } : a
+        ),
+        currentUser: { ...prev.currentUser, guidanceSeen: true },
+      };
+    });
+  }, [dataMode]);
 
   const logout = useCallback(() => {
     if (dataMode === 'api') {
@@ -619,7 +945,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             name: newDoc.name,
             email: newDoc.email,
             phone: newDoc.phone,
-            role: 'Doctor',
+            role: 'doctor',
             shift: `${newDoc.startTime} – ${newDoc.endTime}`,
             joinedDate: todayISO(),
             active: true,
@@ -765,26 +1091,68 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const addStaff = useCallback(
-    (member: Omit<StaffMember, 'id'>) => {
-      const newMember: StaffMember = { ...member, id: generateId('stf') };
+    async (member: Omit<StaffMember, 'id'> & { password?: string }) => {
+      const normalizedRole = normalizeRole(member.role);
+      if (dataMode === 'api') {
+        const res = await apiRequest<{ member: StaffMember }>('/api/staff', {
+          method: 'POST',
+          body: JSON.stringify({ ...member, role: normalizedRole }),
+        });
+        if (!res.ok || !res.data?.member) {
+          const err = res.error || 'Could not add staff member.';
+          showToast(err, 'error');
+          return { ok: false, error: err };
+        }
+        setState((prev) => ({
+          ...prev,
+          staff: [{ ...res.data!.member, role: normalizeRole(res.data!.member.role) }, ...prev.staff],
+        }));
+        showToast(`${member.name} added as ${normalizedRole}`);
+        return { ok: true };
+      }
+
+      const newMember: StaffMember = {
+        id: generateId('stf'),
+        name: member.name,
+        username: member.username,
+        email: member.email,
+        phone: member.phone,
+        role: normalizedRole,
+        shift: member.shift,
+        joinedDate: member.joinedDate,
+        active: member.active,
+        doctorId: member.doctorId,
+      };
       setState((prev) => ({
         ...prev,
         staff: [newMember, ...prev.staff],
+        accounts: member.password
+          ? [
+              ...prev.accounts,
+              {
+                id: generateId('acc'),
+                clinicId: prev.currentUser?.clinicId || 'clinic_demo_1',
+                clinicName: prev.settings.clinicName,
+                ownerName: member.name,
+                username: member.username || member.email.split('@')[0],
+                email: member.email.toLowerCase(),
+                phone: member.phone,
+                city: prev.settings.city,
+                password: member.password,
+                plan: prev.settings.plan,
+                role: normalizedRole,
+                mustChangePassword: false,
+                guidanceSeen: false,
+              },
+            ]
+          : prev.accounts,
       }));
-      if (dataMode === 'api') {
-        void apiRequest<{ member: StaffMember }>('/api/staff', {
-          method: 'POST',
-          body: JSON.stringify(member),
-        }).then((res) => {
-          if (res.ok && res.data?.member) {
-            setState((prev) => ({
-              ...prev,
-              staff: prev.staff.map((s) => (s.id === newMember.id ? res.data!.member : s)),
-            }));
-          }
-        });
-      }
-      showToast(`${newMember.name} added as ${newMember.role}`);
+      showToast(
+        member.password
+          ? `${newMember.name} added with login access (${normalizedRole})`
+          : `${newMember.name} added as ${normalizedRole}`
+      );
+      return { ok: true };
     },
     [dataMode, showToast]
   );
@@ -859,7 +1227,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       }
 
-      // Offline demo mode: store metadata in localStorage & file blob in IndexedDB
       try {
         const id = generateId('file');
         const dataUrl = await fileToDataUrl(input.file);
@@ -919,6 +1286,578 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [dataMode]
   );
 
+  const uploadGuidanceVideo = useCallback(
+    async (title: string, file: File): Promise<{ ok: boolean; error?: string }> => {
+      if (!['video/mp4', 'video/webm'].includes(file.type)) {
+        return { ok: false, error: 'Only MP4 and WebM video files are supported.' };
+      }
+      if (file.size > 18 * 1024 * 1024) {
+        return { ok: false, error: 'Video file must be under 18 MB.' };
+      }
+
+      if (dataMode === 'api') {
+        try {
+          const fd = new FormData();
+          fd.append('title', title);
+          fd.append('video', file);
+          const res = await fetch('/api/guidance', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'X-Requested-With': 'MediSaaS' },
+            body: fd,
+          });
+          const data = (await res.json()) as { ok?: boolean; error?: string };
+          if (!res.ok) {
+            return { ok: false, error: data.error || 'Could not upload guidance video.' };
+          }
+          setState((prev) => ({
+            ...prev,
+            settings: {
+              ...prev.settings,
+              guidanceVideoTitle: title,
+              guidanceVideoHasFile: true,
+            },
+          }));
+          showToast('Guidance video uploaded');
+          return { ok: true };
+        } catch {
+          return { ok: false, error: 'Upload server unavailable.' };
+        }
+      }
+
+      try {
+        const dataUrl = await fileToDataUrl(file);
+        await saveDemoFileDataUrl('guidance_video_demo', dataUrl);
+        setState((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            guidanceVideoTitle: title,
+            guidanceVideoHasFile: true,
+          },
+        }));
+        showToast('Guidance video saved locally (demo mode)');
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Could not save video in browser storage.' };
+      }
+    },
+    [dataMode, showToast]
+  );
+
+  const resolveGuidanceVideoUrl = useCallback(async (): Promise<string | null> => {
+    if (dataMode === 'api' && state.settings.guidanceVideoHasFile) {
+      return '/api/guidance/video';
+    }
+    if (state.settings.guidanceVideoHasFile) {
+      return await getDemoFileDataUrl('guidance_video_demo');
+    }
+    return null;
+  }, [dataMode, state.settings.guidanceVideoHasFile]);
+
+  const submitSubscriptionRequest = useCallback(
+    async (
+      input: SubmitSubscriptionInput
+    ): Promise<{ ok: boolean; request?: SubscriptionRequest; error?: string }> => {
+      if (dataMode === 'api') {
+        try {
+          const fd = new FormData();
+          fd.append('clinicName', input.clinicName);
+          fd.append('ownerName', input.ownerName);
+          fd.append('email', input.email);
+          fd.append('phone', input.phone);
+          fd.append('city', input.city);
+          fd.append('plan', input.plan);
+          fd.append('billingCycle', input.billingCycle);
+          fd.append('paymentMethod', input.paymentMethod);
+          fd.append('transactionId', input.transactionId);
+          fd.append('notes', input.notes || '');
+          if (input.screenshotFile) {
+            fd.append('screenshot', input.screenshotFile);
+          }
+          const res = await fetch('/api/subscription-requests', {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'MediSaaS' },
+            body: fd,
+          });
+          const data = (await res.json()) as { request?: SubscriptionRequest; error?: string };
+          if (!res.ok || !data.request) {
+            return { ok: false, error: data?.error || 'Could not submit request.' };
+          }
+          showToast(`Request ${data.request.referenceNo} submitted for admin approval`);
+          return { ok: true, request: data.request };
+        } catch {
+          return { ok: false, error: 'Could not reach server. Please try again.' };
+        }
+      }
+
+      // Offline demo fallback
+      const id = generateId('req');
+      const refNum = 1003 + state.subscriptionRequests.length;
+      const referenceNo = `REQ-${new Date().getFullYear()}-${refNum}`;
+      let screenshotName = '';
+      let screenshotType = '';
+      if (input.screenshotFile) {
+        const dataUrl = await fileToDataUrl(input.screenshotFile);
+        await saveDemoFileDataUrl(`sub_${id}`, dataUrl);
+        screenshotName = input.screenshotFile.name;
+        screenshotType = input.screenshotFile.type;
+      }
+
+      const record: SubscriptionRequest = {
+        id,
+        referenceNo,
+        clinicName: input.clinicName.trim(),
+        ownerName: input.ownerName.trim(),
+        email: input.email.trim().toLowerCase(),
+        phone: input.phone.trim(),
+        city: input.city.trim(),
+        plan: input.plan,
+        billingCycle: input.billingCycle,
+        amountPkr: computePlanPrice(input.plan, input.billingCycle),
+        paymentMethod: input.paymentMethod,
+        transactionId: input.transactionId.trim(),
+        screenshotName,
+        screenshotType,
+        hasScreenshot: Boolean(input.screenshotFile),
+        notes: input.notes?.trim() || '',
+        status: 'Pending',
+        createdAt: todayISO(),
+        isDemo: true,
+      };
+      setState((prev) => ({
+        ...prev,
+        subscriptionRequests: [record, ...prev.subscriptionRequests],
+      }));
+      showToast(`Request ${referenceNo} submitted (demo mode)`);
+      return { ok: true, request: record };
+    },
+    [dataMode, state.subscriptionRequests.length, showToast]
+  );
+
+  const resolveScreenshotUrl = useCallback(
+    async (req: SubscriptionRequest, download = false): Promise<string | null> => {
+      if (req.screenshotDataUrl) return req.screenshotDataUrl;
+      if (dataMode === 'api' && req.hasScreenshot) {
+        return `/api/platform/requests/${encodeURIComponent(req.id)}/screenshot${download ? '?download=1' : ''}`;
+      }
+      if (req.hasScreenshot) {
+        return await getDemoFileDataUrl(`sub_${req.id}`);
+      }
+      return null;
+    },
+    [dataMode]
+  );
+
+  const approveSubscriptionRequest = useCallback(
+    async (
+      reqId: string,
+      input: ProvisionClinicInput
+    ): Promise<{ ok: boolean; credentials?: IssuedCredentials; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest<{
+          clinic: ClientClinic;
+          credentials: { username: string; email: string; tempPassword: string };
+        }>(`/api/platform/requests/${encodeURIComponent(reqId)}/approve`, {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        if (!res.ok || !res.data?.clinic) {
+          return { ok: false, error: res.error || 'Could not approve request.' };
+        }
+        setState((prev) => ({
+          ...prev,
+          clientClinics: [res.data!.clinic, ...prev.clientClinics],
+          subscriptionRequests: prev.subscriptionRequests.map((r) =>
+            r.id === reqId
+              ? { ...r, status: 'Approved', createdClinicId: res.data!.clinic.id, reviewedAt: todayISO() }
+              : r
+          ),
+        }));
+        showToast(`${input.clinicName} approved and Super Admin created`);
+        return {
+          ok: true,
+          credentials: {
+            clinicName: input.clinicName,
+            ownerName: input.ownerName,
+            username: res.data.credentials.username,
+            email: res.data.credentials.email,
+            phone: input.phone,
+            tempPassword: res.data.credentials.tempPassword,
+            plan: input.plan,
+          },
+        };
+      }
+
+      const clinicId = generateId('clinic');
+      const billingCycle = input.billingCycle || 'monthly';
+      const newClinic: ClientClinic = {
+        id: clinicId,
+        name: input.clinicName.trim(),
+        ownerName: input.ownerName.trim(),
+        email: input.email.trim().toLowerCase(),
+        phone: input.phone.trim(),
+        city: input.city.trim(),
+        plan: input.plan,
+        billingCycle,
+        status: 'active',
+        primaryColor: input.primaryColor || '#0F766E',
+        logoDataUrl: input.logoDataUrl || '',
+        guidanceVideoUrl: input.guidanceVideoUrl?.trim() || '',
+        expiresAt: input.expiresAt || computeExpiryDate(billingCycle),
+        superAdminUsername: input.username.trim().toLowerCase(),
+        superAdminEmail: input.email.trim().toLowerCase(),
+        usersCount: 1,
+        patientsCount: 0,
+        createdAt: todayISO(),
+      };
+      setState((prev) => ({
+        ...prev,
+        clientClinics: [newClinic, ...prev.clientClinics],
+        subscriptionRequests: prev.subscriptionRequests.map((r) =>
+          r.id === reqId
+            ? {
+                ...r,
+                status: 'Approved',
+                createdClinicId: clinicId,
+                reviewedBy: prev.currentUser?.name || 'Platform Admin',
+                reviewedAt: todayISO(),
+              }
+            : r
+        ),
+        accounts: [
+          ...prev.accounts,
+          {
+            id: generateId('acc'),
+            clinicId,
+            clinicName: newClinic.name,
+            ownerName: newClinic.ownerName,
+            username: newClinic.superAdminUsername,
+            email: newClinic.email,
+            phone: newClinic.phone,
+            city: newClinic.city,
+            password: input.tempPassword,
+            plan: newClinic.plan,
+            role: 'super_admin',
+            mustChangePassword: true,
+            guidanceSeen: false,
+          },
+        ],
+      }));
+      showToast(`${newClinic.name} approved (demo mode)`);
+      return {
+        ok: true,
+        credentials: {
+          clinicName: newClinic.name,
+          ownerName: newClinic.ownerName,
+          username: newClinic.superAdminUsername || newClinic.email,
+          email: newClinic.email,
+          phone: newClinic.phone,
+          tempPassword: input.tempPassword,
+          plan: newClinic.plan,
+        },
+      };
+    },
+    [dataMode, showToast]
+  );
+
+  const rejectSubscriptionRequest = useCallback(
+    async (reqId: string) => {
+      if (dataMode === 'api') {
+        await apiRequest(`/api/platform/requests/${encodeURIComponent(reqId)}/reject`, {
+          method: 'POST',
+        });
+      }
+      setState((prev) => ({
+        ...prev,
+        subscriptionRequests: prev.subscriptionRequests.map((r) =>
+          r.id === reqId
+            ? {
+                ...r,
+                status: 'Rejected',
+                reviewedBy: prev.currentUser?.name || 'Platform Admin',
+                reviewedAt: todayISO(),
+              }
+            : r
+        ),
+      }));
+      showToast('Subscription request marked rejected', 'info');
+    },
+    [dataMode, showToast]
+  );
+
+  const createClientClinic = useCallback(
+    async (
+      input: ProvisionClinicInput
+    ): Promise<{ ok: boolean; credentials?: IssuedCredentials; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest<{
+          clinic: ClientClinic;
+          credentials: { username: string; email: string; tempPassword: string };
+        }>('/api/platform/clinics', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        if (!res.ok || !res.data?.clinic) {
+          return { ok: false, error: res.error || 'Could not create clinic.' };
+        }
+        setState((prev) => ({
+          ...prev,
+          clientClinics: [res.data!.clinic, ...prev.clientClinics],
+        }));
+        showToast(`${input.clinicName} created`);
+        return {
+          ok: true,
+          credentials: {
+            clinicName: input.clinicName,
+            ownerName: input.ownerName,
+            username: res.data.credentials.username,
+            email: res.data.credentials.email,
+            phone: input.phone,
+            tempPassword: res.data.credentials.tempPassword,
+            plan: input.plan,
+          },
+        };
+      }
+
+      const clinicId = generateId('clinic');
+      const billingCycle = input.billingCycle || 'monthly';
+      const newClinic: ClientClinic = {
+        id: clinicId,
+        name: input.clinicName.trim(),
+        ownerName: input.ownerName.trim(),
+        email: input.email.trim().toLowerCase(),
+        phone: input.phone.trim(),
+        city: input.city.trim(),
+        plan: input.plan,
+        billingCycle,
+        status: 'active',
+        primaryColor: input.primaryColor || '#0F766E',
+        logoDataUrl: input.logoDataUrl || '',
+        guidanceVideoUrl: input.guidanceVideoUrl?.trim() || '',
+        expiresAt: input.expiresAt || computeExpiryDate(billingCycle),
+        superAdminUsername: input.username.trim().toLowerCase(),
+        superAdminEmail: input.email.trim().toLowerCase(),
+        usersCount: 1,
+        patientsCount: 0,
+        createdAt: todayISO(),
+      };
+      setState((prev) => ({
+        ...prev,
+        clientClinics: [newClinic, ...prev.clientClinics],
+        accounts: [
+          ...prev.accounts,
+          {
+            id: generateId('acc'),
+            clinicId,
+            clinicName: newClinic.name,
+            ownerName: newClinic.ownerName,
+            username: newClinic.superAdminUsername,
+            email: newClinic.email,
+            phone: newClinic.phone,
+            city: newClinic.city,
+            password: input.tempPassword,
+            plan: newClinic.plan,
+            role: 'super_admin',
+            mustChangePassword: true,
+            guidanceSeen: false,
+          },
+        ],
+      }));
+      showToast(`${newClinic.name} created (demo mode)`);
+      return {
+        ok: true,
+        credentials: {
+          clinicName: newClinic.name,
+          ownerName: newClinic.ownerName,
+          username: newClinic.superAdminUsername || newClinic.email,
+          email: newClinic.email,
+          phone: newClinic.phone,
+          tempPassword: input.tempPassword,
+          plan: newClinic.plan,
+        },
+      };
+    },
+    [dataMode, showToast]
+  );
+
+  const updateClientClinic = useCallback(
+    async (
+      clinicId: string,
+      input: EditClinicInput
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest<{ ok: boolean; clinic?: Partial<ClientClinic> }>(
+          `/api/platform/clinics/${encodeURIComponent(clinicId)}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify(input),
+          }
+        );
+        if (!res.ok) {
+          return { ok: false, error: res.error || 'Could not update clinic.' };
+        }
+      }
+      setState((prev) => ({
+        ...prev,
+        clientClinics: prev.clientClinics.map((c) =>
+          c.id === clinicId
+            ? {
+                ...c,
+                name: input.name.trim(),
+                ownerName: input.ownerName.trim(),
+                email: input.email.trim().toLowerCase(),
+                phone: input.phone.trim(),
+                city: input.city.trim(),
+                plan: input.plan,
+                billingCycle: input.billingCycle,
+                primaryColor: input.primaryColor || c.primaryColor,
+                logoDataUrl: input.logoDataUrl ?? c.logoDataUrl,
+                guidanceVideoUrl: input.guidanceVideoUrl ?? c.guidanceVideoUrl,
+                expiresAt: input.expiresAt || c.expiresAt,
+              }
+            : c
+        ),
+        accounts: prev.accounts.map((a) =>
+          a.clinicId === clinicId
+            ? {
+                ...a,
+                clinicName: input.name.trim(),
+                city: input.city.trim(),
+                phone: input.phone.trim(),
+                plan: input.plan,
+              }
+            : a
+        ),
+      }));
+      showToast(`${input.name.trim()} updated`);
+      return { ok: true };
+    },
+    [dataMode, showToast]
+  );
+
+  const setClinicStatus = useCallback(
+    async (
+      clinicId: string,
+      status: Exclude<ClinicStatus, 'suspended'>
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const target = state.clientClinics.find((c) => c.id === clinicId);
+      if (!target) return { ok: false, error: 'Clinic not found.' };
+
+      if (dataMode === 'api') {
+        const res =
+          status === 'removed'
+            ? await apiRequest(`/api/platform/clinics/${encodeURIComponent(clinicId)}`, {
+                method: 'DELETE',
+              })
+            : await apiRequest(`/api/platform/clinics/${encodeURIComponent(clinicId)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ status }),
+              });
+        if (!res.ok) {
+          showToast(res.error || 'Could not update clinic status.', 'error');
+          return { ok: false, error: res.error };
+        }
+      }
+
+      setState((prev) => ({
+        ...prev,
+        clientClinics: prev.clientClinics.map((c) =>
+          c.id === clinicId
+            ? {
+                ...c,
+                status,
+                removedAt: status === 'removed' ? todayISO() : undefined,
+              }
+            : c
+        ),
+      }));
+
+      const labelMap = {
+        active: 'reactivated',
+        hold: 'placed on hold',
+        banned: 'banned',
+        removed: 'removed',
+      };
+      showToast(`${target.name} is now ${labelMap[status]}`, status === 'active' ? 'success' : 'info');
+      return { ok: true };
+    },
+    [state.clientClinics, dataMode, showToast]
+  );
+
+  const deleteClientClinic = useCallback(
+    async (clinicId: string) => setClinicStatus(clinicId, 'removed'),
+    [setClinicStatus]
+  );
+
+  const toggleClinicStatus = useCallback(
+    async (clinicId: string) => {
+      const target = state.clientClinics.find((c) => c.id === clinicId);
+      if (!target) return;
+      const nextStatus = normalizeClinicStatus(target.status) === 'active' ? 'hold' : 'active';
+      await setClinicStatus(clinicId, nextStatus);
+    },
+    [state.clientClinics, setClinicStatus]
+  );
+
+  const resetClinicSuperAdminPassword = useCallback(
+    async (
+      clinicId: string,
+      newTempPassword: string
+    ): Promise<{ ok: boolean; credentials?: IssuedCredentials; error?: string }> => {
+      const clinic = state.clientClinics.find((c) => c.id === clinicId);
+      if (!clinic) return { ok: false, error: 'Clinic not found.' };
+
+      if (dataMode === 'api') {
+        const res = await apiRequest<{
+          credentials: { username: string; email: string; tempPassword: string };
+        }>(`/api/platform/clinics/${encodeURIComponent(clinicId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ resetPassword: newTempPassword }),
+        });
+        if (!res.ok || !res.data?.credentials) {
+          return { ok: false, error: res.error || 'Could not reset password.' };
+        }
+        showToast(`Temporary password reset for ${clinic.name}`);
+        return {
+          ok: true,
+          credentials: {
+            clinicName: clinic.name,
+            ownerName: clinic.ownerName,
+            username: res.data.credentials.username,
+            email: res.data.credentials.email,
+            phone: clinic.phone,
+            tempPassword: res.data.credentials.tempPassword,
+            plan: clinic.plan,
+          },
+        };
+      }
+
+      setState((prev) => ({
+        ...prev,
+        accounts: prev.accounts.map((a) =>
+          a.clinicId === clinicId && a.role === 'super_admin'
+            ? { ...a, password: newTempPassword, mustChangePassword: true }
+            : a
+        ),
+      }));
+      showToast(`Temporary password reset for ${clinic.name} (demo mode)`);
+      return {
+        ok: true,
+        credentials: {
+          clinicName: clinic.name,
+          ownerName: clinic.ownerName,
+          username: clinic.superAdminUsername || clinic.email,
+          email: clinic.email,
+          phone: clinic.phone,
+          tempPassword: newTempPassword,
+          plan: clinic.plan,
+        },
+      };
+    },
+    [state.clientClinics, dataMode, showToast]
+  );
+
   const updateSettings = useCallback(
     (updates: Partial<ClinicSettings>) => {
       setState((prev) => {
@@ -944,15 +1883,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setState((prev) => ({
       ...fresh,
       currentUser: prev.currentUser
-        ? fresh.accounts.find((a) => a.role === prev.currentUser?.role)
-          ? {
-              id: fresh.accounts.find((a) => a.role === prev.currentUser?.role)!.id,
-              name: fresh.accounts.find((a) => a.role === prev.currentUser?.role)!.ownerName,
-              email: fresh.accounts.find((a) => a.role === prev.currentUser?.role)!.email,
-              role: prev.currentUser.role,
-              doctorId: fresh.accounts.find((a) => a.role === prev.currentUser?.role)?.doctorId,
-            }
-          : prev.currentUser
+        ? {
+            ...(prev.currentUser),
+          }
         : null,
     }));
     showToast('Demo data restored to default records', 'info');
@@ -970,6 +1903,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         demoLogin,
         signup,
         logout,
+        changeCredentials,
+        markGuidanceSeen,
         addPatient,
         updatePatient,
         deletePatient,
@@ -987,6 +1922,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         uploadPatientFile,
         deletePatientFile,
         resolveFileUrl,
+        uploadGuidanceVideo,
+        resolveGuidanceVideoUrl,
+        submitSubscriptionRequest,
+        loadPlatformData,
+        resolveScreenshotUrl,
+        approveSubscriptionRequest,
+        rejectSubscriptionRequest,
+        createClientClinic,
+        updateClientClinic,
+        setClinicStatus,
+        deleteClientClinic,
+        toggleClinicStatus,
+        resetClinicSuperAdminPassword,
         updateSettings,
         resetDemoData,
       }}

@@ -312,7 +312,7 @@ export const PatientsPage: React.FC = () => {
                           >
                             <Pencil className="w-4 h-4" />
                           </button>
-                          {state.currentUser?.role === 'Admin' && (
+                          {(state.currentUser?.role === 'super_admin' || state.currentUser?.role === 'admin') && (
                             <button
                               type="button"
                               onClick={() => deletePatient(p.id)}
