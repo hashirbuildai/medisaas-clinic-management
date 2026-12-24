@@ -3,6 +3,7 @@ import {
   cleanStr,
   ensureUniqueClinicSlug,
   errorJson,
+  generateClinicApiKey,
   hashPassword,
   isValidHexColor,
   isValidIsoDate,
@@ -12,6 +13,7 @@ import {
   normalizeClinicStatus,
   parseJsonBody,
   requireAuth,
+  sha256Hex,
 } from '../../_lib';
 
 export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, env, params }) => {
@@ -28,7 +30,8 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
 
   const existing = await env.DB.prepare(
     `SELECT id, name, slug, owner_name, email, phone, city, plan, billing_cycle, status,
-            primary_color, logo_data_url, custom_domain, COALESCE(website_enabled, 1) AS website_enabled, expires_at
+            primary_color, logo_data_url, custom_domain, COALESCE(website_enabled, 0) AS website_enabled,
+            COALESCE(allowed_origins, '') AS allowed_origins, expires_at
      FROM clinics WHERE id = ?`
   )
     .bind(clinicId)
@@ -47,6 +50,7 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
       logo_data_url: string;
       custom_domain: string;
       website_enabled: number;
+      allowed_origins: string;
       expires_at: string | null;
     }>();
   if (!existing) return errorJson('Clinic not found.', 404);
@@ -78,7 +82,28 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
     });
   }
 
-  // Action 1b: Revoke Clinic API Key
+  // Action 1b: Generate / Regenerate Clinic API Key (Platform Admin only)
+  if (body.generateApiKey === true) {
+    const { plainKey, prefix } = generateClinicApiKey();
+    const keyHash = await sha256Hex(plainKey);
+    const createdAt = new Date().toISOString();
+
+    await env.DB.prepare(
+      "UPDATE clinics SET api_key_hash = ?, api_key_prefix = ?, api_key_created_at = ?, updated_at = datetime('now') WHERE id = ?"
+    )
+      .bind(keyHash, prefix, createdAt, clinicId)
+      .run();
+
+    return json({
+      ok: true,
+      apiKey: plainKey,
+      hasApiKey: true,
+      apiKeyPrefix: prefix,
+      apiKeyCreatedAt: createdAt,
+    });
+  }
+
+  // Action 1c: Revoke Clinic API Key
   if (body.revokeApiKey === true) {
     await env.DB.prepare(
       "UPDATE clinics SET api_key_hash = NULL, api_key_prefix = NULL, api_key_created_at = NULL, updated_at = datetime('now') WHERE id = ?"
@@ -118,6 +143,7 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
     body.clinicName !== undefined ||
     body.slug !== undefined ||
     body.customDomain !== undefined ||
+    body.allowedOrigins !== undefined ||
     body.websiteEnabled !== undefined ||
     body.ownerName !== undefined ||
     body.email !== undefined ||
@@ -167,12 +193,16 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
           .replace(/^https?:\/\//, '')
           .replace(/\/.*$/, '')
       : String(existing.custom_domain || '');
+  const allowedOrigins =
+    body.allowedOrigins !== undefined
+      ? cleanStr(body.allowedOrigins, 500)
+      : String(existing.allowed_origins || '');
   const websiteEnabled =
     body.websiteEnabled !== undefined
       ? body.websiteEnabled
         ? 1
         : 0
-      : Number(existing.website_enabled ?? 1);
+      : Number(existing.website_enabled ?? 0);
   const slug =
     body.slug !== undefined || !existing.slug
       ? await ensureUniqueClinicSlug(env, cleanStr(body.slug, 60) || existing.slug || name, clinicId)
@@ -197,7 +227,7 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
       `UPDATE clinics
        SET name = ?, slug = ?, owner_name = ?, email = ?, phone = ?, city = ?, plan = ?,
            billing_cycle = ?, primary_color = ?, logo_data_url = ?, custom_domain = ?,
-           website_enabled = ?, expires_at = ?, updated_at = datetime('now')
+           allowed_origins = ?, website_enabled = ?, expires_at = ?, updated_at = datetime('now')
        WHERE id = ?`
     ).bind(
       name,
@@ -211,6 +241,7 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
       primaryColor,
       logoDataUrl,
       customDomain,
+      allowedOrigins,
       websiteEnabled,
       expiresAt,
       clinicId
@@ -279,6 +310,7 @@ export const onRequestPatch: PagesFunction<{ id: string }> = async ({ request, e
       primaryColor,
       logoDataUrl,
       customDomain,
+      allowedOrigins,
       websiteEnabled: Boolean(websiteEnabled),
       expiresAt,
       guidanceVideoUrl,

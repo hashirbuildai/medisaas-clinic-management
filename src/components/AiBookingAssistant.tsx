@@ -13,10 +13,33 @@ import {
   ShieldCheck,
   Sparkles,
   Stethoscope,
+  Upload,
+  Wallet,
   X,
 } from 'lucide-react';
-import type { ClinicFaq, ClinicService } from '../types';
-import { formatPKR, normalizePhoneDigits, todayISO } from '../utils';
+import type {
+  AppointmentPaymentStatus,
+  AppointmentServiceItem,
+  ClinicFaq,
+  ClinicService,
+  ManualPaymentMethod,
+} from '../types';
+import {
+  DEFAULT_ADVANCE_PAYMENT_DETAILS,
+  DEFAULT_ADVANCE_PERCENT,
+  DEFAULT_ADVANCE_THRESHOLD,
+  computeAdvanceAmount,
+  formatPKR,
+  normalizePhoneDigits,
+  todayISO,
+} from '../utils';
+import { fileToDataUrl } from '../fileDb';
+
+export interface AdvanceConfig {
+  threshold: number;
+  percent: number;
+  paymentDetails: string;
+}
 
 export interface PublicDoctorItem {
   id: string;
@@ -50,8 +73,15 @@ export interface PublicBookingPayload {
   patientName: string;
   phone: string;
   reason?: string;
+  serviceIds?: string[];
+  paymentMethod?: ManualPaymentMethod;
+  transactionId?: string;
+  screenshotFile?: File;
+  screenshotDataUrl?: string;
+  screenshotName?: string;
+  screenshotType?: string;
   consent: boolean;
-  source: 'website_ai';
+  source: 'website_ai' | 'website';
 }
 
 export interface PublicBookingConfirmation {
@@ -60,6 +90,14 @@ export interface PublicBookingConfirmation {
   doctorName: string;
   room: string;
   feePkr: number;
+  services?: AppointmentServiceItem[];
+  billTotal?: number;
+  advanceRequired?: boolean;
+  advanceAmount?: number;
+  remainingDue?: number;
+  paymentStatus?: AppointmentPaymentStatus;
+  paymentMethod?: string;
+  transactionId?: string;
   date: string;
   time: string;
   status: string;
@@ -75,6 +113,14 @@ export interface PublicTokenLookupResult {
   time: string;
   status: string;
   patientsAhead: number;
+  billTotal?: number;
+  advanceRequired?: boolean;
+  advanceAmount?: number;
+  remainingDue?: number;
+  paymentStatus?: AppointmentPaymentStatus;
+  paymentMethod?: string;
+  transactionId?: string;
+  rejectReason?: string;
 }
 
 interface AiBookingAssistantProps {
@@ -91,6 +137,7 @@ interface AiBookingAssistantProps {
   doctors: PublicDoctorItem[];
   services: ClinicService[];
   faqs: ClinicFaq[];
+  advanceConfig?: AdvanceConfig;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   preselectedDoctorId?: string | null;
@@ -110,11 +157,13 @@ interface AiBookingAssistantProps {
 type Step =
   | 'home'
   | 'pick_doctor'
+  | 'pick_services'
   | 'pick_date'
   | 'pick_slot'
   | 'patient_name'
   | 'patient_phone'
   | 'patient_reason'
+  | 'advance_payment'
   | 'confirm'
   | 'confirmed'
   | 'token_phone'
@@ -176,6 +225,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
   doctors,
   services,
   faqs,
+  advanceConfig,
   open,
   onOpenChange,
   preselectedDoctorId,
@@ -186,6 +236,15 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
   checkTokenStatus,
   onErrorToast,
 }) => {
+  const effectiveAdvance = useMemo(
+    () => ({
+      threshold: Number(advanceConfig?.threshold ?? DEFAULT_ADVANCE_THRESHOLD),
+      percent: Number(advanceConfig?.percent ?? DEFAULT_ADVANCE_PERCENT),
+      paymentDetails: advanceConfig?.paymentDetails || DEFAULT_ADVANCE_PAYMENT_DETAILS,
+    }),
+    [advanceConfig]
+  );
+
   const [step, setStep] = useState<Step>('home');
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     {
@@ -197,11 +256,19 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
 
   const [inputText, setInputText] = useState('');
   const [selectedDoctorId, setSelectedDoctorId] = useState<string>('');
+  const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
   const [selectedDate, setSelectedDate] = useState<string>(todayISO());
   const [selectedTime, setSelectedTime] = useState<string>('');
   const [patientName, setPatientName] = useState('');
   const [patientPhone, setPatientPhone] = useState('');
   const [reason, setReason] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<ManualPaymentMethod>('Bank Transfer');
+  const [transactionId, setTransactionId] = useState('');
+  const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
+  const [screenshotDataUrl, setScreenshotDataUrl] = useState('');
+  const [screenshotName, setScreenshotName] = useState('');
+  const [screenshotType, setScreenshotType] = useState('');
+  const [advanceError, setAdvanceError] = useState('');
   const [consent, setConsent] = useState(false);
   const [bookingError, setBookingError] = useState('');
   const [lastConfirmation, setLastConfirmation] = useState<PublicBookingConfirmation | null>(null);
@@ -221,6 +288,25 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
     [doctors, selectedDoctorId]
   );
 
+  const selectedServices = useMemo(
+    () => services.filter((s) => selectedServiceIds.includes(s.id)),
+    [services, selectedServiceIds]
+  );
+
+  const billTotal = useMemo(
+    () =>
+      Number(selectedDoctor?.fee || 0) +
+      selectedServices.reduce((sum, s) => sum + Number(s.pricePkr || 0), 0),
+    [selectedDoctor, selectedServices]
+  );
+
+  const advanceAmount = useMemo(
+    () => computeAdvanceAmount(billTotal, effectiveAdvance.threshold, effectiveAdvance.percent),
+    [billTotal, effectiveAdvance.threshold, effectiveAdvance.percent]
+  );
+  const advanceRequired = advanceAmount > 0;
+  const remainingDue = Math.max(0, billTotal - advanceAmount);
+
   const append = (msg: Omit<ChatMessage, 'id'>) => {
     setMessages((prev) => [...prev, { ...msg, id: nextMsgId() }]);
   };
@@ -229,7 +315,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
     if (open && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, step, loadingSlots, bookingError, open]);
+  }, [messages, step, loadingSlots, bookingError, advanceError, open]);
 
   // Trigger preselection ONLY when a new CTA click increments preselectKey
   // (never when `doctors` array re-renders after a state update/booking)
@@ -237,27 +323,40 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
     if (!open || !preselectKey || preselectKey === lastHandledPreselectRef.current) return;
     lastHandledPreselectRef.current = preselectKey;
 
+    const matchedSvc = preselectedServiceName
+      ? services.find(
+          (s) => s.name.toLowerCase() === preselectedServiceName.trim().toLowerCase()
+        )
+      : undefined;
+
     if (preselectedDoctorId) {
       const doc = doctors.find((d) => d.id === preselectedDoctorId);
       if (doc) {
         setSelectedDoctorId(doc.id);
+        setSelectedServiceIds(matchedSvc ? [matchedSvc.id] : []);
         setSelectedTime('');
         setReason(preselectedServiceName || '');
         setBookingError('');
+        setAdvanceError('');
         setLastConfirmation(null);
         setConsent(false);
-        setStep('pick_date');
+        setStep(services.length > 0 ? 'pick_services' : 'pick_date');
         setMessages([
           {
             id: nextMsgId(),
             sender: 'bot',
-            text: `Great choice! Let's book with ${doc.name} (${doc.specialty}, fee ${formatPKR(doc.fee)}). Which date would you prefer?`,
+            text:
+              services.length > 0
+                ? `Great choice! You selected ${doc.name} (${doc.specialty}, fee ${formatPKR(doc.fee)}). Would you like to include any additional services below?`
+                : `Great choice! Let's book with ${doc.name} (${doc.specialty}, fee ${formatPKR(doc.fee)}). Which date would you prefer?`,
           },
         ]);
       }
     } else if (preselectedServiceName) {
+      setSelectedServiceIds(matchedSvc ? [matchedSvc.id] : []);
       setReason(preselectedServiceName);
       setBookingError('');
+      setAdvanceError('');
       setLastConfirmation(null);
       setConsent(false);
       setStep('pick_doctor');
@@ -265,20 +364,28 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
         {
           id: nextMsgId(),
           sender: 'bot',
-          text: `Sure, let's book for "${preselectedServiceName}". Please choose a doctor below.`,
+          text: `Sure, let's book for "${preselectedServiceName}"${matchedSvc ? ` (${formatPKR(matchedSvc.pricePkr)})` : ''}. Please choose a doctor below.`,
         },
       ]);
     }
-  }, [open, preselectKey, preselectedDoctorId, preselectedServiceName, doctors]);
+  }, [open, preselectKey, preselectedDoctorId, preselectedServiceName, doctors, services]);
 
   const resetChat = () => {
     setStep('home');
     setSelectedDoctorId('');
+    setSelectedServiceIds([]);
     setSelectedDate(todayISO());
     setSelectedTime('');
     setPatientName('');
     setPatientPhone('');
     setReason('');
+    setPaymentMethod('Bank Transfer');
+    setTransactionId('');
+    setScreenshotFile(null);
+    setScreenshotDataUrl('');
+    setScreenshotName('');
+    setScreenshotType('');
+    setAdvanceError('');
     setConsent(false);
     setBookingError('');
     setLastConfirmation(null);
@@ -326,9 +433,39 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
     setSelectedTime('');
     setBookingError('');
     append({ sender: 'user', text: `${doc.name} (${doc.specialty})` });
+    if (services.length > 0) {
+      append({
+        sender: 'bot',
+        text: `${doc.name} consults for ${formatPKR(doc.fee)} (${doc.room || 'Consultation Room'}). Available: ${doc.days.join(', ')} (${formatTime12(doc.startTime)}–${formatTime12(doc.endTime)}). Select any clinic service below or continue with consultation only:`,
+      });
+      setStep('pick_services');
+    } else {
+      append({
+        sender: 'bot',
+        text: `${doc.name} consults for ${formatPKR(doc.fee)} (${doc.room || 'Consultation Room'}). Available: ${doc.days.join(', ')} (${formatTime12(doc.startTime)}–${formatTime12(doc.endTime)}). Select a date:`,
+      });
+      setStep('pick_date');
+    }
+  };
+
+  const toggleServiceId = (id: string) => {
+    setSelectedServiceIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const continueFromServices = () => {
+    if (selectedServices.length > 0) {
+      append({
+        sender: 'user',
+        text: `Services: ${selectedServices.map((s) => s.name).join(', ')}`,
+      });
+    } else {
+      append({ sender: 'user', text: 'Consultation only' });
+    }
     append({
       sender: 'bot',
-      text: `${doc.name} consults for ${formatPKR(doc.fee)} (${doc.room || 'Consultation Room'}). Available: ${doc.days.join(', ')} (${formatTime12(doc.startTime)}–${formatTime12(doc.endTime)}). Select a date:`,
+      text: `Estimated bill total is ${formatPKR(billTotal)}.${advanceRequired ? ` Because this exceeds ${formatPKR(effectiveAdvance.threshold)}, a ${effectiveAdvance.percent}% advance (${formatPKR(advanceAmount)}) will be requested before confirmation.` : ''} Please select a date:`,
     });
     setStep('pick_date');
   };
@@ -467,8 +604,76 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
     return false;
   };
 
+  const proceedAfterReason = (reasonText: string) => {
+    setReason(reasonText);
+    setBookingError('');
+    setAdvanceError('');
+    if (advanceRequired) {
+      append({
+        sender: 'bot',
+        text: `Your total estimated bill is ${formatPKR(billTotal)}, which exceeds ${formatPKR(effectiveAdvance.threshold)}. Please pay a ${effectiveAdvance.percent}% advance of ${formatPKR(advanceAmount)} (remaining ${formatPKR(remainingDue)} payable at the clinic) and upload your payment screenshot below.`,
+      });
+      setStep('advance_payment');
+    } else {
+      append({
+        sender: 'bot',
+        text: 'Please review your appointment summary below, accept the privacy consent, and tap Confirm Booking.',
+      });
+      setStep('confirm');
+    }
+  };
+
+  const handleAdvanceFilePick = async (file: File | undefined) => {
+    if (!file) return;
+    setAdvanceError('');
+    const allowed = ['image/png', 'image/jpeg', 'image/webp', 'application/pdf'];
+    if (!allowed.includes(file.type)) {
+      setAdvanceError('Payment proof must be PNG, JPG, WebP, or PDF.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setAdvanceError('Payment proof file must be under 10 MB.');
+      return;
+    }
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      setScreenshotFile(file);
+      setScreenshotDataUrl(dataUrl);
+      setScreenshotName(file.name);
+      setScreenshotType(file.type);
+    } catch {
+      setAdvanceError('Could not read the selected file.');
+    }
+  };
+
+  const handleAdvanceContinue = () => {
+    setAdvanceError('');
+    if (transactionId.trim().length < 4) {
+      setAdvanceError('Please enter your Bank / JazzCash / EasyPaisa transaction ID.');
+      return;
+    }
+    if (!screenshotFile && !screenshotDataUrl) {
+      setAdvanceError('Please upload your payment screenshot or PDF receipt.');
+      return;
+    }
+    append({
+      sender: 'user',
+      text: `${paymentMethod} advance ${formatPKR(advanceAmount)} (Txn: ${transactionId.trim()})`,
+    });
+    append({
+      sender: 'bot',
+      text: 'Thank you! Please review your booking and advance summary below, accept consent, and tap Confirm Booking.',
+    });
+    setStep('confirm');
+  };
+
   const handleConfirmBooking = async () => {
     if (!selectedDoctor || !consent || submitting) return;
+    if (advanceRequired && (transactionId.trim().length < 4 || (!screenshotFile && !screenshotDataUrl))) {
+      setBookingError('Please provide your advance transaction ID and payment screenshot.');
+      setStep('advance_payment');
+      return;
+    }
     setBookingError('');
     setSubmitting(true);
     try {
@@ -479,6 +684,13 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
         patientName: patientName.trim(),
         phone: patientPhone.trim(),
         reason: reason.trim() || 'Online clinic consultation',
+        serviceIds: selectedServiceIds,
+        paymentMethod: advanceRequired ? paymentMethod : undefined,
+        transactionId: advanceRequired ? transactionId.trim() : undefined,
+        screenshotFile: advanceRequired ? screenshotFile || undefined : undefined,
+        screenshotDataUrl: advanceRequired ? screenshotDataUrl || undefined : undefined,
+        screenshotName: advanceRequired ? screenshotName || undefined : undefined,
+        screenshotType: advanceRequired ? screenshotType || undefined : undefined,
         consent: true,
         source: 'website_ai',
       });
@@ -497,7 +709,9 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
       setBookingError('');
       append({
         sender: 'bot',
-        text: `Your appointment is confirmed! Please arrive 10 minutes before your slot and mention Token #${res.booking.tokenNumber} at reception.`,
+        text: res.booking.advanceRequired
+          ? `Your appointment Token #${res.booking.tokenNumber} is booked! Your ${formatPKR(res.booking.advanceAmount || 0)} advance screenshot is marked "Advance verification pending" and will be verified by our clinic desk.`
+          : `Your appointment is confirmed! Please arrive 10 minutes before your slot and mention Token #${res.booking.tokenNumber} at reception.`,
         confirmation: res.booking,
       });
       setStep('confirmed');
@@ -559,13 +773,7 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
 
     if (step === 'patient_reason') {
       append({ sender: 'user', text });
-      setReason(text);
-      setBookingError('');
-      append({
-        sender: 'bot',
-        text: 'Please review your appointment summary below, accept the privacy consent, and tap Confirm Booking.',
-      });
-      setStep('confirm');
+      proceedAfterReason(text);
       return;
     }
 
@@ -726,12 +934,17 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                         <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
                             <CheckCircle2 className="w-4 h-4" />
-                            Confirmed
+                            Token Issued
                           </span>
                           <span className="text-lg font-extrabold tabular-nums text-emerald-900">
                             Token #{m.confirmation.tokenNumber}
                           </span>
                         </div>
+                        {m.confirmation.advanceRequired && (
+                          <div className="rounded-lg bg-amber-100 border border-amber-300 px-2.5 py-1.5 text-[11px] font-bold text-amber-900">
+                            Advance verification pending
+                          </div>
+                        )}
                         <div className="text-xs text-slate-700 space-y-1">
                           <div>
                             <span className="font-semibold">Doctor:</span>{' '}
@@ -747,10 +960,30 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                             {formatReadableDate(m.confirmation.date)} at{' '}
                             {formatTime12(m.confirmation.time)}
                           </div>
-                          <div className="tabular-nums">
-                            <span className="font-semibold">Consultation Fee:</span>{' '}
-                            {formatPKR(m.confirmation.feePkr)} (pay at desk)
-                          </div>
+                          {m.confirmation.advanceRequired ? (
+                            <>
+                              <div className="tabular-nums">
+                                <span className="font-semibold">Total Bill:</span>{' '}
+                                {formatPKR(m.confirmation.billTotal || m.confirmation.feePkr)}
+                              </div>
+                              <div className="tabular-nums">
+                                <span className="font-semibold">Advance Sent:</span>{' '}
+                                {formatPKR(m.confirmation.advanceAmount || 0)}
+                                {m.confirmation.transactionId
+                                  ? ` (${m.confirmation.transactionId})`
+                                  : ''}
+                              </div>
+                              <div className="tabular-nums">
+                                <span className="font-semibold">Remaining at Clinic:</span>{' '}
+                                {formatPKR(m.confirmation.remainingDue || 0)}
+                              </div>
+                            </>
+                          ) : (
+                            <div className="tabular-nums">
+                              <span className="font-semibold">Total Fee:</span>{' '}
+                              {formatPKR(m.confirmation.billTotal || m.confirmation.feePkr)} (pay at desk)
+                            </div>
+                          )}
                         </div>
                         <div className="flex flex-col gap-2 pt-0.5">
                           <a
@@ -783,6 +1016,23 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                             {m.tokenInfo.status}
                           </span>
                         </div>
+                        {m.tokenInfo.advanceRequired && (
+                          <div
+                            className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold border ${
+                              m.tokenInfo.paymentStatus === 'advance_verified'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : m.tokenInfo.paymentStatus === 'advance_rejected'
+                                  ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                  : 'bg-amber-50 text-amber-900 border-amber-200'
+                            }`}
+                          >
+                            {m.tokenInfo.paymentStatus === 'advance_verified'
+                              ? `Advance Verified (${formatPKR(m.tokenInfo.advanceAmount || 0)}) · Remaining: ${formatPKR(m.tokenInfo.remainingDue || 0)}`
+                              : m.tokenInfo.paymentStatus === 'advance_rejected'
+                                ? `Advance Rejected${m.tokenInfo.rejectReason ? `: ${m.tokenInfo.rejectReason}` : ''}`
+                                : `Advance verification pending (${formatPKR(m.tokenInfo.advanceAmount || 0)})`}
+                          </div>
+                        )}
                         <div className="text-xs text-slate-700 space-y-0.5">
                           <div>
                             <span className="font-semibold">Doctor:</span> {m.tokenInfo.doctorName}
@@ -801,6 +1051,15 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                             <div className="pt-1 font-semibold text-teal-800 tabular-nums">
                               Patients ahead: {m.tokenInfo.patientsAhead}
                             </div>
+                          )}
+                          {m.tokenInfo.paymentStatus === 'advance_rejected' && (
+                            <a
+                              href={`#/clinic/${slug}/token?phone=${encodeURIComponent(lookupPhone)}&token=${m.tokenInfo.tokenNumber}`}
+                              onClick={handleClose}
+                              className="mt-1.5 inline-flex items-center justify-center w-full rounded-lg bg-rose-600 hover:bg-rose-700 text-white px-3 py-2 text-xs font-semibold"
+                            >
+                              Re-upload Advance Proof
+                            </a>
                           )}
                         </div>
                       </div>
@@ -893,6 +1152,60 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                 </div>
               )}
 
+              {step === 'pick_services' && selectedDoctor && (
+                <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2.5 shadow-xs">
+                  <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Optional Additional Services
+                  </div>
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                    {services.map((svc) => {
+                      const checked = selectedServiceIds.includes(svc.id);
+                      return (
+                        <label
+                          key={svc.id}
+                          className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs cursor-pointer ${
+                            checked ? 'border-teal-600 bg-teal-50/70' : 'border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleServiceId(svc.id)}
+                              className="accent-teal-700"
+                            />
+                            <span className="font-medium text-slate-800 truncate">{svc.name}</span>
+                          </span>
+                          <span className="font-bold tabular-nums text-slate-900 shrink-0">
+                            {formatPKR(svc.pricePkr)}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs space-y-0.5 tabular-nums">
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Total Bill:</span>
+                      <span className="font-extrabold text-slate-900">{formatPKR(billTotal)}</span>
+                    </div>
+                    {advanceRequired && (
+                      <div className="flex justify-between text-amber-800 font-semibold">
+                        <span>{effectiveAdvance.percent}% Advance Required:</span>
+                        <span>{formatPKR(advanceAmount)}</span>
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={continueFromServices}
+                    className="w-full rounded-lg px-3 py-2.5 text-xs font-semibold text-white min-h-[40px]"
+                    style={{ backgroundColor: primaryColor }}
+                  >
+                    Continue to Date Selection
+                  </button>
+                </div>
+              )}
+
               {step === 'pick_date' && (
                 <div className="space-y-2 pt-1">
                   <div className="flex flex-wrap gap-2">
@@ -950,17 +1263,98 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setBookingError('');
                       append({ sender: 'user', text: 'Skip reason' });
-                      append({
-                        sender: 'bot',
-                        text: 'Please review your appointment summary below, accept the privacy consent, and tap Confirm Booking.',
-                      });
-                      setStep('confirm');
+                      proceedAfterReason('');
                     }}
                     className="rounded-full bg-white border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 min-h-[36px]"
                   >
-                    Skip & Review Summary
+                    Skip & Continue
+                  </button>
+                </div>
+              )}
+
+              {step === 'advance_payment' && selectedDoctor && (
+                <div className="bg-white border border-amber-300 rounded-xl p-3.5 space-y-3 shadow-xs">
+                  <div className="flex items-center gap-2 text-xs font-bold text-amber-900 uppercase tracking-wide">
+                    <Wallet className="w-4 h-4 text-amber-700" />
+                    {effectiveAdvance.percent}% Advance Required ({formatPKR(advanceAmount)})
+                  </div>
+                  <div className="rounded-lg bg-amber-50 border border-amber-200 p-2.5 text-xs space-y-1 tabular-nums">
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Total Bill:</span>
+                      <span className="font-bold text-slate-900">{formatPKR(billTotal)}</span>
+                    </div>
+                    <div className="flex justify-between text-amber-900 font-bold">
+                      <span>Advance Due Now ({effectiveAdvance.percent}%):</span>
+                      <span>{formatPKR(advanceAmount)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Remaining at Clinic:</span>
+                      <span className="font-semibold text-slate-900">{formatPKR(remainingDue)}</span>
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 text-[11px] text-slate-700 whitespace-pre-line">
+                    <div className="font-bold text-slate-900 mb-0.5">Transfer Details:</div>
+                    {effectiveAdvance.paymentDetails}
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-700">Payment Method</span>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(['Bank Transfer', 'JazzCash', 'EasyPaisa'] as ManualPaymentMethod[]).map((method) => (
+                        <button
+                          key={method}
+                          type="button"
+                          onClick={() => setPaymentMethod(method)}
+                          className={`rounded-lg border px-2 py-2 text-[11px] font-semibold cursor-pointer ${
+                            paymentMethod === method
+                              ? 'border-teal-700 bg-teal-50 text-teal-900'
+                              : 'border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {method}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700">Transaction ID / Ref #</label>
+                    <input
+                      type="text"
+                      value={transactionId}
+                      onChange={(e) => setTransactionId(e.target.value)}
+                      placeholder="e.g. TXN-984312 or TID"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700">
+                      Upload Payment Screenshot / PDF (max 10 MB)
+                    </label>
+                    <label className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 px-3 py-2.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                      <Upload className="w-4 h-4 text-teal-700" />
+                      <span className="truncate">
+                        {screenshotName || 'Choose Screenshot / Receipt'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,application/pdf"
+                        className="hidden"
+                        onChange={(e) => void handleAdvanceFilePick(e.target.files?.[0])}
+                      />
+                    </label>
+                  </div>
+                  {advanceError && (
+                    <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-2">
+                      {advanceError}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleAdvanceContinue}
+                    className="w-full rounded-lg px-3 py-2.5 text-xs font-semibold text-white min-h-[42px]"
+                    style={{ backgroundColor: primaryColor }}
+                  >
+                    Continue to Confirm Booking
                   </button>
                 </div>
               )}
@@ -974,6 +1368,12 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                     <div>
                       <span className="font-semibold">Doctor:</span> {selectedDoctor.name}
                     </div>
+                    {selectedServices.length > 0 && (
+                      <div>
+                        <span className="font-semibold">Services:</span>{' '}
+                        {selectedServices.map((s) => `${s.name} (${formatPKR(s.pricePkr)})`).join(', ')}
+                      </div>
+                    )}
                     <div className="tabular-nums">
                       <span className="font-semibold">When:</span>{' '}
                       {formatReadableDate(selectedDate)} at {formatTime12(selectedTime)}
@@ -989,10 +1389,30 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                         <span className="font-semibold">Reason:</span> {reason}
                       </div>
                     )}
-                    <div className="tabular-nums">
-                      <span className="font-semibold">Fee:</span> {formatPKR(selectedDoctor.fee)}{' '}
-                      (pay at clinic)
-                    </div>
+                    {advanceRequired ? (
+                      <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 mt-1 space-y-0.5 tabular-nums">
+                        <div className="flex justify-between">
+                          <span className="font-semibold">Total Bill:</span>
+                          <span className="font-bold">{formatPKR(billTotal)}</span>
+                        </div>
+                        <div className="flex justify-between text-amber-900 font-bold">
+                          <span>Advance Uploaded ({effectiveAdvance.percent}%):</span>
+                          <span>{formatPKR(advanceAmount)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="font-semibold">Remaining at Clinic:</span>
+                          <span>{formatPKR(remainingDue)}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          {paymentMethod} · Txn {transactionId} ({screenshotName})
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="tabular-nums">
+                        <span className="font-semibold">Total Fee:</span> {formatPKR(billTotal)}{' '}
+                        (pay at clinic)
+                      </div>
+                    )}
                   </div>
                   {bookingError && (
                     <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
@@ -1027,11 +1447,11 @@ export const AiBookingAssistant: React.FC<AiBookingAssistantProps> = ({
                       disabled={submitting}
                       onClick={() => {
                         setBookingError('');
-                        setStep('pick_slot');
+                        setStep(advanceRequired ? 'advance_payment' : 'pick_slot');
                       }}
                       className="rounded-lg border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 min-h-[42px]"
                     >
-                      Change Slot
+                      {advanceRequired ? 'Edit Payment' : 'Change Slot'}
                     </button>
                   </div>
                 </div>

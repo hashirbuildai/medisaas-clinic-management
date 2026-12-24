@@ -54,8 +54,8 @@ export const onRequestGet: PagesFunction<{ slug: string }> = async ({ request, e
   const access = await validatePublicApiAccess(request, env, clinic, `tok:${slug}`);
   if (!access.ok) return access.response;
 
-  if (!isProPlan(clinic.plan) || !Number(clinic.website_enabled ?? 1)) {
-    return publicJson({ error: 'Live token status requires the Pro plan.', upgradeRequired: true }, request, 403);
+  if (!isProPlan(clinic.plan) || !Number(clinic.website_enabled ?? 0)) {
+    return publicJson({ error: 'Live token status requires the Pro plan with External Website Connect enabled.', upgradeRequired: true }, request, 403);
   }
 
   const targetPhone = normalizePhoneDigits(rawPhone);
@@ -63,7 +63,15 @@ export const onRequestGet: PagesFunction<{ slug: string }> = async ({ request, e
 
   // Match strictly by clinic_id + token_number + patient phone (most recent first, prefer today)
   const { results } = await env.DB.prepare(
-    `SELECT a.id, a.token_number, a.doctor_id, a.doctor_name, a.date, a.time, a.status, p.phone
+    `SELECT a.id, a.token_number, a.doctor_id, a.doctor_name, a.date, a.time, a.status,
+            COALESCE(a.bill_total, 0) AS bill_total,
+            COALESCE(a.advance_required, 0) AS advance_required,
+            COALESCE(a.advance_amount, 0) AS advance_amount,
+            COALESCE(a.payment_status, 'none') AS payment_status,
+            COALESCE(a.advance_payment_method, '') AS advance_payment_method,
+            COALESCE(a.transaction_id, '') AS transaction_id,
+            COALESCE(a.advance_reject_reason, '') AS advance_reject_reason,
+            p.phone
      FROM appointments a
      JOIN patients p ON p.id = a.patient_id AND p.clinic_id = a.clinic_id
      WHERE a.clinic_id = ? AND a.token_number = ?
@@ -79,6 +87,13 @@ export const onRequestGet: PagesFunction<{ slug: string }> = async ({ request, e
       date: string;
       time: string;
       status: string;
+      bill_total: number;
+      advance_required: number;
+      advance_amount: number;
+      payment_status: string;
+      advance_payment_method: string;
+      transaction_id: string;
+      advance_reject_reason: string;
       phone: string;
     }>();
 
@@ -111,6 +126,10 @@ export const onRequestGet: PagesFunction<{ slug: string }> = async ({ request, e
     .bind(match.doctor_id, clinic.id)
     .first<{ room: string }>();
 
+  const billTotal = Number(match.bill_total || 0);
+  const advanceRequired = Boolean(Number(match.advance_required || 0));
+  const advanceAmount = Number(match.advance_amount || 0);
+
   return publicJson(
     {
       token: {
@@ -122,6 +141,14 @@ export const onRequestGet: PagesFunction<{ slug: string }> = async ({ request, e
         time: match.time,
         status: match.status,
         patientsAhead,
+        billTotal,
+        advanceRequired,
+        advanceAmount,
+        remainingDue: Math.max(0, billTotal - advanceAmount),
+        paymentStatus: match.payment_status || 'none',
+        paymentMethod: match.advance_payment_method || '',
+        transactionId: match.transaction_id || '',
+        rejectReason: match.advance_reject_reason || '',
       },
     },
     request

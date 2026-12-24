@@ -13,6 +13,8 @@ import {
   ShieldCheck,
   Sparkles,
   Stethoscope,
+  Upload,
+  Wallet,
   X,
 } from 'lucide-react';
 
@@ -48,6 +50,11 @@ interface ClinicProfile {
   websiteEnabled: boolean;
   clinicActive: boolean;
   upgradeRequired: boolean;
+  advanceConfig?: {
+    threshold: number;
+    percent: number;
+    paymentDetails: string;
+  };
 }
 
 interface Doctor {
@@ -82,6 +89,12 @@ interface BookingResult {
   doctorName: string;
   room: string;
   feePkr: number;
+  billTotal?: number;
+  advanceRequired?: boolean;
+  advanceAmount?: number;
+  remainingDue?: number;
+  paymentStatus?: string;
+  transactionId?: string;
   date: string;
   time: string;
 }
@@ -94,6 +107,25 @@ interface TokenInfo {
   time: string;
   status: string;
   patientsAhead: number;
+  billTotal?: number;
+  advanceRequired?: boolean;
+  advanceAmount?: number;
+  remainingDue?: number;
+  paymentStatus?: string;
+  rejectReason?: string;
+}
+
+const DEFAULT_ADVANCE_THRESHOLD = 5000;
+const DEFAULT_ADVANCE_PERCENT = 5;
+const DEFAULT_ADVANCE_PAYMENT_DETAILS =
+  'Bank Transfer: Meezan Bank — 0214-0105582911 (Clinic Care) | JazzCash / EasyPaisa: 0300-4411220';
+
+function computeAdvanceAmount(total: number, threshold = 5000, percent = 5): number {
+  const cleanTotal = Math.max(0, Math.round(Number(total) || 0));
+  if (cleanTotal <= Math.max(0, Number(threshold) || 0)) return 0;
+  const pct = Math.max(0, Number(percent) || 0);
+  if (pct <= 0) return 0;
+  return Math.max(100, Math.round((cleanTotal * pct) / 100));
 }
 
 const formatPKR = (n: number) => `Rs ${Math.round(Number(n) || 0).toLocaleString('en-PK')}`;
@@ -114,22 +146,31 @@ export default function App() {
   // Booking drawer state
   const [bookOpen, setBookOpen] = useState(false);
   const [doctorId, setDoctorId] = useState('');
+  const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
   const [date, setDate] = useState(todayISO());
   const [slots, setSlots] = useState<Array<{ time: string; available: boolean }>>([]);
   const [selectedTime, setSelectedTime] = useState('');
   const [patientName, setPatientName] = useState('');
   const [phone, setPhone] = useState('');
   const [reason, setReason] = useState('');
+  const [payMethod, setPayMethod] = useState<'Bank Transfer' | 'JazzCash' | 'EasyPaisa'>('Bank Transfer');
+  const [txnId, setTxnId] = useState('');
+  const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
   const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [bookError, setBookError] = useState('');
   const [confirmation, setConfirmation] = useState<BookingResult | null>(null);
 
-  // Token status state
+  // Token status state + re-upload
   const [tokPhone, setTokPhone] = useState('');
   const [tokNum, setTokNum] = useState('');
   const [tokResult, setTokResult] = useState<TokenInfo | null>(null);
   const [tokError, setTokError] = useState('');
+  const [reupMethod, setReupMethod] = useState<'Bank Transfer' | 'JazzCash' | 'EasyPaisa'>('Bank Transfer');
+  const [reupTxnId, setReupTxnId] = useState('');
+  const [reupFile, setReupFile] = useState<File | null>(null);
+  const [reupBusy, setReupBusy] = useState(false);
+  const [reupError, setReupError] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeSection, setActiveSection] = useState('services');
 
@@ -168,6 +209,12 @@ export default function App() {
           faqs?: Faq[];
         };
         if (!res.ok || !data.clinic) {
+          if (res.status === 401 || res.status === 403) {
+            throw new Error(
+              data.error ||
+                'Valid VITE_API_KEY required. Ask your MediSaaS Platform Admin to enable Website API and generate your clinic API key.'
+            );
+          }
           throw new Error(data.error || 'Unable to load clinic profile.');
         }
         setClinic(data.clinic);
@@ -185,7 +232,8 @@ export default function App() {
     if (!bookOpen || !doctorId || !date || !clinic?.proEnabled) return;
     setSelectedTime('');
     fetch(
-      `${API_BASE_URL}/api/public/clinic/${encodeURIComponent(CLINIC_SLUG)}/slots?doctor_id=${encodeURIComponent(doctorId)}&date=${encodeURIComponent(date)}`
+      `${API_BASE_URL}/api/public/clinic/${encodeURIComponent(CLINIC_SLUG)}/slots?doctor_id=${encodeURIComponent(doctorId)}&date=${encodeURIComponent(date)}`,
+      { headers: apiHeaders() }
     )
       .then((r) => r.json())
       .then((data: { slots?: Array<{ time: string; available: boolean }> }) => {
@@ -194,29 +242,77 @@ export default function App() {
       .catch(() => setSlots([]));
   }, [bookOpen, doctorId, date, clinic?.proEnabled]);
 
+  const activeDoc = doctors.find((d) => d.id === doctorId);
+  const chosenServices = services.filter((s) => selectedServiceIds.includes(s.id));
+  const bookingTotal =
+    Number(activeDoc?.fee || 0) +
+    chosenServices.reduce((sum, s) => sum + Number(s.pricePkr || 0), 0);
+  const advThreshold = Number(clinic?.advanceConfig?.threshold ?? DEFAULT_ADVANCE_THRESHOLD);
+  const advPercent = Number(clinic?.advanceConfig?.percent ?? DEFAULT_ADVANCE_PERCENT);
+  const advDetails = clinic?.advanceConfig?.paymentDetails || DEFAULT_ADVANCE_PAYMENT_DETAILS;
+  const bookingAdvance = computeAdvanceAmount(bookingTotal, advThreshold, advPercent);
+  const advanceNeeded = bookingAdvance > 0;
+  const remainingAtClinic = Math.max(0, bookingTotal - bookingAdvance);
+
   const submitBooking = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!consent || !selectedTime || !doctorId) return;
+    if (advanceNeeded) {
+      if (txnId.trim().length < 4) {
+        setBookError('Please enter your transaction ID for the advance payment.');
+        return;
+      }
+      if (!screenshotFile) {
+        setBookError('Please upload your advance payment screenshot before confirming.');
+        return;
+      }
+    }
     setSubmitting(true);
     setBookError('');
     try {
-      const res = await fetch(
-        `${API_BASE_URL}/api/public/clinic/${encodeURIComponent(CLINIC_SLUG)}/book`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            doctorId,
-            date,
-            time: selectedTime,
-            patientName,
-            phone,
-            reason,
-            consent,
-            source: 'website_ai',
-          }),
-        }
-      );
+      let res: Response;
+      if (advanceNeeded && screenshotFile) {
+        const fd = new FormData();
+        fd.append('doctorId', doctorId);
+        fd.append('date', date);
+        fd.append('time', selectedTime);
+        fd.append('patientName', patientName);
+        fd.append('phone', phone);
+        if (reason) fd.append('reason', reason);
+        fd.append('serviceIds', JSON.stringify(selectedServiceIds));
+        fd.append('paymentMethod', payMethod);
+        fd.append('transactionId', txnId.trim());
+        fd.append('screenshot', screenshotFile);
+        fd.append('consent', 'true');
+        fd.append('source', 'website_ai');
+        res = await fetch(
+          `${API_BASE_URL}/api/public/clinic/${encodeURIComponent(CLINIC_SLUG)}/book`,
+          {
+            method: 'POST',
+            headers: apiHeaders(),
+            body: fd,
+          }
+        );
+      } else {
+        res = await fetch(
+          `${API_BASE_URL}/api/public/clinic/${encodeURIComponent(CLINIC_SLUG)}/book`,
+          {
+            method: 'POST',
+            headers: apiHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+              doctorId,
+              date,
+              time: selectedTime,
+              patientName,
+              phone,
+              reason,
+              serviceIds: selectedServiceIds,
+              consent,
+              source: 'website_ai',
+            }),
+          }
+        );
+      }
       const data = (await res.json()) as { error?: string; booking?: BookingResult };
       if (!res.ok || !data.booking) {
         setBookError(data.error || 'Booking failed.');
@@ -232,12 +328,13 @@ export default function App() {
     }
   };
 
-  const checkToken = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const fetchTokenStatus = async (p: string, t: string) => {
     setTokError('');
+    setReupError('');
     setTokResult(null);
     const res = await fetch(
-      `${API_BASE_URL}/api/public/clinic/${encodeURIComponent(CLINIC_SLUG)}/token-status?phone=${encodeURIComponent(tokPhone)}&token=${encodeURIComponent(tokNum)}`
+      `${API_BASE_URL}/api/public/clinic/${encodeURIComponent(CLINIC_SLUG)}/token-status?phone=${encodeURIComponent(p)}&token=${encodeURIComponent(t)}`,
+      { headers: apiHeaders() }
     );
     const data = (await res.json()) as { error?: string; token?: TokenInfo };
     if (!res.ok || !data.token) {
@@ -245,6 +342,53 @@ export default function App() {
       return;
     }
     setTokResult(data.token);
+  };
+
+  const checkToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await fetchTokenStatus(tokPhone, tokNum);
+  };
+
+  const submitReupload = async () => {
+    if (!tokResult) return;
+    setReupError('');
+    if (reupTxnId.trim().length < 4) {
+      setReupError('Please enter your new transaction ID.');
+      return;
+    }
+    if (!reupFile) {
+      setReupError('Please upload your payment screenshot or PDF receipt.');
+      return;
+    }
+    setReupBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append('phone', tokPhone.trim());
+      fd.append('tokenNumber', String(tokResult.tokenNumber));
+      fd.append('paymentMethod', reupMethod);
+      fd.append('transactionId', reupTxnId.trim());
+      fd.append('screenshot', reupFile);
+      const res = await fetch(
+        `${API_BASE_URL}/api/public/clinic/${encodeURIComponent(CLINIC_SLUG)}/reupload-advance`,
+        {
+          method: 'POST',
+          headers: apiHeaders(),
+          body: fd,
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        setReupError(data.error || 'Could not submit updated proof.');
+        return;
+      }
+      setReupTxnId('');
+      setReupFile(null);
+      await fetchTokenStatus(tokPhone, String(tokResult.tokenNumber));
+    } catch {
+      setReupError('Network error while uploading proof.');
+    } finally {
+      setReupBusy(false);
+    }
   };
 
   if (loading) {
@@ -260,7 +404,9 @@ export default function App() {
       <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
         <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
           <h1 className="text-xl font-bold text-slate-900">Clinic website unavailable</h1>
-          <p className="text-sm text-slate-600">{error || 'Please check VITE_CLINIC_SLUG and VITE_API_BASE_URL.'}</p>
+          <p className="text-sm text-slate-600">
+            {error || 'Please check VITE_CLINIC_SLUG, VITE_API_KEY, and VITE_API_BASE_URL.'}
+          </p>
         </div>
       </div>
     );
@@ -275,7 +421,7 @@ export default function App() {
           <Lock className="w-8 h-8 text-amber-600 mx-auto" />
           <h1 className="text-xl font-bold text-slate-900">{clinic.name}</h1>
           <p className="text-sm text-slate-600">
-            Online AI clinic websites and live booking are available on the MediSaaS Pro plan.
+            External clinic website connect is available on the MediSaaS Pro plan once activated by Platform Admin.
           </p>
         </div>
       </div>
@@ -548,15 +694,77 @@ export default function App() {
           </button>
           {tokError && <p className="text-xs text-rose-700">{tokError}</p>}
           {tokResult && (
-            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-sm space-y-1">
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-sm space-y-2">
               <div className="flex justify-between font-bold">
                 <span>Token #{tokResult.tokenNumber}</span>
                 <span>{tokResult.status}</span>
               </div>
+              {tokResult.advanceRequired && (
+                <div
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-bold border ${
+                    tokResult.paymentStatus === 'advance_verified'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : tokResult.paymentStatus === 'advance_rejected'
+                        ? 'bg-rose-50 text-rose-800 border-rose-200'
+                        : 'bg-amber-50 text-amber-900 border-amber-200'
+                  }`}
+                >
+                  {tokResult.paymentStatus === 'advance_verified'
+                    ? `Advance Verified (${formatPKR(tokResult.advanceAmount || 0)}) · Remaining: ${formatPKR(tokResult.remainingDue || 0)}`
+                    : tokResult.paymentStatus === 'advance_rejected'
+                      ? `Advance Proof Rejected${tokResult.rejectReason ? `: ${tokResult.rejectReason}` : ''}`
+                      : `Advance verification pending (${formatPKR(tokResult.advanceAmount || 0)})`}
+                </div>
+              )}
               <div className="text-xs text-slate-600">{tokResult.doctorName} · {tokResult.date} at {tokResult.time}</div>
               {tokResult.status === 'Waiting' && (
                 <div className="text-xs font-semibold text-teal-800">
                   Patients ahead: {tokResult.patientsAhead}
+                </div>
+              )}
+              {tokResult.advanceRequired && tokResult.paymentStatus === 'advance_rejected' && (
+                <div className="pt-2 border-t border-slate-200 space-y-2">
+                  <div className="text-xs font-bold text-rose-900">Re-upload Advance Proof</div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['Bank Transfer', 'JazzCash', 'EasyPaisa'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setReupMethod(m)}
+                        className={`rounded-lg border py-1.5 text-[11px] font-semibold ${
+                          reupMethod === m ? 'border-teal-700 bg-teal-50 text-teal-900' : 'border-slate-200 bg-white'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    value={reupTxnId}
+                    onChange={(e) => setReupTxnId(e.target.value)}
+                    placeholder="New Transaction ID"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono"
+                  />
+                  <label className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5 text-teal-700" />
+                    <span className="truncate">{reupFile?.name || 'Choose Screenshot / PDF'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,application/pdf"
+                      className="hidden"
+                      onChange={(e) => setReupFile(e.target.files?.[0] || null)}
+                    />
+                  </label>
+                  {reupError && <div className="text-xs text-rose-700">{reupError}</div>}
+                  <button
+                    type="button"
+                    disabled={reupBusy}
+                    onClick={() => void submitReupload()}
+                    className="w-full rounded-lg bg-rose-600 text-white py-2 text-xs font-bold disabled:opacity-60"
+                  >
+                    {reupBusy ? 'Uploading...' : 'Submit Updated Payment Proof'}
+                  </button>
                 </div>
               )}
             </div>
@@ -601,14 +809,21 @@ export default function App() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-5 max-h-[80vh] overflow-y-auto">
+            <div className="p-5 max-h-[82vh] overflow-y-auto">
               {confirmation ? (
                 <div className="space-y-4 text-center">
                   <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
                   <h3 className="text-xl font-extrabold">Token #{confirmation.tokenNumber}</h3>
+                  {confirmation.advanceRequired && (
+                    <div className="inline-block rounded-lg bg-amber-100 border border-amber-300 px-3 py-1 text-xs font-bold text-amber-900">
+                      Advance verification pending
+                    </div>
+                  )}
                   <p className="text-sm text-slate-600">
                     Booked with {confirmation.doctorName} on {confirmation.date} at {confirmation.time}.
-                    Fee: {formatPKR(confirmation.feePkr)} (pay at desk).
+                    {confirmation.advanceRequired
+                      ? ` Total: ${formatPKR(confirmation.billTotal || confirmation.feePkr)} · Advance Sent: ${formatPKR(confirmation.advanceAmount || 0)} · Remaining: ${formatPKR(confirmation.remainingDue || 0)}.`
+                      : ` Fee: ${formatPKR(confirmation.billTotal || confirmation.feePkr)} (pay at desk).`}
                   </p>
                   <button
                     type="button"
@@ -635,6 +850,38 @@ export default function App() {
                       ))}
                     </select>
                   </label>
+                  {services.length > 0 && (
+                    <div className="space-y-1">
+                      <span className="text-xs font-semibold">Services (optional)</span>
+                      <div className="space-y-1 max-h-32 overflow-y-auto">
+                        {services.map((svc) => {
+                          const checked = selectedServiceIds.includes(svc.id);
+                          return (
+                            <label
+                              key={svc.id}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs cursor-pointer"
+                            >
+                              <span className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setSelectedServiceIds((prev) =>
+                                      prev.includes(svc.id)
+                                        ? prev.filter((id) => id !== svc.id)
+                                        : [...prev, svc.id]
+                                    )
+                                  }
+                                />
+                                <span>{svc.name}</span>
+                              </span>
+                              <span className="font-bold tabular-nums">{formatPKR(svc.pricePkr)}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                   <label className="block space-y-1 text-xs font-semibold">
                     <span>Date</span>
                     <input
@@ -689,6 +936,66 @@ export default function App() {
                     placeholder="Reason for visit (optional)"
                     className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
                   />
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-1 tabular-nums">
+                    <div className="flex justify-between">
+                      <span>Total Bill:</span>
+                      <span className="font-bold">{formatPKR(bookingTotal)}</span>
+                    </div>
+                    {advanceNeeded && (
+                      <>
+                        <div className="flex justify-between text-amber-900 font-bold">
+                          <span>Advance Due ({advPercent}%, min Rs 100):</span>
+                          <span>{formatPKR(bookingAdvance)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Remaining at Clinic:</span>
+                          <span className="font-semibold">{formatPKR(remainingAtClinic)}</span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                  {advanceNeeded && (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50/50 p-3 space-y-2">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                        <Wallet className="w-4 h-4" />
+                        Upload {advPercent}% Advance Proof ({formatPKR(bookingAdvance)})
+                      </div>
+                      <div className="rounded-lg bg-white border border-amber-200 p-2 text-[11px] text-slate-700 whitespace-pre-line">
+                        {advDetails}
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['Bank Transfer', 'JazzCash', 'EasyPaisa'] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setPayMethod(m)}
+                            className={`rounded-lg border py-1.5 text-[11px] font-semibold ${
+                              payMethod === m ? 'border-teal-700 bg-teal-50 text-teal-900' : 'border-slate-200 bg-white'
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        required
+                        value={txnId}
+                        onChange={(e) => setTxnId(e.target.value)}
+                        placeholder="Transaction ID / Reference #"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono"
+                      />
+                      <label className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5 text-teal-700" />
+                        <span className="truncate">{screenshotFile?.name || 'Upload Screenshot / PDF Receipt'}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,application/pdf"
+                          className="hidden"
+                          onChange={(e) => setScreenshotFile(e.target.files?.[0] || null)}
+                        />
+                      </label>
+                    </div>
+                  )}
                   <label className="flex items-start gap-2 text-[11px] text-slate-600">
                     <input
                       type="checkbox"

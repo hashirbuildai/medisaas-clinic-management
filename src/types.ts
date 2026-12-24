@@ -31,6 +31,18 @@ export type BloodGroup = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-'
 
 export type AppointmentStatus = 'Waiting' | 'In Consultation' | 'Completed' | 'Cancelled';
 
+export type AppointmentPaymentStatus =
+  | 'none'
+  | 'advance_pending_verification'
+  | 'advance_verified'
+  | 'advance_rejected';
+
+export interface AppointmentServiceItem {
+  id: string;
+  name: string;
+  pricePkr: number;
+}
+
 export type BillStatus = 'Paid' | 'Pending' | 'Partial';
 
 export type BillItemCategory = 'Consultation' | 'Lab' | 'Medicine' | 'Procedure';
@@ -209,6 +221,9 @@ export interface ClinicSettings {
   guidanceVideoTitle?: string;
   guidanceVideoHasFile?: boolean;
   guidanceVideoDemoDataUrl?: string;
+  advanceThreshold?: number;
+  advancePercent?: number;
+  advancePaymentDetails?: string;
 }
 
 export interface VitalRecord {
@@ -285,6 +300,8 @@ export interface Appointment {
   id: string;
   patientId: string;
   patientName: string;
+  patientMrn?: string;
+  patientPhone?: string;
   doctorId: string;
   doctorName: string;
   date: string;
@@ -293,6 +310,20 @@ export interface Appointment {
   tokenNumber: number;
   status: AppointmentStatus;
   source?: AppointmentSource;
+  services?: AppointmentServiceItem[];
+  billTotal?: number;
+  advanceRequired?: boolean;
+  advanceAmount?: number;
+  paymentStatus?: AppointmentPaymentStatus;
+  advancePaymentMethod?: ManualPaymentMethod | string;
+  transactionId?: string;
+  hasAdvanceScreenshot?: boolean;
+  advanceScreenshotName?: string;
+  advanceScreenshotType?: string;
+  advanceScreenshotDataUrl?: string;
+  advanceVerifiedBy?: string;
+  advanceVerifiedAt?: string;
+  advanceRejectReason?: string;
   createdAt: string;
 }
 
@@ -318,6 +349,8 @@ export interface Bill {
   taxAmount?: number;
   totalAmount: number;
   paidAmount: number;
+  appointmentId?: string;
+  advancePaid?: number;
   status: BillStatus;
   paymentMethod: PaymentMethod;
   notes?: string;
@@ -389,3 +422,22 @@ export interface ClinicDataState {
   plans: PlanConfig[];
   currentUser: AuthUser | null;
 }
+
+export interface DatabaseCounts {
+  clinics: number;
+  users: number;
+  patients: number;
+  appointments: number;
+  bills: number;
+  orders: number;
+  doctors: number;
+  services: number;
+}
+
+export interface DemoCleanupResult {
+  clinicId?: string;
+  clinicSlug?: string;
+  deleted: Record<string, number>;
+  counts?: DatabaseCounts;
+}
+

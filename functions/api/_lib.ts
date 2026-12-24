@@ -397,15 +397,15 @@ export const DEFAULT_PLANS: DbPlanDto[] = [
     name: 'Pro',
     monthlyPkr: 15000,
     yearlyPkr: null,
-    tagline: 'Complete software + your own AI Clinic Website & Booking Assistant.',
+    tagline: 'Complete software + External website connect (slug + API key).',
     doctorLimit: 'Unlimited Doctors',
     staffLimit: 'Unlimited Staff',
     features: [
       'Everything in Growth (unlimited doctors & staff)',
-      'Public AI Clinic Website (#/clinic/your-name)',
-      'AI Booking Assistant with auto tokens',
-      'Live patient token status tracking link',
-      'Custom domain ready & priority support',
+      'External website connect (slug + API key)',
+      'Remote booking & live token status API',
+      '5% advance payment verification workflow',
+      'Allowed-domain CORS & priority support',
       'Multi-branch ready architecture',
     ],
     popular: false,
@@ -590,11 +590,19 @@ export function isOriginAllowed(origin: string | null, allowedCsv: string | null
   });
 }
 
+export const DEMO_CLINIC_ID = 'clinic_demo_1';
+export const DEMO_CLINIC_SLUG = 'shifa-care';
+export const DEMO_PUBLIC_API_KEY = 'msk_demo_shifa_care_public_2026';
+export const DEMO_PUBLIC_API_KEY_HASH =
+  'cf46eb2a3a6720be58dacba5e7efb75918ae230c8887346da141544d0cb8ff16';
+export const DEMO_PUBLIC_API_KEY_PREFIX = 'msk_demo_shifa_…2026';
+
 export async function validatePublicApiAccess(
   request: Request,
   env: Env,
   clinic: {
     id: string;
+    slug?: string | null;
     api_key_hash?: string | null;
     allowed_origins?: string | null;
   },
@@ -602,13 +610,65 @@ export async function validatePublicApiAccess(
 ): Promise<{ ok: true; viaApiKey: boolean } | { ok: false; response: Response }> {
   const providedKey = (request.headers.get('X-Api-Key') || '').trim();
   const origin = request.headers.get('Origin');
+  const referer = request.headers.get('Referer') || '';
+  const secFetchSite = (request.headers.get('Sec-Fetch-Site') || '').toLowerCase();
+
+  let reqHost = '';
+  let originHost = '';
+  let refererHost = '';
+  try {
+    reqHost = (request.headers.get('X-Forwarded-Host') || new URL(request.url).host).toLowerCase();
+  } catch {
+    reqHost = '';
+  }
+  if (origin) {
+    try {
+      originHost = new URL(origin).host.toLowerCase();
+    } catch {
+      originHost = '';
+    }
+  }
+  if (referer) {
+    try {
+      refererHost = new URL(referer).host.toLowerCase();
+    } catch {
+      refererHost = '';
+    }
+  }
+
+  const isSameOrigin = Boolean(
+    reqHost &&
+      ((originHost && originHost === reqHost) ||
+        (!origin && (secFetchSite === 'same-origin' || refererHost === reqHost)))
+  );
+  const isDemoClinic =
+    clinic.id === DEMO_CLINIC_ID ||
+    String(clinic.slug || '').toLowerCase() === DEMO_CLINIC_SLUG;
+  const isKnownDemoOrigin = Boolean(
+    origin &&
+      /^https?:\/\/(shifa-care-clinic\.pages\.dev|([a-z0-9-]+\.)?shifacare\.pk)(:\d+)?$/i.test(
+        origin.trim()
+      )
+  );
 
   if (providedKey) {
-    const valid = await verifyApiKeyHash(providedKey, clinic.api_key_hash);
-    if (!valid) {
-      return { ok: false, response: publicJson({ error: 'Invalid or revoked API key.' }, request, 401) };
+    const validDbHash = await verifyApiKeyHash(providedKey, clinic.api_key_hash);
+    const validDemoFallback =
+      isDemoClinic && !clinic.api_key_hash && providedKey === DEMO_PUBLIC_API_KEY;
+    if (!validDbHash && !validDemoFallback) {
+      return {
+        ok: false,
+        response: publicJson(
+          {
+            error:
+              'Invalid or revoked API key. Ask MediSaaS platform admin for a valid X-Api-Key.',
+          },
+          request,
+          401
+        ),
+      };
     }
-    if (!isOriginAllowed(origin, clinic.allowed_origins)) {
+    if (!isSameOrigin && !isOriginAllowed(origin, clinic.allowed_origins)) {
       return {
         ok: false,
         response: publicJson(
@@ -621,13 +681,38 @@ export async function validatePublicApiAccess(
     const keyTag = (await sha256Hex(providedKey)).slice(0, 12);
     const allowed = await checkPublicRateLimit(env, `${bucketPrefix}:key:${keyTag}`, 120, 60);
     if (!allowed) {
-      return { ok: false, response: publicJson({ error: 'API rate limit exceeded. Please retry shortly.' }, request, 429) };
+      return {
+        ok: false,
+        response: publicJson({ error: 'API rate limit exceeded. Please retry shortly.' }, request, 429),
+      };
     }
     return { ok: true, viaApiKey: true };
   }
 
-  // Slug-only access remains enabled for the built-in clinic website & same-origin previews
-  return { ok: true, viaApiKey: false };
+  // Exception: keep connected demo clinic (shifa-care) working on same-origin preview and demo site
+  if (isDemoClinic && (isSameOrigin || isKnownDemoOrigin)) {
+    const ip = request.headers.get('CF-Connecting-IP') || 'demo';
+    const allowed = await checkPublicRateLimit(env, `${bucketPrefix}:demo:${ip}`, 120, 60);
+    if (!allowed) {
+      return {
+        ok: false,
+        response: publicJson({ error: 'API rate limit exceeded. Please retry shortly.' }, request, 429),
+      };
+    }
+    return { ok: true, viaApiKey: false };
+  }
+
+  return {
+    ok: false,
+    response: publicJson(
+      {
+        error:
+          'API key required. External website requests must send a valid X-Api-Key header and clinic slug generated by MediSaaS Platform Admin.',
+      },
+      request,
+      401
+    ),
+  };
 }
 
 export function publicCorsHeaders(request: Request, allowedOriginOverride?: string): Record<string, string> {
@@ -725,3 +810,52 @@ export function parseJsonObjectArray<T>(raw: unknown): T[] {
     return [];
   }
 }
+
+export const DEFAULT_ADVANCE_THRESHOLD = 5000;
+export const DEFAULT_ADVANCE_PERCENT = 5;
+export const DEFAULT_ADVANCE_PAYMENT_DETAILS = [
+  'Bank Transfer: Meezan Bank · Acct 0214-0105992211 (Title: Shifa Care Medical Center)',
+  'JazzCash: 0300-4411220 (Imran Qadir)',
+  'EasyPaisa: 0345-4411220 (Imran Qadir)',
+].join('\n');
+
+export function computeAdvanceAmount(
+  totalBill: number,
+  threshold = DEFAULT_ADVANCE_THRESHOLD,
+  percent = DEFAULT_ADVANCE_PERCENT
+): number {
+  const cleanTotal = Number.isFinite(Number(totalBill)) ? Math.max(0, Number(totalBill)) : 0;
+  const cleanThreshold = Number.isFinite(Number(threshold)) && Number(threshold) > 0 ? Number(threshold) : DEFAULT_ADVANCE_THRESHOLD;
+  const cleanPercent = Number.isFinite(Number(percent)) && Number(percent) > 0 ? Number(percent) : DEFAULT_ADVANCE_PERCENT;
+  if (cleanTotal <= cleanThreshold) return 0;
+  return Math.max(100, Math.round((cleanTotal * cleanPercent) / 100));
+}
+
+export function buildDemoAdvanceSvg(params: {
+  method: string;
+  amount: number;
+  txnId: string;
+  patientName: string;
+  date: string;
+}): string {
+  const esc = (s: string) =>
+    String(s || '').replace(/[<>&"']/g, (c) =>
+      ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c] || c)
+    );
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="520" height="340" viewBox="0 0 520 340">
+  <rect width="520" height="340" fill="#F8FAFC" rx="16"/>
+  <rect x="20" y="20" width="480" height="300" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2" rx="14"/>
+  <rect x="20" y="20" width="480" height="58" fill="#0F766E" rx="14"/>
+  <text x="44" y="55" font-family="system-ui,sans-serif" font-size="18" font-weight="700" fill="#FFFFFF">${esc(params.method)} Transfer Receipt (Demo)</text>
+  <text x="44" y="114" font-family="system-ui,sans-serif" font-size="14" fill="#64748B">Advance Paid</text>
+  <text x="44" y="148" font-family="system-ui,sans-serif" font-size="30" font-weight="800" fill="#0F172A">Rs ${Math.round(params.amount).toLocaleString('en-PK')}</text>
+  <line x1="44" y1="170" x2="476" y2="170" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="44" y="204" font-family="system-ui,sans-serif" font-size="13" fill="#64748B">Transaction ID</text>
+  <text x="200" y="204" font-family="monospace" font-size="14" font-weight="700" fill="#0F172A">${esc(params.txnId)}</text>
+  <text x="44" y="238" font-family="system-ui,sans-serif" font-size="13" fill="#64748B">Patient</text>
+  <text x="200" y="238" font-family="system-ui,sans-serif" font-size="14" font-weight="600" fill="#0F172A">${esc(params.patientName)}</text>
+  <text x="44" y="272" font-family="system-ui,sans-serif" font-size="13" fill="#64748B">Date</text>
+  <text x="200" y="272" font-family="system-ui,sans-serif" font-size="14" fill="#0F172A">${esc(params.date)}</text>
+</svg>`;
+}
+

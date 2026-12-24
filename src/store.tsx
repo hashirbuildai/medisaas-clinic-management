@@ -4,6 +4,7 @@ import {
   Patient,
   Doctor,
   Appointment,
+  AppointmentServiceItem,
   AppointmentSource,
   AppointmentStatus,
   Prescription,
@@ -27,10 +28,16 @@ import {
   ClinicStatus,
   PlanConfig,
   ClinicUser,
+  DatabaseCounts,
+  DemoCleanupResult,
 } from './types';
 import { createSeedData } from './seed';
 import {
+  DEFAULT_ADVANCE_PAYMENT_DETAILS,
+  DEFAULT_ADVANCE_PERCENT,
+  DEFAULT_ADVANCE_THRESHOLD,
   PLAN_CATALOG,
+  computeAdvanceAmount,
   computeExpiryDate,
   computePlanPrice,
   generateId,
@@ -101,6 +108,7 @@ export interface ProvisionClinicInput {
   logoDataUrl?: string;
   customDomain?: string;
   websiteEnabled?: boolean;
+  allowedOrigins?: string;
   guidanceVideoUrl?: string;
   expiresAt?: string;
   username: string;
@@ -120,6 +128,7 @@ export interface EditClinicInput {
   logoDataUrl?: string;
   customDomain?: string;
   websiteEnabled?: boolean;
+  allowedOrigins?: string;
   guidanceVideoUrl?: string;
   expiresAt?: string;
 }
@@ -133,8 +142,6 @@ export interface IssuedCredentials {
   phone: string;
   tempPassword: string;
   plan: PlanTier;
-  websitePath?: string;
-  aiBookingPath?: string;
 }
 
 export interface PublicDemoBookingInput {
@@ -145,6 +152,12 @@ export interface PublicDemoBookingInput {
   phone: string;
   reason?: string;
   source?: AppointmentSource;
+  serviceIds?: string[];
+  paymentMethod?: ManualPaymentMethod;
+  transactionId?: string;
+  screenshotDataUrl?: string;
+  screenshotName?: string;
+  screenshotType?: string;
 }
 
 export interface PublicDemoBookingResult {
@@ -155,6 +168,14 @@ export interface PublicDemoBookingResult {
     doctorName: string;
     doctorRoom: string;
     feePkr: number;
+    services?: AppointmentServiceItem[];
+    billTotal: number;
+    advanceRequired: boolean;
+    advanceAmount: number;
+    remainingDue: number;
+    paymentStatus: Appointment['paymentStatus'];
+    paymentMethod?: string;
+    transactionId?: string;
     date: string;
     time: string;
     status: AppointmentStatus;
@@ -229,6 +250,9 @@ interface StoreContextValue {
     source?: AppointmentSource;
   }) => Appointment | null;
   updateAppointmentStatus: (id: string, status: AppointmentStatus) => void;
+  verifyAppointmentAdvance: (appointmentId: string) => Promise<{ ok: boolean; error?: string }>;
+  rejectAppointmentAdvance: (appointmentId: string, reason: string) => Promise<{ ok: boolean; error?: string }>;
+  resolveAdvanceScreenshotUrl: (apt: Appointment, download?: boolean) => Promise<string | null>;
   callNextToken: (doctorId?: string, date?: string) => Appointment | null;
   // Doctors
   addDoctor: (doc: AddDoctorWithLoginInput) => Promise<{ ok: boolean; error?: string }>;
@@ -276,14 +300,30 @@ interface StoreContextValue {
   submitPlanUpgradeRequest: (
     input: SubmitPlanUpgradeInput
   ) => Promise<{ ok: boolean; request?: SubscriptionRequest; error?: string }>;
-  // External Website & API Key
+  // External Website & API Key (Platform Admin managed)
   generateClinicApiKey: () => Promise<{ ok: boolean; apiKey?: string; prefix?: string; error?: string }>;
   revokeClinicApiKey: () => Promise<{ ok: boolean; error?: string }>;
   updateApiSettings: (input: {
     allowedOrigins?: string;
     doctorCanEditFee?: boolean;
   }) => Promise<{ ok: boolean; error?: string }>;
+  generatePlatformClinicApiKey: (
+    clinicId: string
+  ) => Promise<{ ok: boolean; apiKey?: string; apiKeyPrefix?: string; apiKeyCreatedAt?: string; error?: string }>;
+  updatePlatformClinicWebsiteApi: (
+    clinicId: string,
+    input: {
+      slug: string;
+      allowedOrigins: string;
+      customDomain?: string;
+      websiteEnabled: boolean;
+    }
+  ) => Promise<{ ok: boolean; slug?: string; error?: string }>;
   revokePlatformClinicApiKey: (clinicId: string) => Promise<{ ok: boolean; error?: string }>;
+  fetchSetupCounts: () => Promise<{ ok: boolean; counts?: DatabaseCounts; error?: string }>;
+  runDemoDataCleanup: (
+    confirmText: string
+  ) => Promise<{ ok: boolean; result?: DemoCleanupResult; error?: string }>;
   // Files
   uploadPatientFile: (input: {
     patientId: string;
@@ -333,6 +373,18 @@ interface StoreContextValue {
   updateSettings: (updates: Partial<ClinicSettings>) => void;
   uploadPublicMedia: (file: File) => Promise<{ ok: boolean; url?: string; error?: string }>;
   bookPublicDemoAppointment: (slug: string, input: PublicDemoBookingInput) => PublicDemoBookingResult;
+  reuploadPublicDemoAdvance: (
+    slug: string,
+    input: {
+      phone: string;
+      tokenNumber: number;
+      paymentMethod: ManualPaymentMethod;
+      transactionId: string;
+      screenshotDataUrl: string;
+      screenshotName: string;
+      screenshotType: string;
+    }
+  ) => { ok: boolean; error?: string };
   refreshAppointments: () => Promise<void>;
   resetDemoData: () => void;
 }
@@ -355,6 +407,16 @@ function normalizeSettings(raw: Partial<ClinicSettings> | undefined, fallback: C
     reviews: Array.isArray(raw?.reviews) ? raw.reviews : fallback.reviews || [],
     websiteEnabled:
       raw?.websiteEnabled !== undefined ? Boolean(raw.websiteEnabled) : Boolean(fallback.websiteEnabled),
+    advanceThreshold: Number.isFinite(Number(raw?.advanceThreshold))
+      ? Math.max(0, Number(raw?.advanceThreshold))
+      : fallback.advanceThreshold ?? DEFAULT_ADVANCE_THRESHOLD,
+    advancePercent: Number.isFinite(Number(raw?.advancePercent))
+      ? Math.max(1, Math.min(50, Number(raw?.advancePercent)))
+      : fallback.advancePercent ?? DEFAULT_ADVANCE_PERCENT,
+    advancePaymentDetails:
+      raw?.advancePaymentDetails !== undefined && String(raw.advancePaymentDetails).trim() !== ''
+        ? String(raw.advancePaymentDetails)
+        : fallback.advancePaymentDetails || DEFAULT_ADVANCE_PAYMENT_DETAILS,
   };
 }
 
@@ -391,7 +453,9 @@ function loadInitialState(): ClinicDataState {
                 billingCycle: 'monthly' as BillingCycle,
                 status: normalizeClinicStatus(c.status),
                 websiteEnabled:
-                  c.websiteEnabled !== undefined ? Boolean(c.websiteEnabled) : isProPlan(nextPlan),
+                  c.websiteEnabled !== undefined
+                    ? Boolean(c.websiteEnabled)
+                    : c.id === 'clinic_demo_1',
                 usersCount: c.usersCount ?? 1,
                 patientsCount: c.patientsCount ?? 0,
               };
@@ -1858,12 +1922,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             return { ok: false, error: res.error || 'Could not approve upgrade request.' };
           }
           const nextExpiry = res.data?.expiresAt || computeExpiryDate('monthly');
-          const websiteEnabled = res.data?.websiteEnabled ?? targetPlan === 'Pro';
           setState((prev) => ({
             ...prev,
             clientClinics: prev.clientClinics.map((c) =>
               c.id === targetReq.clinicId
-                ? { ...c, plan: targetPlan, expiresAt: nextExpiry, websiteEnabled }
+                ? {
+                    ...c,
+                    plan: targetPlan,
+                    expiresAt: nextExpiry,
+                    websiteEnabled:
+                      res.data?.websiteEnabled !== undefined
+                        ? Boolean(res.data.websiteEnabled)
+                        : c.websiteEnabled,
+                  }
                 : c
             ),
             subscriptionRequests: prev.subscriptionRequests.map((r) =>
@@ -1877,17 +1948,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
 
         const nextExpiry = computeExpiryDate('monthly');
-        const websiteEnabled = targetPlan === 'Pro';
         setState((prev) => ({
           ...prev,
           clientClinics: prev.clientClinics.map((c) =>
             c.id === targetReq.clinicId
-              ? { ...c, plan: targetPlan, expiresAt: nextExpiry, websiteEnabled }
+              ? { ...c, plan: targetPlan, expiresAt: nextExpiry }
               : c
           ),
           settings:
             prev.currentUser?.clinicId === targetReq.clinicId
-              ? { ...prev.settings, plan: targetPlan, expiresAt: nextExpiry, websiteEnabled }
+              ? { ...prev.settings, plan: targetPlan, expiresAt: nextExpiry }
               : prev.settings,
           subscriptionRequests: prev.subscriptionRequests.map((r) =>
             r.id === reqId
@@ -1911,12 +1981,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             email: string;
             tempPassword: string;
             softwareLoginPath?: string;
-            websitePath?: string;
-            aiBookingPath?: string;
           };
         }>(`/api/platform/requests/${encodeURIComponent(reqId)}/approve`, {
           method: 'POST',
-          body: JSON.stringify({ ...input, slug: requestedSlug, billingCycle: 'monthly' }),
+          body: JSON.stringify({ ...input, slug: requestedSlug, billingCycle: 'monthly', websiteEnabled: false }),
         });
         if (!res.ok || !res.data?.clinic) {
           return { ok: false, error: res.error || 'Could not approve request.' };
@@ -1943,8 +2011,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             phone: input.phone,
             tempPassword: res.data.credentials.tempPassword,
             plan: input.plan,
-            websitePath: res.data.credentials.websitePath || `#/clinic/${finalSlug}`,
-            aiBookingPath: res.data.credentials.aiBookingPath || `#/clinic/${finalSlug}?book=1`,
           },
         };
       }
@@ -1970,8 +2036,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         primaryColor: input.primaryColor || '#0F766E',
         logoDataUrl: input.logoDataUrl || '',
         customDomain: input.customDomain?.trim() || '',
-        websiteEnabled:
-          input.websiteEnabled !== undefined ? input.websiteEnabled : isProPlan(input.plan),
+        websiteEnabled: false,
+        hasApiKey: false,
+        apiKeyPrefix: '',
+        allowedOrigins: input.allowedOrigins?.trim() || '',
         guidanceVideoUrl: input.guidanceVideoUrl?.trim() || '',
         expiresAt: input.expiresAt || computeExpiryDate('monthly'),
         superAdminUsername: input.username.trim().toLowerCase(),
@@ -2025,8 +2093,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           phone: newClinic.phone,
           tempPassword: input.tempPassword,
           plan: newClinic.plan,
-          websitePath: `#/clinic/${uniqueSlug}`,
-          aiBookingPath: `#/clinic/${uniqueSlug}?book=1`,
         },
       };
     },
@@ -2077,12 +2143,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             username: string;
             email: string;
             tempPassword: string;
-            websitePath?: string;
-            aiBookingPath?: string;
           };
         }>('/api/platform/clinics', {
           method: 'POST',
-          body: JSON.stringify({ ...input, slug: requestedSlug, billingCycle: 'monthly' }),
+          body: JSON.stringify({ ...input, slug: requestedSlug, billingCycle: 'monthly', websiteEnabled: false }),
         });
         if (!res.ok || !res.data?.clinic) {
           return { ok: false, error: res.error || 'Could not create clinic.' };
@@ -2104,8 +2168,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             phone: input.phone,
             tempPassword: res.data.credentials.tempPassword,
             plan: input.plan,
-            websitePath: res.data.credentials.websitePath || `#/clinic/${finalSlug}`,
-            aiBookingPath: res.data.credentials.aiBookingPath || `#/clinic/${finalSlug}?book=1`,
           },
         };
       }
@@ -2131,8 +2193,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         primaryColor: input.primaryColor || '#0F766E',
         logoDataUrl: input.logoDataUrl || '',
         customDomain: input.customDomain?.trim() || '',
-        websiteEnabled:
-          input.websiteEnabled !== undefined ? input.websiteEnabled : isProPlan(input.plan),
+        websiteEnabled: false,
+        hasApiKey: false,
+        apiKeyPrefix: '',
+        allowedOrigins: input.allowedOrigins?.trim() || '',
         guidanceVideoUrl: input.guidanceVideoUrl?.trim() || '',
         expiresAt: input.expiresAt || computeExpiryDate('monthly'),
         superAdminUsername: input.username.trim().toLowerCase(),
@@ -2175,8 +2239,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           phone: newClinic.phone,
           tempPassword: input.tempPassword,
           plan: newClinic.plan,
-          websitePath: `#/clinic/${uniqueSlug}`,
-          aiBookingPath: `#/clinic/${uniqueSlug}?book=1`,
         },
       };
     },
@@ -2501,11 +2563,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const clinicPlan = targetClinic?.plan || state.settings.plan;
       const enabled =
         targetClinic !== undefined
-          ? targetClinic.websiteEnabled !== false
-          : state.settings.websiteEnabled !== false;
+          ? Boolean(targetClinic.websiteEnabled)
+          : Boolean(state.settings.websiteEnabled);
 
       if (!isProPlan(clinicPlan) || !enabled) {
-        return { ok: false, error: 'Online booking is only available for active Pro plan clinics.' };
+        return { ok: false, error: 'External website connect is not active for this clinic.' };
       }
 
       const doctor = state.doctors.find((d) => d.id === input.doctorId);
@@ -2567,18 +2629,71 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       const nextToken = existingSameDay.reduce((max, a) => Math.max(max, a.tokenNumber), 0) + 1;
+      const serviceList = state.settings.services || [];
+      const selectedServices: AppointmentServiceItem[] = Array.from(new Set(input.serviceIds || []))
+        .map((id) => serviceList.find((s) => s.id === id))
+        .filter((s): s is NonNullable<typeof s> => Boolean(s && s.active !== false))
+        .map((s) => ({ id: s.id, name: s.name, pricePkr: Number(s.pricePkr || 0) }));
+      const billTotal =
+        Number(doctor.fee || 0) +
+        selectedServices.reduce((sum, s) => sum + Number(s.pricePkr || 0), 0);
+      const threshold = Number(state.settings.advanceThreshold ?? DEFAULT_ADVANCE_THRESHOLD);
+      const percent = Number(state.settings.advancePercent ?? DEFAULT_ADVANCE_PERCENT);
+      const advanceAmount = computeAdvanceAmount(billTotal, threshold, percent);
+      const advanceRequired = advanceAmount > 0;
+
+      if (advanceRequired) {
+        if (!input.paymentMethod) {
+          return { ok: false, error: 'Please select a payment method for the 5% advance transfer.' };
+        }
+        if (!input.transactionId || input.transactionId.trim().length < 4) {
+          return { ok: false, error: 'Please enter a valid transaction ID for your advance transfer.' };
+        }
+        if (!input.screenshotDataUrl) {
+          return {
+            ok: false,
+            error: `Bookings above PKR ${threshold.toLocaleString('en-PK')} require uploading your ${percent}% advance screenshot (PKR ${advanceAmount.toLocaleString('en-PK')}).`,
+          };
+        }
+      }
+
+      const aptId = generateId('apt');
+      if (advanceRequired && input.screenshotDataUrl) {
+        void saveDemoFileDataUrl(`apt_adv_${aptId}`, input.screenshotDataUrl);
+      }
+
+      const paymentStatus: Appointment['paymentStatus'] = advanceRequired
+        ? 'advance_pending_verification'
+        : 'none';
       const newApt: Appointment = {
-        id: generateId('apt'),
+        id: aptId,
         patientId: patient.id,
         patientName: patient.name,
+        patientMrn: patient.mrn,
+        patientPhone: patient.phone,
         doctorId: doctor.id,
         doctorName: doctor.name,
         date: input.date,
         time: input.time,
-        reason: input.reason?.trim() || 'Online website booking',
+        reason:
+          input.reason?.trim() ||
+          (selectedServices.length > 0
+            ? selectedServices.map((s) => s.name).join(', ').slice(0, 220)
+            : 'Online website booking'),
         tokenNumber: nextToken,
         status: 'Waiting',
         source: input.source || 'website_ai',
+        services: selectedServices,
+        billTotal,
+        advanceRequired,
+        advanceAmount,
+        paymentStatus,
+        advancePaymentMethod: advanceRequired ? input.paymentMethod : '',
+        transactionId: advanceRequired ? input.transactionId?.trim() || '' : '',
+        hasAdvanceScreenshot: Boolean(advanceRequired && input.screenshotDataUrl),
+        advanceScreenshotName: advanceRequired ? input.screenshotName || 'advance-proof.png' : '',
+        advanceScreenshotType: advanceRequired ? input.screenshotType || 'image/png' : '',
+        advanceScreenshotDataUrl: advanceRequired ? input.screenshotDataUrl : undefined,
         createdAt: todayISO(),
       };
 
@@ -2597,6 +2712,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           doctorName: doctor.name,
           doctorRoom: doctor.room,
           feePkr: doctor.fee,
+          services: selectedServices,
+          billTotal,
+          advanceRequired,
+          advanceAmount,
+          remainingDue: Math.max(0, billTotal - advanceAmount),
+          paymentStatus,
+          paymentMethod: advanceRequired ? input.paymentMethod : undefined,
+          transactionId: advanceRequired ? input.transactionId?.trim() : undefined,
           date: input.date,
           time: input.time,
           status: 'Waiting',
@@ -2608,16 +2731,284 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [state.clientClinics, state.settings, state.doctors, state.patients, state.appointments]
   );
 
+  const reuploadPublicDemoAdvance = useCallback(
+    (
+      _slug: string,
+      input: {
+        phone: string;
+        tokenNumber: number;
+        paymentMethod: ManualPaymentMethod;
+        transactionId: string;
+        screenshotDataUrl: string;
+        screenshotName: string;
+        screenshotType: string;
+      }
+    ): { ok: boolean; error?: string } => {
+      const targetPhone = normalizePhoneDigits(input.phone);
+      const patientIds = new Set(
+        state.patients
+          .filter((p) => normalizePhoneDigits(p.phone) === targetPhone)
+          .map((p) => p.id)
+      );
+      const match = state.appointments.find(
+        (a) =>
+          a.tokenNumber === input.tokenNumber &&
+          (patientIds.has(a.patientId) || normalizePhoneDigits(a.patientPhone || '') === targetPhone)
+      );
+      if (!match) {
+        return { ok: false, error: 'No appointment matched that phone number and token.' };
+      }
+      if (!match.advanceRequired) {
+        return { ok: false, error: 'Advance payment is not required for this token.' };
+      }
+      if (match.paymentStatus === 'advance_verified') {
+        return { ok: false, error: 'Advance payment is already verified.' };
+      }
+      void saveDemoFileDataUrl(`apt_adv_${match.id}`, input.screenshotDataUrl);
+      setState((prev) => ({
+        ...prev,
+        appointments: prev.appointments.map((a) =>
+          a.id === match.id
+            ? {
+                ...a,
+                paymentStatus: 'advance_pending_verification',
+                advancePaymentMethod: input.paymentMethod,
+                transactionId: input.transactionId.trim(),
+                hasAdvanceScreenshot: true,
+                advanceScreenshotName: input.screenshotName,
+                advanceScreenshotType: input.screenshotType,
+                advanceScreenshotDataUrl: input.screenshotDataUrl,
+                advanceRejectReason: '',
+              }
+            : a
+        ),
+      }));
+      return { ok: true };
+    },
+    [state.patients, state.appointments]
+  );
+
+  const verifyAppointmentAdvance = useCallback(
+    async (appointmentId: string): Promise<{ ok: boolean; error?: string }> => {
+      const target = state.appointments.find((a) => a.id === appointmentId);
+      if (!target) return { ok: false, error: 'Appointment not found.' };
+
+      if (dataMode === 'api') {
+        const res = await apiRequest<{
+          ok: boolean;
+          paymentStatus: Appointment['paymentStatus'];
+          advanceVerifiedBy?: string;
+          advanceVerifiedAt?: string;
+          bill?: Bill | null;
+        }>(`/api/appointments/${encodeURIComponent(appointmentId)}/verify-advance`, {
+          method: 'POST',
+          body: JSON.stringify({}),
+        });
+        if (!res.ok) {
+          showToast(res.error || 'Could not verify advance payment.', 'error');
+          return { ok: false, error: res.error || 'Could not verify advance payment.' };
+        }
+        setState((prev) => {
+          const updatedAppointments = prev.appointments.map((a) =>
+            a.id === appointmentId
+              ? {
+                  ...a,
+                  paymentStatus: 'advance_verified' as const,
+                  advanceVerifiedBy: res.data?.advanceVerifiedBy || prev.currentUser?.name || 'Admin',
+                  advanceVerifiedAt: res.data?.advanceVerifiedAt || todayISO(),
+                  advanceRejectReason: '',
+                }
+              : a
+          );
+          let nextBills = prev.bills;
+          if (res.data?.bill) {
+            const exists = prev.bills.some((b) => b.id === res.data!.bill!.id);
+            nextBills = exists
+              ? prev.bills.map((b) => (b.id === res.data!.bill!.id ? res.data!.bill! : b))
+              : [res.data.bill, ...prev.bills];
+          }
+          return { ...prev, appointments: updatedAppointments, bills: nextBills };
+        });
+        showToast('Advance verified and added to billing ledger');
+        return { ok: true };
+      }
+
+      // Demo mode
+      const verifierName = state.currentUser?.name || 'Clinic Admin';
+      const today = todayISO();
+      const doc = state.doctors.find((d) => d.id === target.doctorId);
+      const totalAmount = Math.max(Number(target.advanceAmount || 0), Number(target.billTotal || doc?.fee || 0));
+      const advanceAmount = Number(target.advanceAmount || 0);
+      const existingBill = state.bills.find((b) => b.appointmentId === target.id);
+      const method: PaymentMethod =
+        target.advancePaymentMethod === 'JazzCash' ||
+        target.advancePaymentMethod === 'EasyPaisa' ||
+        target.advancePaymentMethod === 'Bank Transfer'
+          ? target.advancePaymentMethod
+          : 'Bank Transfer';
+
+      let generatedBill: Bill | null = null;
+      if (!existingBill) {
+        const services = target.services || [];
+        const servicesSum = services.reduce((s, item) => s + Number(item.pricePkr || 0), 0);
+        const consultFee = Math.max(0, totalAmount - servicesSum);
+        const items: BillLineItem[] = [];
+        if (consultFee > 0 || services.length === 0) {
+          items.push({
+            id: generateId('bi'),
+            category: 'Consultation',
+            description: `${target.doctorName} Consultation`,
+            qty: 1,
+            unitPrice: consultFee > 0 ? consultFee : totalAmount,
+          });
+        }
+        services.forEach((s) => {
+          items.push({
+            id: generateId('bi'),
+            category: 'Procedure',
+            description: s.name,
+            qty: 1,
+            unitPrice: Number(s.pricePkr || 0),
+          });
+        });
+        const paidAmount = Math.min(totalAmount, advanceAmount);
+        generatedBill = {
+          id: generateId('bill'),
+          receiptNo: `MS-${new Date().getFullYear()}-${1045 + state.bills.length}`,
+          patientId: target.patientId,
+          patientName: target.patientName,
+          doctorId: target.doctorId,
+          doctorName: target.doctorName,
+          date: target.date || today,
+          items,
+          discount: 0,
+          totalAmount,
+          paidAmount,
+          appointmentId: target.id,
+          advancePaid: advanceAmount,
+          status: paidAmount >= totalAmount ? 'Paid' : 'Partial',
+          paymentMethod: method,
+          notes: `5% online advance verified (${method}${target.transactionId ? `, Txn ${target.transactionId}` : ''})`,
+        };
+      }
+
+      setState((prev) => ({
+        ...prev,
+        appointments: prev.appointments.map((a) =>
+          a.id === appointmentId
+            ? {
+                ...a,
+                paymentStatus: 'advance_verified',
+                advanceVerifiedBy: verifierName,
+                advanceVerifiedAt: today,
+                advanceRejectReason: '',
+              }
+            : a
+        ),
+        bills: existingBill
+          ? prev.bills.map((b) =>
+              b.id === existingBill.id
+                ? {
+                    ...b,
+                    paidAmount: Math.min(b.totalAmount, Math.max(b.paidAmount, advanceAmount)),
+                    advancePaid: advanceAmount,
+                    status: Math.max(b.paidAmount, advanceAmount) >= b.totalAmount ? 'Paid' : 'Partial',
+                  }
+                : b
+            )
+          : generatedBill
+            ? [generatedBill, ...prev.bills]
+            : prev.bills,
+      }));
+      showToast('Advance payment verified (demo mode)');
+      return { ok: true };
+    },
+    [state.appointments, state.bills, state.doctors, state.currentUser?.name, dataMode, showToast]
+  );
+
+  const rejectAppointmentAdvance = useCallback(
+    async (appointmentId: string, reason: string): Promise<{ ok: boolean; error?: string }> => {
+      const cleanReason = reason.trim();
+      if (cleanReason.length < 3) {
+        return { ok: false, error: 'Please provide a rejection reason (min 3 characters).' };
+      }
+
+      if (dataMode === 'api') {
+        const res = await apiRequest<{
+          ok: boolean;
+          advanceVerifiedBy?: string;
+          advanceVerifiedAt?: string;
+        }>(`/api/appointments/${encodeURIComponent(appointmentId)}/reject-advance`, {
+          method: 'POST',
+          body: JSON.stringify({ reason: cleanReason }),
+        });
+        if (!res.ok) {
+          showToast(res.error || 'Could not reject advance payment.', 'error');
+          return { ok: false, error: res.error || 'Could not reject advance payment.' };
+        }
+        setState((prev) => ({
+          ...prev,
+          appointments: prev.appointments.map((a) =>
+            a.id === appointmentId
+              ? {
+                  ...a,
+                  paymentStatus: 'advance_rejected',
+                  advanceRejectReason: cleanReason,
+                  advanceVerifiedBy: res.data?.advanceVerifiedBy || prev.currentUser?.name,
+                  advanceVerifiedAt: res.data?.advanceVerifiedAt || todayISO(),
+                }
+              : a
+          ),
+        }));
+        showToast('Advance payment marked as rejected', 'info');
+        return { ok: true };
+      }
+
+      setState((prev) => ({
+        ...prev,
+        appointments: prev.appointments.map((a) =>
+          a.id === appointmentId
+            ? {
+                ...a,
+                paymentStatus: 'advance_rejected',
+                advanceRejectReason: cleanReason,
+                advanceVerifiedBy: prev.currentUser?.name || 'Clinic Admin',
+                advanceVerifiedAt: todayISO(),
+              }
+            : a
+        ),
+      }));
+      showToast('Advance payment marked as rejected (demo mode)', 'info');
+      return { ok: true };
+    },
+    [dataMode, showToast]
+  );
+
+  const resolveAdvanceScreenshotUrl = useCallback(
+    async (apt: Appointment, download = false): Promise<string | null> => {
+      if (apt.advanceScreenshotDataUrl) return apt.advanceScreenshotDataUrl;
+      if (dataMode === 'api' && apt.hasAdvanceScreenshot) {
+        return `/api/appointments/${encodeURIComponent(apt.id)}/screenshot${download ? '?download=1' : ''}`;
+      }
+      if (apt.hasAdvanceScreenshot) {
+        return await getDemoFileDataUrl(`apt_adv_${apt.id}`);
+      }
+      return null;
+    },
+    [dataMode]
+  );
+
   const refreshAppointments = useCallback(async () => {
     if (dataMode !== 'api') {
       setLastSyncedAt(new Date());
       return;
     }
-    const [aptsRes, patientsRes] = await Promise.all([
+    const [aptsRes, patientsRes, billsRes] = await Promise.all([
       apiRequest<{ appointments: Appointment[] }>('/api/appointments'),
       apiRequest<{ patients: Patient[] }>('/api/patients'),
+      apiRequest<{ bills: Bill[] }>('/api/bills'),
     ]);
-    if (aptsRes.ok || patientsRes.ok) {
+    if (aptsRes.ok || patientsRes.ok || billsRes.ok) {
       setState((prev) => ({
         ...prev,
         ...(aptsRes.ok && aptsRes.data?.appointments
@@ -2625,6 +3016,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           : {}),
         ...(patientsRes.ok && patientsRes.data?.patients
           ? { patients: patientsRes.data.patients }
+          : {}),
+        ...(billsRes.ok && billsRes.data?.bills
+          ? { bills: billsRes.data.bills }
           : {}),
       }));
       setLastSyncedAt(new Date());
@@ -2927,53 +3321,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     prefix?: string;
     error?: string;
   }> => {
-    if (dataMode === 'api') {
-      const res = await apiRequest<{
-        apiKey: string;
-        apiKeyPrefix: string;
-        apiKeyCreatedAt: string;
-      }>('/api/settings/api-key', { method: 'POST' });
-      if (!res.ok || !res.data?.apiKey) {
-        return { ok: false, error: res.error || 'Could not generate API key.' };
-      }
-      setState((prev) => ({
-        ...prev,
-        settings: {
-          ...prev.settings,
-          hasApiKey: true,
-          apiKeyPrefix: res.data!.apiKeyPrefix,
-          apiKeyCreatedAt: res.data!.apiKeyCreatedAt,
-        },
-      }));
-      showToast('New API key generated. Copy it now—it will not be shown again.');
-      return { ok: true, apiKey: res.data.apiKey, prefix: res.data.apiKeyPrefix };
-    }
-
-    const bytes = new Uint8Array(18);
-    crypto.getRandomValues(bytes);
-    const plain = `msk_live_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
-    const prefix = `${plain.slice(0, 15)}…${plain.slice(-4)}`;
-    const nowIso = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      settings: { ...prev.settings, hasApiKey: true, apiKeyPrefix: prefix, apiKeyCreatedAt: nowIso },
-    }));
-    showToast('Demo API key generated. Copy it now.');
-    return { ok: true, apiKey: plain, prefix };
-  }, [dataMode, showToast]);
+    const message = 'Ask MediSaaS platform admin to generate your API key.';
+    showToast(message, 'info');
+    return { ok: false, error: message };
+  }, [showToast]);
 
   const revokeClinicApiKey = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
-    if (dataMode === 'api') {
-      const res = await apiRequest('/api/settings/api-key', { method: 'DELETE' });
-      if (!res.ok) return { ok: false, error: res.error || 'Could not revoke API key.' };
-    }
-    setState((prev) => ({
-      ...prev,
-      settings: { ...prev.settings, hasApiKey: false, apiKeyPrefix: '', apiKeyCreatedAt: '' },
-    }));
-    showToast('API key revoked', 'info');
-    return { ok: true };
-  }, [dataMode, showToast]);
+    const message = 'Ask MediSaaS platform admin to manage or revoke your API key.';
+    showToast(message, 'info');
+    return { ok: false, error: message };
+  }, [showToast]);
 
   const updateApiSettings = useCallback(
     async (input: {
@@ -2983,7 +3340,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (dataMode === 'api') {
         const res = await apiRequest('/api/settings/api-key', {
           method: 'PATCH',
-          body: JSON.stringify(input),
+          body: JSON.stringify({ doctorCanEditFee: input.doctorCanEditFee }),
         });
         if (!res.ok) return { ok: false, error: res.error || 'Could not save settings.' };
       }
@@ -2991,12 +3348,139 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ...prev,
         settings: {
           ...prev.settings,
-          ...(input.allowedOrigins !== undefined ? { allowedOrigins: input.allowedOrigins } : {}),
           ...(input.doctorCanEditFee !== undefined ? { doctorCanEditFee: input.doctorCanEditFee } : {}),
         },
       }));
-      showToast('API & clinic policy saved');
+      showToast('Clinic policy saved');
       return { ok: true };
+    },
+    [dataMode, showToast]
+  );
+
+  const generatePlatformClinicApiKey = useCallback(
+    async (
+      clinicId: string
+    ): Promise<{ ok: boolean; apiKey?: string; apiKeyPrefix?: string; apiKeyCreatedAt?: string; error?: string }> => {
+      if (dataMode === 'api') {
+        const res = await apiRequest<{
+          apiKey?: string;
+          apiKeyPrefix?: string;
+          apiKeyCreatedAt?: string;
+          clinic?: ClientClinic;
+        }>(`/api/platform/clinics/${encodeURIComponent(clinicId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ generateApiKey: true }),
+        });
+        if (!res.ok || !res.data?.apiKey) {
+          return { ok: false, error: res.error || 'Could not generate API key.' };
+        }
+        setState((prev) => ({
+          ...prev,
+          clientClinics: prev.clientClinics.map((c) =>
+            c.id === clinicId
+              ? {
+                  ...c,
+                  hasApiKey: true,
+                  apiKeyPrefix: res.data!.apiKeyPrefix || c.apiKeyPrefix,
+                  apiKeyCreatedAt: res.data!.apiKeyCreatedAt || new Date().toISOString(),
+                }
+              : c
+          ),
+        }));
+        showToast('New clinic API key generated. Copy it now—it will not be shown again.');
+        return {
+          ok: true,
+          apiKey: res.data.apiKey,
+          apiKeyPrefix: res.data.apiKeyPrefix,
+          apiKeyCreatedAt: res.data.apiKeyCreatedAt,
+        };
+      }
+
+      const bytes = new Uint8Array(18);
+      crypto.getRandomValues(bytes);
+      const plain = `msk_live_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+      const prefix = `${plain.slice(0, 15)}…${plain.slice(-4)}`;
+      const nowIso = new Date().toISOString();
+      setState((prev) => ({
+        ...prev,
+        clientClinics: prev.clientClinics.map((c) =>
+          c.id === clinicId ? { ...c, hasApiKey: true, apiKeyPrefix: prefix, apiKeyCreatedAt: nowIso } : c
+        ),
+        settings:
+          prev.currentUser?.clinicId === clinicId
+            ? { ...prev.settings, hasApiKey: true, apiKeyPrefix: prefix, apiKeyCreatedAt: nowIso }
+            : prev.settings,
+      }));
+      showToast('Clinic API key generated (demo mode)');
+      return { ok: true, apiKey: plain, apiKeyPrefix: prefix, apiKeyCreatedAt: nowIso };
+    },
+    [dataMode, showToast]
+  );
+
+  const updatePlatformClinicWebsiteApi = useCallback(
+    async (
+      clinicId: string,
+      input: {
+        slug: string;
+        allowedOrigins: string;
+        customDomain?: string;
+        websiteEnabled: boolean;
+      }
+    ): Promise<{ ok: boolean; slug?: string; error?: string }> => {
+      const cleanSlug = slugifyClinicName(input.slug);
+      const cleanOrigins = input.allowedOrigins.trim();
+      const cleanDomain = (input.customDomain || '').trim();
+      if (dataMode === 'api') {
+        const res = await apiRequest<{ ok: boolean; clinic?: ClientClinic }>(
+          `/api/platform/clinics/${encodeURIComponent(clinicId)}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({
+              slug: cleanSlug,
+              allowedOrigins: cleanOrigins,
+              customDomain: cleanDomain,
+              websiteEnabled: input.websiteEnabled,
+            }),
+          }
+        );
+        if (!res.ok) {
+          return { ok: false, error: res.error || 'Could not save website API settings.' };
+        }
+        const savedSlug = res.data?.clinic?.slug || cleanSlug;
+        setState((prev) => ({
+          ...prev,
+          clientClinics: prev.clientClinics.map((c) =>
+            c.id === clinicId
+              ? {
+                  ...c,
+                  slug: savedSlug,
+                  allowedOrigins: cleanOrigins,
+                  customDomain: cleanDomain,
+                  websiteEnabled: res.data?.clinic?.websiteEnabled ?? input.websiteEnabled,
+                }
+              : c
+          ),
+        }));
+        showToast('External Website API settings saved');
+        return { ok: true, slug: savedSlug };
+      }
+
+      setState((prev) => ({
+        ...prev,
+        clientClinics: prev.clientClinics.map((c) =>
+          c.id === clinicId
+            ? {
+                ...c,
+                slug: cleanSlug,
+                allowedOrigins: cleanOrigins,
+                customDomain: cleanDomain,
+                websiteEnabled: input.websiteEnabled,
+              }
+            : c
+        ),
+      }));
+      showToast('External Website API settings saved (demo mode)');
+      return { ok: true, slug: cleanSlug };
     },
     [dataMode, showToast]
   );
@@ -3020,6 +3504,129 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: true };
     },
     [dataMode, showToast]
+  );
+
+  const fetchSetupCounts = useCallback(async (): Promise<{
+    ok: boolean;
+    counts?: DatabaseCounts;
+    error?: string;
+  }> => {
+    if (dataMode === 'api') {
+      const res = await apiRequest<{ ok: boolean; counts?: DatabaseCounts }>('/api/setup?counts=1');
+      if (!res.ok || !res.data?.counts) {
+        return { ok: false, error: res.error || 'Could not load database counts.' };
+      }
+      return { ok: true, counts: res.data.counts };
+    }
+    return {
+      ok: true,
+      counts: {
+        clinics: state.clientClinics.filter((c) => c.status !== 'removed').length,
+        users: state.accounts.filter((a) => a.role !== 'platform_admin').length,
+        patients: state.patients.length,
+        appointments: state.appointments.length,
+        bills: state.bills.length,
+        orders: state.subscriptionRequests.length,
+        doctors: state.doctors.length,
+        services: state.settings.services?.length || 0,
+      },
+    };
+  }, [dataMode, state]);
+
+  const runDemoDataCleanup = useCallback(
+    async (
+      confirmText: string
+    ): Promise<{ ok: boolean; result?: DemoCleanupResult; error?: string }> => {
+      if (confirmText.trim() !== 'CLEAN SHIFA CARE') {
+        return { ok: false, error: 'Please type CLEAN SHIFA CARE exactly to confirm.' };
+      }
+      if (dataMode === 'api') {
+        const res = await apiRequest<DemoCleanupResult & { ok: boolean }>(
+          '/api/platform/cleanup',
+          {
+            method: 'POST',
+            body: JSON.stringify({ confirmText: confirmText.trim() }),
+          }
+        );
+        if (!res.ok || !res.data) {
+          return { ok: false, error: res.error || 'Could not clean demo data.' };
+        }
+        await loadPlatformData();
+        showToast('Demo clinic test data cleaned');
+        return {
+          ok: true,
+          result: {
+            clinicId: res.data.clinicId,
+            clinicSlug: res.data.clinicSlug,
+            deleted: res.data.deleted || {},
+            counts: res.data.counts,
+          },
+        };
+      }
+
+      const fresh = createSeedData();
+      const seedOrderIds = new Set(fresh.subscriptionRequests.map((r) => r.id));
+      const removedAppointments = Math.max(0, state.appointments.length - fresh.appointments.length);
+      const removedPatients = Math.max(0, state.patients.length - fresh.patients.length);
+      const removedOrders = state.subscriptionRequests.filter(
+        (r) => !seedOrderIds.has(r.id) && (r.clinicId === 'clinic_demo_1' || r.createdClinicId === 'clinic_demo_1')
+      ).length;
+      setState((prev) => ({
+        ...prev,
+        patients: fresh.patients,
+        doctors: fresh.doctors,
+        appointments: fresh.appointments,
+        prescriptions: fresh.prescriptions,
+        vitals: fresh.vitals,
+        bills: fresh.bills,
+        staff: fresh.staff,
+        files: fresh.files,
+        subscriptionRequests: prev.subscriptionRequests.filter(
+          (r) =>
+            seedOrderIds.has(r.id) ||
+            (r.clinicId !== 'clinic_demo_1' && r.createdClinicId !== 'clinic_demo_1')
+        ),
+        clientClinics: prev.clientClinics.map((c) =>
+          c.id === 'clinic_demo_1'
+            ? {
+                ...c,
+                plan: 'Pro',
+                status: 'active',
+                websiteEnabled: true,
+                hasApiKey: true,
+                apiKeyPrefix: 'msk_demo_shifa_…2026',
+                usersCount: fresh.clientClinics[0]?.usersCount ?? 5,
+                patientsCount: fresh.patients.length,
+              }
+            : c
+        ),
+      }));
+      const nextCounts: DatabaseCounts = {
+        clinics: state.clientClinics.filter((c) => c.status !== 'removed').length,
+        users: state.accounts.filter((a) => a.role !== 'platform_admin').length,
+        patients: fresh.patients.length,
+        appointments: fresh.appointments.length,
+        bills: fresh.bills.length,
+        orders: state.subscriptionRequests.length - removedOrders,
+        doctors: fresh.doctors.length,
+        services: fresh.settings.services?.length || 0,
+      };
+      showToast('Shifa Care demo data restored cleanly (demo mode)');
+      return {
+        ok: true,
+        result: {
+          clinicId: 'clinic_demo_1',
+          clinicSlug: 'shifa-care',
+          deleted: {
+            appointments: removedAppointments,
+            patients: removedPatients,
+            orders: removedOrders,
+          },
+          counts: nextCounts,
+        },
+      };
+    },
+    [dataMode, loadPlatformData, showToast, state]
   );
 
   const resetDemoData = useCallback(() => {
@@ -3059,6 +3666,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         addPrescription,
         bookAppointment,
         updateAppointmentStatus,
+        verifyAppointmentAdvance,
+        rejectAppointmentAdvance,
+        resolveAdvanceScreenshotUrl,
         callNextToken,
         addDoctor,
         updateDoctor,
@@ -3078,7 +3688,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         generateClinicApiKey,
         revokeClinicApiKey,
         updateApiSettings,
+        generatePlatformClinicApiKey,
+        updatePlatformClinicWebsiteApi,
         revokePlatformClinicApiKey,
+        fetchSetupCounts,
+        runDemoDataCleanup,
         uploadPatientFile,
         deletePatientFile,
         resolveFileUrl,
@@ -3099,6 +3713,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateSettings,
         uploadPublicMedia,
         bookPublicDemoAppointment,
+        reuploadPublicDemoAdvance,
         refreshAppointments,
         resetDemoData,
       }}

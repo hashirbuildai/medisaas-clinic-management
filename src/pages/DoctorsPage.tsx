@@ -511,7 +511,7 @@ export const DoctorsPage: React.FC = () => {
               : `Edit ${editingDoc.name}`
             : 'Add New Doctor'
         }
-        subtitle="Changes sync automatically to your public Pro clinic website."
+        subtitle="Changes sync to your clinic desk and connected external website API (if enabled)."
         size="lg"
       >
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
@@ -525,7 +525,7 @@ export const DoctorsPage: React.FC = () => {
           <div className="flex items-center gap-4 pb-3 border-b border-slate-100">
             <Avatar name={name || 'Dr'} src={avatarUrl} size="xl" />
             <div className="space-y-1.5">
-              <div className="text-sm font-semibold text-slate-900">Doctor Photo (public website)</div>
+              <div className="text-sm font-semibold text-slate-900">Doctor Photo (desk &amp; API)</div>
               <input
                 ref={photoInputRef}
                 type="file"
@@ -668,7 +668,7 @@ export const DoctorsPage: React.FC = () => {
             </div>
           </div>
 
-          <FormField label="Public Bio (shown on clinic website)">
+          <FormField label="Public Bio (shown on connected website API)">
             <textarea
               rows={3}
               value={bio}
@@ -685,7 +685,7 @@ export const DoctorsPage: React.FC = () => {
               onChange={(e) => setShowOnWebsite(e.target.checked)}
               className="w-4 h-4 accent-teal-700"
             />
-            Show this doctor on the public clinic website &amp; AI Booking Assistant
+            Include this doctor in external website API &amp; online booking
           </label>
 
           {/* Allow doctor ERP login toggle (Add mode only) */}

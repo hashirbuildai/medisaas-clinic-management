@@ -1,5 +1,8 @@
 import {
   cleanStr,
+  DEFAULT_ADVANCE_PAYMENT_DETAILS,
+  DEFAULT_ADVANCE_PERCENT,
+  DEFAULT_ADVANCE_THRESHOLD,
   isProPlan,
   parseJsonArray,
   parseJsonObjectArray,
@@ -37,6 +40,7 @@ export const onRequestGet: PagesFunction<{ slug: string }> = async ({ request, e
     env,
     {
       id: clinicId,
+      slug: String(clinic.slug || slug),
       api_key_hash: clinic.api_key_hash ? String(clinic.api_key_hash) : null,
       allowed_origins: clinic.allowed_origins ? String(clinic.allowed_origins) : '',
     },
@@ -46,7 +50,7 @@ export const onRequestGet: PagesFunction<{ slug: string }> = async ({ request, e
   const plan = String(clinic.plan || 'Starter');
   const proEnabled = isProPlan(plan);
   const clinicActive = String(clinic.status || 'active').toLowerCase() === 'active';
-  const websiteEnabled = Boolean(Number(clinic.website_enabled ?? 1));
+  const websiteEnabled = Boolean(Number(clinic.website_enabled ?? 0));
 
   // Strictly public, non-PII response when clinic is not on Pro or website disabled
   if (!proEnabled || !websiteEnabled || !clinicActive) {
@@ -77,7 +81,10 @@ export const onRequestGet: PagesFunction<{ slug: string }> = async ({ request, e
   const settings = await env.DB.prepare(
     `SELECT clinic_name, logo_initials, logo_data_url, primary_color, phone, whatsapp_number,
             address, city, open_time, close_time, working_days, tagline, about, maps_url,
-            cover_image_url, gallery_json, faqs_json, reviews_json, custom_domain, registration_no
+            cover_image_url, gallery_json, faqs_json, reviews_json, custom_domain, registration_no,
+            COALESCE(advance_threshold, 5000) AS advance_threshold,
+            COALESCE(advance_percent, 5) AS advance_percent,
+            COALESCE(advance_payment_details, '') AS advance_payment_details
      FROM settings WHERE clinic_id = ? LIMIT 1`
   )
     .bind(clinicId)
@@ -130,6 +137,13 @@ export const onRequestGet: PagesFunction<{ slug: string }> = async ({ request, e
         websiteEnabled: true,
         clinicActive: true,
         upgradeRequired: false,
+        advanceConfig: {
+          threshold: Number(settings?.advance_threshold ?? DEFAULT_ADVANCE_THRESHOLD),
+          percent: Number(settings?.advance_percent ?? DEFAULT_ADVANCE_PERCENT),
+          paymentDetails:
+            String(settings?.advance_payment_details || '').trim() ||
+            DEFAULT_ADVANCE_PAYMENT_DETAILS,
+        },
       },
       services: (serviceRows || []).map((s) => ({
         id: String(s.id),

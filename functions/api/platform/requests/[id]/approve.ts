@@ -51,10 +51,17 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({ request, en
       : subReq.plan;
 
     const existingClinic = await env.DB.prepare(
-      'SELECT id, name, slug, expires_at, plan FROM clinics WHERE id = ? LIMIT 1'
+      'SELECT id, name, slug, expires_at, plan, COALESCE(website_enabled, 0) AS website_enabled FROM clinics WHERE id = ? LIMIT 1'
     )
       .bind(subReq.clinic_id)
-      .first<{ id: string; name: string; slug: string | null; expires_at: string | null; plan: string }>();
+      .first<{
+        id: string;
+        name: string;
+        slug: string | null;
+        expires_at: string | null;
+        plan: string;
+        website_enabled: number;
+      }>();
 
     if (!existingClinic) {
       return errorJson('Target clinic not found for this upgrade request.', 404);
@@ -67,15 +74,15 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({ request, en
     const nextExpiry = isValidIsoDate(body.expiresAt)
       ? String(body.expiresAt).trim()
       : computeExpiryDate('monthly', baseDate);
-    const websiteEnabled = targetPlan === 'Pro' ? 1 : 0;
+    const websiteEnabled = Number(existingClinic.website_enabled ?? 0) === 1;
 
     await env.DB.batch([
       env.DB.prepare(
-        `UPDATE clinics SET plan = ?, billing_cycle = 'monthly', expires_at = ?, website_enabled = ?, updated_at = datetime('now') WHERE id = ?`
-      ).bind(targetPlan, nextExpiry, websiteEnabled, existingClinic.id),
+        `UPDATE clinics SET plan = ?, billing_cycle = 'monthly', expires_at = ?, updated_at = datetime('now') WHERE id = ?`
+      ).bind(targetPlan, nextExpiry, existingClinic.id),
       env.DB.prepare(
-        `UPDATE settings SET plan = ?, website_enabled = ?, updated_at = datetime('now') WHERE clinic_id = ?`
-      ).bind(targetPlan, websiteEnabled, existingClinic.id),
+        `UPDATE settings SET plan = ?, updated_at = datetime('now') WHERE clinic_id = ?`
+      ).bind(targetPlan, existingClinic.id),
       env.DB.prepare(
         `UPDATE subscription_requests SET status = 'Approved', reject_reason = '', reviewed_by = ?, reviewed_at = datetime('now') WHERE id = ?`
       ).bind(auth.session.name, reqId),
@@ -88,7 +95,7 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({ request, en
       clinicName: existingClinic.name,
       slug: existingClinic.slug || '',
       plan: targetPlan,
-      websiteEnabled: Boolean(websiteEnabled),
+      websiteEnabled,
       expiresAt: nextExpiry,
     });
   }
@@ -155,12 +162,12 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({ request, en
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO clinics (id, name, slug, owner_name, email, phone, address, city, plan, billing_cycle, status, primary_color, logo_data_url, custom_domain, website_enabled, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, 'active', ?, ?, ?, 1, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, 'active', ?, ?, ?, 0, ?)`
     ).bind(clinicId, clinicName, slug, ownerName, email, phone, city, plan, billingCycle, primaryColor, rawLogo, customDomain, expiresAt),
     env.DB.prepare(
       `INSERT INTO settings (
          clinic_id, clinic_name, slug, logo_initials, owner_name, email, phone, whatsapp_number, address, city, plan, primary_color, logo_data_url, custom_domain, website_enabled, guidance_video_url, guidance_video_title
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 1, ?, ?)`
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 0, ?, ?)`
     ).bind(
       clinicId,
       clinicName,
@@ -209,7 +216,10 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({ request, en
       primaryColor,
       logoDataUrl: rawLogo,
       customDomain,
-      websiteEnabled: true,
+      websiteEnabled: false,
+      hasApiKey: false,
+      apiKeyPrefix: '',
+      allowedOrigins: '',
       guidanceVideoUrl,
       expiresAt,
       superAdminUsername: username,
@@ -224,8 +234,6 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({ request, en
       tempPassword,
       slug,
       softwareLoginPath: `#/software/${slug}/login`,
-      websitePath: `#/clinic/${slug}`,
-      aiBookingPath: `#/clinic/${slug}?book=1`,
     },
   });
 };

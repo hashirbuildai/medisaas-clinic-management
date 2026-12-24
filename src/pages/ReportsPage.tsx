@@ -1,22 +1,63 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Printer, Download } from 'lucide-react';
 import { useStore } from '../store';
 import { formatPKR, offsetDateISO, todayISO } from '../utils';
 import { PageHeader, btnPrimary, btnSecondary } from '../components/UI';
 
+interface ApiReportsSummary {
+  advanceSummary?: {
+    advanceCollected: number;
+    advanceVerifiedCount: number;
+    advancePendingCount: number;
+    advancePendingAmount: number;
+    advanceRejectedCount?: number;
+  };
+  doctorPerformance?: Array<{
+    id: string;
+    advanceRevenue?: number;
+    advanceVerifiedCount?: number;
+  }>;
+}
+
 export const ReportsPage: React.FC = () => {
-  const { state, showToast } = useStore();
+  const { state, dataMode, showToast } = useStore();
   const monthLabel = new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
   const today = todayISO();
+  const isDoctor = state.currentUser?.role === 'doctor' && Boolean(state.currentUser?.doctorId);
+  const [apiSummary, setApiSummary] = useState<ApiReportsSummary | null>(null);
+
+  useEffect(() => {
+    if (dataMode !== 'api') {
+      setApiSummary(null);
+      return;
+    }
+    let cancelled = false;
+    fetch('/api/reports/summary', { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: ApiReportsSummary | null) => {
+        if (!cancelled && data) setApiSummary(data);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [dataMode, state.appointments.length, state.bills.length]);
 
   const metrics = useMemo(() => {
+    const activeApts = (isDoctor
+      ? state.appointments.filter((a) => a.doctorId === state.currentUser?.doctorId)
+      : state.appointments
+    ).filter((a) => a.status !== 'Cancelled');
+    const scopedBills = isDoctor
+      ? state.bills.filter((b) => b.doctorId === state.currentUser?.doctorId)
+      : state.bills;
     const totalPatients = state.patients.length;
-    const totalAppointments = state.appointments.length;
-    const income = state.bills.reduce((s, b) => s + b.paidAmount, 0);
-    const pending = state.bills.reduce((s, b) => s + (b.totalAmount - b.paidAmount), 0);
+    const totalAppointments = activeApts.length;
+    const income = scopedBills.reduce((s, b) => s + b.paidAmount, 0);
+    const pending = scopedBills.reduce((s, b) => s + (b.totalAmount - b.paidAmount), 0);
 
     const visitCountByPatient = new Map<string, number>();
-    state.appointments.forEach((a) => {
+    activeApts.forEach((a) => {
       visitCountByPatient.set(a.patientId, (visitCountByPatient.get(a.patientId) || 0) + 1);
     });
     let newPatients = 0;
@@ -28,15 +69,56 @@ export const ReportsPage: React.FC = () => {
     });
 
     return { totalPatients, totalAppointments, income, pending, newPatients, returningPatients };
-  }, [state.patients, state.appointments, state.bills]);
+  }, [state.patients, state.appointments, state.bills, isDoctor, state.currentUser?.doctorId]);
+
+  const advanceStats = useMemo(() => {
+    if (apiSummary?.advanceSummary) {
+      return {
+        advanceCollected: Number(apiSummary.advanceSummary.advanceCollected || 0),
+        advanceVerifiedCount: Number(apiSummary.advanceSummary.advanceVerifiedCount || 0),
+        advancePendingCount: isDoctor ? 0 : Number(apiSummary.advanceSummary.advancePendingCount || 0),
+        advancePendingAmount: isDoctor ? 0 : Number(apiSummary.advanceSummary.advancePendingAmount || 0),
+      };
+    }
+
+    let advanceCollected = 0;
+    let advanceVerifiedCount = 0;
+    let advancePendingCount = 0;
+    let advancePendingAmount = 0;
+
+    for (const a of state.appointments) {
+      if (isDoctor && a.doctorId !== state.currentUser?.doctorId) continue;
+      if (a.paymentStatus === 'advance_verified') {
+        advanceCollected += Number(a.advanceAmount || 0);
+        advanceVerifiedCount += 1;
+      } else if (!isDoctor && a.advanceRequired && a.paymentStatus === 'advance_pending_verification') {
+        advancePendingCount += 1;
+        advancePendingAmount += Number(a.advanceAmount || 0);
+      }
+    }
+
+    return { advanceCollected, advanceVerifiedCount, advancePendingCount, advancePendingAmount };
+  }, [apiSummary, state.appointments, isDoctor, state.currentUser?.doctorId]);
 
   const doctorPerformance = useMemo(() => {
+    const apiDocMap = new Map(
+      (apiSummary?.doctorPerformance || []).map((row) => [row.id, row])
+    );
     return state.doctors.map((doc) => {
-      const apts = state.appointments.filter((a) => a.doctorId === doc.id);
+      const apts = state.appointments.filter((a) => a.doctorId === doc.id && a.status !== 'Cancelled');
       const completed = apts.filter((a) => a.status === 'Completed').length;
       const revenue = state.bills
         .filter((b) => b.doctorId === doc.id)
         .reduce((s, b) => s + b.paidAmount, 0);
+      const apiDoc = apiDocMap.get(doc.id);
+      const advanceRevenue = apiDoc
+        ? Number(apiDoc.advanceRevenue || 0)
+        : apts
+            .filter((a) => a.paymentStatus === 'advance_verified')
+            .reduce((s, a) => s + Number(a.advanceAmount || 0), 0);
+      const advanceVerifiedCount = apiDoc
+        ? Number(apiDoc.advanceVerifiedCount || 0)
+        : apts.filter((a) => a.paymentStatus === 'advance_verified').length;
       return {
         id: doc.id,
         name: doc.name,
@@ -44,9 +126,11 @@ export const ReportsPage: React.FC = () => {
         totalVisits: apts.length,
         completed,
         revenue,
+        advanceRevenue,
+        advanceVerifiedCount,
       };
     });
-  }, [state.doctors, state.appointments, state.bills]);
+  }, [state.doctors, state.appointments, state.bills, apiSummary]);
 
   const dailyChart = useMemo(() => {
     const days = Array.from({ length: 14 }, (_, i) => offsetDateISO(i - 13));
@@ -77,9 +161,25 @@ export const ReportsPage: React.FC = () => {
 
   const handleExportCSV = () => {
     const lines = [
-      ['Doctor', 'Specialty', 'Total Appointments', 'Completed', 'Collected Revenue (PKR)'].join(','),
+      [
+        'Doctor',
+        'Specialty',
+        'Total Appointments',
+        'Completed',
+        'Verified Advance Bookings',
+        'Advance Collected (PKR)',
+        'Collected Revenue (PKR)',
+      ].join(','),
       ...doctorPerformance.map((d) =>
-        [`"${d.name}"`, `"${d.specialty}"`, d.totalVisits, d.completed, d.revenue].join(',')
+        [
+          `"${d.name}"`,
+          `"${d.specialty}"`,
+          d.totalVisits,
+          d.completed,
+          d.advanceVerifiedCount,
+          d.advanceRevenue,
+          d.revenue,
+        ].join(',')
       ),
     ];
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
@@ -157,6 +257,44 @@ export const ReportsPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Advance Payment Reporting */}
+      <div className={`grid grid-cols-1 ${isDoctor ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-4`}>
+        <div className="bg-emerald-50/60 rounded-xl border border-emerald-200 p-5">
+          <div className="text-sm font-medium text-emerald-900">
+            {isDoctor ? 'My Advance Collected (Verified)' : 'Advance Collected (Verified)'}
+          </div>
+          <div className="text-2xl font-bold font-mono tabular-nums text-emerald-800 mt-1.5">
+            {formatPKR(advanceStats.advanceCollected)}
+          </div>
+          <div className="text-xs text-emerald-700 mt-1">
+            Included in collected income upon verification
+          </div>
+        </div>
+        <div className="bg-white rounded-xl border border-slate-200 p-5">
+          <div className="text-sm font-medium text-slate-600">
+            {isDoctor ? 'My Verified Advance Bookings' : 'Verified Advance Bookings'}
+          </div>
+          <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1.5">
+            {advanceStats.advanceVerifiedCount}
+          </div>
+          <div className="text-xs text-slate-500 mt-1">
+            5% online advance confirmed
+          </div>
+        </div>
+        {!isDoctor && (
+          <div className="bg-amber-50/70 rounded-xl border border-amber-200 p-5">
+            <div className="text-sm font-medium text-amber-900">Pending Advance Verification</div>
+            <div className="text-2xl font-bold font-mono tabular-nums text-amber-800 mt-1.5">
+              {formatPKR(advanceStats.advancePendingAmount)}
+            </div>
+            <div className="text-xs text-amber-800 mt-1">
+              {advanceStats.advancePendingCount}{' '}
+              {advanceStats.advancePendingCount === 1 ? 'booking' : 'bookings'} awaiting review
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Daily Income Chart */}
       <section className="bg-white rounded-xl border border-slate-200 p-6 print-page-break">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
@@ -219,6 +357,7 @@ export const ReportsPage: React.FC = () => {
                   <th className="py-3 px-5">Doctor</th>
                   <th className="py-3 px-4 text-right">Visits</th>
                   <th className="py-3 px-4 text-right">Completed</th>
+                  <th className="py-3 px-4 text-right">Advance</th>
                   <th className="py-3 px-5 text-right">Revenue</th>
                 </tr>
               </thead>
@@ -231,6 +370,9 @@ export const ReportsPage: React.FC = () => {
                     </td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums">{d.totalVisits}</td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums">{d.completed}</td>
+                    <td className="py-3 px-4 text-right font-mono text-xs text-emerald-700 tabular-nums whitespace-nowrap">
+                      {formatPKR(d.advanceRevenue)}
+                    </td>
                     <td className="py-3 px-5 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                       {formatPKR(d.revenue)}
                     </td>

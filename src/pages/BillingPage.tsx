@@ -232,11 +232,20 @@ export const BillingPage: React.FC = () => {
                         <BillStatusBadge status={b.status} />
                       </div>
                       <div className="flex items-center justify-between text-sm">
-                        <span className="font-mono font-bold text-slate-900 tabular-nums">
-                          {formatPKR(b.totalAmount)}
-                        </span>
+                        <div>
+                          <span className="font-mono font-bold text-slate-900 tabular-nums">
+                            {formatPKR(b.totalAmount)}
+                          </span>
+                          {Number(b.advancePaid || 0) > 0 && (
+                            <div className="text-[11px] font-medium text-emerald-700 mt-0.5">
+                              Advance Paid: {formatPKR(Number(b.advancePaid || 0))}
+                            </div>
+                          )}
+                        </div>
                         <span className="text-xs text-slate-500">
-                          {balance > 0 ? `Due ${formatPKR(balance)}` : b.paymentMethod}
+                          {balance > 0
+                            ? `${Number(b.advancePaid || 0) > 0 ? 'Clinic Due' : 'Due'} ${formatPKR(balance)}`
+                            : b.paymentMethod}
                         </span>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
@@ -294,7 +303,12 @@ export const BillingPage: React.FC = () => {
                             {formatShortDate(b.date)}
                           </td>
                           <td className="py-3 px-4 text-right font-mono font-semibold text-slate-900 whitespace-nowrap tabular-nums">
-                            {formatPKR(b.totalAmount)}
+                            <div>{formatPKR(b.totalAmount)}</div>
+                            {Number(b.advancePaid || 0) > 0 && (
+                              <div className="text-[11px] font-normal text-emerald-700">
+                                Adv {formatPKR(Number(b.advancePaid || 0))}
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-right font-mono text-xs text-slate-600 whitespace-nowrap tabular-nums">
                             {balance > 0 ? formatPKR(balance) : '—'}
@@ -658,14 +672,35 @@ export const BillingPage: React.FC = () => {
                   <span>Net Total</span>
                   <span className="font-mono tabular-nums">{formatPKR(receiptBill.totalAmount)}</span>
                 </div>
+                {Number(receiptBill.advancePaid || 0) > 0 && (
+                  <div className="flex justify-between text-emerald-700 font-medium">
+                    <span>Advance Paid (5% Online Verified)</span>
+                    <span className="font-mono tabular-nums">
+                      - {formatPKR(Number(receiptBill.advancePaid || 0))}
+                    </span>
+                  </div>
+                )}
+                {Number(receiptBill.advancePaid || 0) > 0 &&
+                  receiptBill.paidAmount - Number(receiptBill.advancePaid || 0) > 0 && (
+                    <div className="flex justify-between text-slate-600">
+                      <span>Paid at Clinic ({receiptBill.paymentMethod})</span>
+                      <span className="font-mono tabular-nums">
+                        {formatPKR(receiptBill.paidAmount - Number(receiptBill.advancePaid || 0))}
+                      </span>
+                    </div>
+                  )}
                 <div className="flex justify-between text-slate-600">
-                  <span>Paid ({receiptBill.paymentMethod})</span>
+                  <span>Total Paid ({receiptBill.paymentMethod})</span>
                   <span className="font-mono tabular-nums">{formatPKR(receiptBill.paidAmount)}</span>
                 </div>
                 <div className="flex justify-between font-semibold text-slate-800">
-                  <span>Balance Due</span>
+                  <span>
+                    {Number(receiptBill.advancePaid || 0) > 0
+                      ? 'Balance Due at Clinic'
+                      : 'Balance Due'}
+                  </span>
                   <span className="font-mono tabular-nums">
-                    {formatPKR(receiptBill.totalAmount - receiptBill.paidAmount)}
+                    {formatPKR(Math.max(0, receiptBill.totalAmount - receiptBill.paidAmount))}
                   </span>
                 </div>
               </div>

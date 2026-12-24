@@ -14,6 +14,8 @@ interface BillRow {
   tax_amount: number;
   total_amount: number;
   paid_amount: number;
+  appointment_id: string | null;
+  advance_paid: number;
   status: string;
   payment_method: string;
   notes: string;
@@ -41,14 +43,18 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
   const { results: billRows } = isDoctorScoped
     ? await env.DB.prepare(
         `SELECT id, receipt_no, patient_id, patient_name, doctor_id, doctor_name, date,
-                discount, tax_percent, tax_amount, total_amount, paid_amount, status, payment_method, notes
+                discount, tax_percent, tax_amount, total_amount, paid_amount,
+                appointment_id, COALESCE(advance_paid, 0) AS advance_paid,
+                status, payment_method, notes
          FROM bills WHERE clinic_id = ? AND doctor_id = ? ORDER BY date DESC, rowid DESC`
       )
         .bind(clinicId, doctorId)
         .all<BillRow>()
     : await env.DB.prepare(
         `SELECT id, receipt_no, patient_id, patient_name, doctor_id, doctor_name, date,
-                discount, tax_percent, tax_amount, total_amount, paid_amount, status, payment_method, notes
+                discount, tax_percent, tax_amount, total_amount, paid_amount,
+                appointment_id, COALESCE(advance_paid, 0) AS advance_paid,
+                status, payment_method, notes
          FROM bills WHERE clinic_id = ? ORDER BY date DESC, rowid DESC`
       )
         .bind(clinicId)
@@ -90,6 +96,8 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
     taxAmount: Number(b.tax_amount || 0),
     totalAmount: Number(b.total_amount),
     paidAmount: Number(b.paid_amount),
+    appointmentId: b.appointment_id || undefined,
+    advancePaid: Number(b.advance_paid || 0),
     status: b.status,
     paymentMethod: b.payment_method,
     notes: b.notes || '',
@@ -122,6 +130,8 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
   const discount = Math.max(0, Number(body.discount) || 0);
   const taxPercent = Math.max(0, Math.min(50, Number(body.taxPercent) || 0));
   const rawPaid = Math.max(0, Number(body.paidAmount) || 0);
+  const appointmentId = cleanStr(body.appointmentId, 80) || null;
+  const advancePaid = Math.max(0, Number(body.advancePaid) || 0);
   const paymentMethod = ALLOWED_METHODS.has(String(body.paymentMethod))
     ? String(body.paymentMethod)
     : 'Cash';
@@ -169,8 +179,8 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
 
   const statements = [
     env.DB.prepare(
-      `INSERT INTO bills (id, clinic_id, receipt_no, patient_id, patient_name, doctor_id, doctor_name, date, discount, tax_percent, tax_amount, total_amount, paid_amount, status, payment_method, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO bills (id, clinic_id, receipt_no, patient_id, patient_name, doctor_id, doctor_name, date, discount, tax_percent, tax_amount, total_amount, paid_amount, appointment_id, advance_paid, status, payment_method, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       billId,
       clinicId,
@@ -185,6 +195,8 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       taxAmount,
       totalAmount,
       paidAmount,
+      appointmentId,
+      advancePaid,
       status,
       paymentMethod,
       notes
@@ -215,6 +227,8 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         taxAmount,
         totalAmount,
         paidAmount,
+        appointmentId: appointmentId || undefined,
+        advancePaid,
         status,
         paymentMethod,
         notes,

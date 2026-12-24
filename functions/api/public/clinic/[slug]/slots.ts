@@ -38,12 +38,13 @@ export const onRequestGet: PagesFunction<{ slug: string }> = async ({ request, e
   }
 
   const clinic = await env.DB.prepare(
-    `SELECT id, plan, status, website_enabled, api_key_hash, allowed_origins FROM clinics
+    `SELECT id, slug, plan, status, website_enabled, api_key_hash, allowed_origins FROM clinics
      WHERE lower(slug) = ? AND id != 'platform' AND status = 'active' LIMIT 1`
   )
     .bind(slug)
     .first<{
       id: string;
+      slug: string;
       plan: string;
       status: string;
       website_enabled: number;
@@ -56,8 +57,8 @@ export const onRequestGet: PagesFunction<{ slug: string }> = async ({ request, e
   const access = await validatePublicApiAccess(request, env, clinic, `slots:${slug}`);
   if (!access.ok) return access.response;
 
-  if (!isProPlan(clinic.plan) || !Number(clinic.website_enabled ?? 1)) {
-    return publicJson({ error: 'Online booking requires the Pro plan.', upgradeRequired: true }, request, 403);
+  if (!isProPlan(clinic.plan) || !Number(clinic.website_enabled ?? 0)) {
+    return publicJson({ error: 'Online booking requires the Pro plan and External Website Connect.', upgradeRequired: true }, request, 403);
   }
 
   const doctor = await env.DB.prepare(

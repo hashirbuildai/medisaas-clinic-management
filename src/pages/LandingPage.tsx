@@ -68,7 +68,7 @@ const STEPS = [
   {
     num: '01',
     title: 'Choose Your Plan',
-    desc: 'Pick Starter, Growth, or Pro on simple monthly PKR billing—upgrade anytime for your AI clinic website.',
+    desc: 'Pick Starter, Growth, or Pro on simple monthly PKR billing—upgrade anytime as your clinic grows.',
   },
   {
     num: '02',
@@ -78,12 +78,12 @@ const STEPS = [
   {
     num: '03',
     title: 'Admin Approval',
-    desc: 'Our team verifies your payment, brands your clinic portal, assigns your website slug (Pro), and creates your Super Admin login.',
+    desc: 'Our team verifies your payment, sets up your branded clinic workspace, and creates your Super Admin login.',
   },
   {
     num: '04',
-    title: 'Get Software & Website Links',
-    desc: 'Receive your clinic login link, live public website link (Pro), and temporary password on WhatsApp to go live immediately.',
+    title: 'Launch Software Portal',
+    desc: 'Receive your clinic login link and temporary password on WhatsApp to start managing tokens, patients, and billing.',
   },
 ];
 
@@ -155,7 +155,7 @@ export const LandingPage: React.FC = () => {
                 className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-base transition-colors cursor-pointer min-h-[50px]"
               >
                 <Globe className="w-4 h-4 text-teal-300" />
-                Live AI Clinic Website Demo
+                Connected Demo Clinic Site
               </button>
             </div>
             <div className="grid grid-cols-3 gap-4 sm:gap-8 pt-6 border-t border-white/10 max-w-lg text-sm">
@@ -318,7 +318,7 @@ export const LandingPage: React.FC = () => {
               </h2>
             </div>
             <p className="text-sm text-slate-600 max-w-sm">
-              No hidden contracts or yearly lock-in. Pro adds your public clinic website, AI Booking Assistant, and live token tracker.
+              No hidden contracts or yearly lock-in. Pro adds External website connect (slug + API key) for remote online booking and live token tracking.
             </p>
           </div>
 
@@ -347,7 +347,7 @@ export const LandingPage: React.FC = () => {
                     {!plan.popular && isPro && (
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-900 text-teal-300 text-[11px] font-bold uppercase tracking-wide whitespace-nowrap">
                         <Sparkles className="w-3 h-3" />
-                        AI Website
+                        Website API
                       </span>
                     )}
                   </div>
@@ -390,19 +390,19 @@ export const LandingPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Public Clinic Website + Multi-tenant preview */}
+      {/* External Website Connect + Connected Demo preview */}
       <section className="py-16 bg-slate-50 border-t border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid lg:grid-cols-2 gap-10 items-center">
           <div className="space-y-4">
             <div className="inline-flex items-center gap-2 text-sm font-semibold text-teal-700">
               <Sparkles className="w-4 h-4" />
-              Included on Pro · AI Clinic Website & Booking
+              Included on Pro · External Website Connect (Slug + API Key)
             </div>
             <h2 className="font-display text-3xl font-extrabold text-slate-900 tracking-tight">
-              Your own public clinic website synced to your token queue.
+              Connect your external clinic website directly to your token queue.
             </h2>
             <p className="text-slate-600 leading-relaxed">
-              On the Pro plan, every update to your doctors, fees, timings, services, or gallery publishes immediately to your public website—complete with an AI Booking Assistant that books slots directly into your desk queue and gives patients a live token status page.
+              On the Pro plan, MediSaaS Platform Admin activates your clinic slug and issues a scoped API key so your external clinic website pulls live doctor schedules, fees, services, and pushes online bookings &amp; advance payment proofs straight into your reception queue.
             </p>
             <div className="flex flex-wrap gap-3 pt-2">
               <button
@@ -411,7 +411,7 @@ export const LandingPage: React.FC = () => {
                 className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm cursor-pointer min-h-[46px]"
               >
                 <Globe className="w-4 h-4" />
-                Visit Demo Clinic Website
+                Visit Connected Demo Site
               </button>
               <button
                 type="button"
@@ -428,9 +428,9 @@ export const LandingPage: React.FC = () => {
               Sample Provisioned Clinics
             </div>
             {[
-              { name: 'Shifa Care Medical Center', city: 'Lahore', plan: 'Pro · AI Website', color: '#0F766E', initials: 'SC', slug: 'shifa-care' },
-              { name: 'Al-Noor Family Clinic', city: 'Karachi', plan: 'Starter', color: '#0369A1', initials: 'AN', slug: 'al-noor-family' },
-              { name: 'Margalla Ortho Care', city: 'Islamabad', plan: 'Growth', color: '#1E293B', initials: 'MO', slug: 'margalla-ortho' },
+              { name: 'Shifa Care Medical Center', city: 'Lahore', badge: 'Pro · Connected Demo', color: '#0F766E', initials: 'SC', slug: 'shifa-care', clickable: true },
+              { name: 'Al-Noor Family Clinic', city: 'Karachi', badge: 'Starter · Software Only', color: '#0369A1', initials: 'AN', slug: 'al-noor-family', clickable: false },
+              { name: 'Margalla Ortho Care', city: 'Islamabad', badge: 'Growth · Software Only', color: '#1E293B', initials: 'MO', slug: 'margalla-ortho', clickable: false },
             ].map((c) => (
               <div key={c.name} className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="flex items-center gap-3 min-w-0">
@@ -442,16 +442,24 @@ export const LandingPage: React.FC = () => {
                   </div>
                   <div className="min-w-0">
                     <div className="font-bold text-slate-900 text-sm truncate">{c.name}</div>
-                    <div className="text-xs text-slate-500">{c.city} · #/clinic/{c.slug}</div>
+                    <div className="text-xs text-slate-500">
+                      {c.city} · {c.clickable ? `#/clinic/${c.slug}` : 'Clinic Portal'}
+                    </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigate(`/clinic/${c.slug}`)}
-                  className="text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 px-2.5 py-1.5 rounded-md border border-teal-200/70 shrink-0 cursor-pointer whitespace-nowrap"
-                >
-                  {c.plan}
-                </button>
+                {c.clickable ? (
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/clinic/${c.slug}`)}
+                    className="text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 px-2.5 py-1.5 rounded-md border border-teal-200/70 shrink-0 cursor-pointer whitespace-nowrap"
+                  >
+                    {c.badge}
+                  </button>
+                ) : (
+                  <span className="text-xs font-semibold text-slate-600 bg-white px-2.5 py-1.5 rounded-md border border-slate-200 shrink-0 whitespace-nowrap">
+                    {c.badge}
+                  </span>
+                )}
               </div>
             ))}
           </div>

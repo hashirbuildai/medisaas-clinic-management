@@ -25,7 +25,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
 
   const clinic = await env.DB.prepare(
     `SELECT id, name, slug, city, plan, status, expires_at AS expiresAt,
-            COALESCE(website_enabled, 1) AS websiteEnabled, custom_domain AS customDomain
+            COALESCE(website_enabled, 0) AS websiteEnabled, custom_domain AS customDomain
      FROM clinics WHERE id = ? LIMIT 1`
   )
     .bind(clinicId)
@@ -79,7 +79,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
       expiresAt: clinic.expiresAt,
       status: clinic.status,
       proEnabled: isProPlan(plan),
-      websiteEnabled: Boolean(Number(clinic.websiteEnabled ?? 1)),
+      websiteEnabled: Boolean(Number(clinic.websiteEnabled ?? 0)),
       customDomain: String(clinic.customDomain || ''),
     },
     requests,

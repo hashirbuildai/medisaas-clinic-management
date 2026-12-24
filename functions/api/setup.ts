@@ -1,4 +1,9 @@
-import { errorJson, json } from './_lib';
+import {
+  DEMO_PUBLIC_API_KEY_HASH,
+  DEMO_PUBLIC_API_KEY_PREFIX,
+  errorJson,
+  json,
+} from './_lib';
 import { D1Database, PagesFunction } from './_types';
 
 const SCHEMA_TABLES: string[] = [
@@ -17,7 +22,7 @@ const SCHEMA_TABLES: string[] = [
     primary_color TEXT NOT NULL DEFAULT '#0F766E',
     logo_data_url TEXT NOT NULL DEFAULT '',
     custom_domain TEXT NOT NULL DEFAULT '',
-    website_enabled INTEGER NOT NULL DEFAULT 1,
+    website_enabled INTEGER NOT NULL DEFAULT 0,
     api_key_hash TEXT,
     api_key_prefix TEXT,
     api_key_created_at TEXT,
@@ -76,7 +81,7 @@ const SCHEMA_TABLES: string[] = [
     gallery_json TEXT NOT NULL DEFAULT '[]',
     faqs_json TEXT NOT NULL DEFAULT '[]',
     reviews_json TEXT NOT NULL DEFAULT '[]',
-    website_enabled INTEGER NOT NULL DEFAULT 1,
+    website_enabled INTEGER NOT NULL DEFAULT 0,
     custom_domain TEXT NOT NULL DEFAULT '',
     doctor_can_edit_fee INTEGER NOT NULL DEFAULT 1,
     guidance_video_url TEXT NOT NULL DEFAULT '',
@@ -84,6 +89,9 @@ const SCHEMA_TABLES: string[] = [
     guidance_video_file_key TEXT NOT NULL DEFAULT '',
     guidance_video_file_type TEXT NOT NULL DEFAULT '',
     guidance_video_file_name TEXT NOT NULL DEFAULT '',
+    advance_threshold INTEGER NOT NULL DEFAULT 5000,
+    advance_percent REAL NOT NULL DEFAULT 5,
+    advance_payment_details TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
   )`,
@@ -192,6 +200,19 @@ const SCHEMA_TABLES: string[] = [
     token_number INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'Waiting' CHECK (status IN ('Waiting', 'In Consultation', 'Completed', 'Cancelled')),
     source TEXT NOT NULL DEFAULT 'desk',
+    services_json TEXT NOT NULL DEFAULT '[]',
+    bill_total REAL NOT NULL DEFAULT 0,
+    advance_required INTEGER NOT NULL DEFAULT 0,
+    advance_amount REAL NOT NULL DEFAULT 0,
+    payment_status TEXT NOT NULL DEFAULT 'none' CHECK (payment_status IN ('none', 'advance_pending_verification', 'advance_verified', 'advance_rejected')),
+    advance_payment_method TEXT NOT NULL DEFAULT '',
+    transaction_id TEXT NOT NULL DEFAULT '',
+    advance_screenshot_key TEXT NOT NULL DEFAULT '',
+    advance_screenshot_name TEXT NOT NULL DEFAULT '',
+    advance_screenshot_type TEXT NOT NULL DEFAULT '',
+    advance_verified_by TEXT,
+    advance_verified_at TEXT,
+    advance_reject_reason TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
     FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
@@ -240,6 +261,8 @@ const SCHEMA_TABLES: string[] = [
     tax_amount REAL NOT NULL DEFAULT 0,
     total_amount REAL NOT NULL,
     paid_amount REAL NOT NULL DEFAULT 0,
+    appointment_id TEXT,
+    advance_paid REAL NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN ('Paid', 'Pending', 'Partial')),
     payment_method TEXT NOT NULL DEFAULT 'Cash',
     notes TEXT DEFAULT '',
@@ -316,7 +339,7 @@ const SCHEMA_INDEXES: string[] = [
 const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
   { table: 'clinics', column: 'slug', ddl: 'TEXT' },
   { table: 'clinics', column: 'custom_domain', ddl: "TEXT NOT NULL DEFAULT ''" },
-  { table: 'clinics', column: 'website_enabled', ddl: 'INTEGER NOT NULL DEFAULT 1' },
+  { table: 'clinics', column: 'website_enabled', ddl: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'clinics', column: 'api_key_hash', ddl: 'TEXT' },
   { table: 'clinics', column: 'api_key_prefix', ddl: 'TEXT' },
   { table: 'clinics', column: 'api_key_created_at', ddl: 'TEXT' },
@@ -331,12 +354,30 @@ const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> =
   { table: 'settings', column: 'gallery_json', ddl: "TEXT NOT NULL DEFAULT '[]'" },
   { table: 'settings', column: 'faqs_json', ddl: "TEXT NOT NULL DEFAULT '[]'" },
   { table: 'settings', column: 'reviews_json', ddl: "TEXT NOT NULL DEFAULT '[]'" },
-  { table: 'settings', column: 'website_enabled', ddl: 'INTEGER NOT NULL DEFAULT 1' },
+  { table: 'settings', column: 'website_enabled', ddl: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'settings', column: 'custom_domain', ddl: "TEXT NOT NULL DEFAULT ''" },
   { table: 'settings', column: 'doctor_can_edit_fee', ddl: 'INTEGER NOT NULL DEFAULT 1' },
+  { table: 'settings', column: 'advance_threshold', ddl: 'INTEGER NOT NULL DEFAULT 5000' },
+  { table: 'settings', column: 'advance_percent', ddl: 'REAL NOT NULL DEFAULT 5' },
+  { table: 'settings', column: 'advance_payment_details', ddl: "TEXT NOT NULL DEFAULT ''" },
   { table: 'doctors', column: 'bio', ddl: "TEXT NOT NULL DEFAULT ''" },
   { table: 'doctors', column: 'show_on_website', ddl: 'INTEGER NOT NULL DEFAULT 1' },
   { table: 'appointments', column: 'source', ddl: "TEXT NOT NULL DEFAULT 'desk'" },
+  { table: 'appointments', column: 'services_json', ddl: "TEXT NOT NULL DEFAULT '[]'" },
+  { table: 'appointments', column: 'bill_total', ddl: 'REAL NOT NULL DEFAULT 0' },
+  { table: 'appointments', column: 'advance_required', ddl: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'appointments', column: 'advance_amount', ddl: 'REAL NOT NULL DEFAULT 0' },
+  { table: 'appointments', column: 'payment_status', ddl: "TEXT NOT NULL DEFAULT 'none'" },
+  { table: 'appointments', column: 'advance_payment_method', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'appointments', column: 'transaction_id', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'appointments', column: 'advance_screenshot_key', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'appointments', column: 'advance_screenshot_name', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'appointments', column: 'advance_screenshot_type', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'appointments', column: 'advance_verified_by', ddl: 'TEXT' },
+  { table: 'appointments', column: 'advance_verified_at', ddl: 'TEXT' },
+  { table: 'appointments', column: 'advance_reject_reason', ddl: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'bills', column: 'appointment_id', ddl: 'TEXT' },
+  { table: 'bills', column: 'advance_paid', ddl: 'REAL NOT NULL DEFAULT 0' },
   { table: 'subscription_requests', column: 'request_type', ddl: "TEXT NOT NULL DEFAULT 'new'" },
   { table: 'subscription_requests', column: 'clinic_id', ddl: 'TEXT' },
   { table: 'subscription_requests', column: 'from_plan', ddl: 'TEXT' },
@@ -429,9 +470,9 @@ const PLAN_UPSERTS: string[] = [
     id, name, monthly_pkr, yearly_pkr, tagline, doctor_limit, staff_limit, features_json, popular, active, sort_order, updated_at
   ) VALUES (
     'Pro', 'Pro', 15000, NULL,
-    'Complete software + your own AI Clinic Website & Booking Assistant.',
+    'Complete software + External website connect (slug + API key).',
     'Unlimited Doctors', 'Unlimited Staff',
-    '["Everything in Growth (unlimited doctors & staff)","Public AI Clinic Website (#/clinic/your-name)","AI Booking Assistant with auto tokens","Live patient token status tracking link","Custom domain ready & priority support","Multi-branch ready architecture"]',
+    '["Everything in Growth (unlimited doctors & staff)","External website connect (slug + API key)","Remote booking & live token status API","5% advance payment verification workflow","Allowed-domain CORS & priority support","Multi-branch ready architecture"]',
     0, 1, 3, datetime('now')
   )
   ON CONFLICT(id) DO UPDATE SET
@@ -448,14 +489,14 @@ const PLAN_UPSERTS: string[] = [
 ];
 
 const SEED_STATEMENTS: string[] = [
-  `INSERT OR IGNORE INTO clinics (id, name, slug, owner_name, email, phone, address, city, plan, billing_cycle, status, primary_color, custom_domain, website_enabled, expires_at) VALUES
-  ('platform', 'MediSaaS Platform HQ', 'platform', 'Platform Owner', 'platform@medisaas.demo', '0300-0000000', 'Gulberg III', 'Lahore', 'Pro', 'monthly', 'active', '#0F766E', '', 0, date('now', '+10 years')),
-  ('clinic_demo_1', 'Shifa Care Medical Center', 'shifa-care', 'Imran Qadir', 'super@medisaas.demo', '042-35781920', '24-B Gulberg III, Main Boulevard', 'Lahore', 'Pro', 'monthly', 'active', '#0F766E', 'shifacare.pk', 1, date('now', '+300 days')),
-  ('clinic_demo_2', 'Al-Noor Family Clinic', 'al-noor-family', 'Dr. Adeel Siddiqui', 'adeel@alnoor.demo', '021-34561122', 'Block 10, Gulshan-e-Iqbal', 'Karachi', 'Starter', 'monthly', 'active', '#0369A1', '', 1, date('now', '+18 days')),
-  ('clinic_demo_3', 'Margalla Ortho Care', 'margalla-ortho', 'Dr. Kamran Aziz', 'kamran@margallaortho.demo', '051-2288334', 'F-10 Markaz', 'Islamabad', 'Growth', 'monthly', 'hold', '#1D4ED8', '', 1, date('now', '-3 days'))`,
+  `INSERT OR IGNORE INTO clinics (id, name, slug, owner_name, email, phone, address, city, plan, billing_cycle, status, primary_color, custom_domain, website_enabled, api_key_hash, api_key_prefix, api_key_created_at, allowed_origins, expires_at) VALUES
+  ('platform', 'MediSaaS Platform HQ', 'platform', 'Platform Owner', 'platform@medisaas.demo', '0300-0000000', 'Gulberg III', 'Lahore', 'Pro', 'monthly', 'active', '#0F766E', '', 0, NULL, NULL, NULL, '', date('now', '+10 years')),
+  ('clinic_demo_1', 'Shifa Care Medical Center', 'shifa-care', 'Imran Qadir', 'super@medisaas.demo', '042-35781920', '24-B Gulberg III, Main Boulevard', 'Lahore', 'Pro', 'monthly', 'active', '#0F766E', 'shifacare.pk', 1, '${DEMO_PUBLIC_API_KEY_HASH}', '${DEMO_PUBLIC_API_KEY_PREFIX}', '2026-01-01T00:00:00.000Z', 'shifa-care-clinic.pages.dev,shifacare.pk', date('now', '+300 days')),
+  ('clinic_demo_2', 'Al-Noor Family Clinic', 'al-noor-family', 'Dr. Adeel Siddiqui', 'adeel@alnoor.demo', '021-34561122', 'Block 10, Gulshan-e-Iqbal', 'Karachi', 'Starter', 'monthly', 'active', '#0369A1', '', 0, NULL, NULL, NULL, '', date('now', '+18 days')),
+  ('clinic_demo_3', 'Margalla Ortho Care', 'margalla-ortho', 'Dr. Kamran Aziz', 'kamran@margallaortho.demo', '051-2288334', 'F-10 Markaz', 'Islamabad', 'Growth', 'monthly', 'hold', '#1D4ED8', '', 0, NULL, NULL, NULL, '', date('now', '-3 days'))`,
 
-  // Ensure demo clinic 1 stays on Pro with slug shifa-care so public website + AI booking work
-  `UPDATE clinics SET slug = 'shifa-care', plan = 'Pro', billing_cycle = 'monthly', website_enabled = 1 WHERE id = 'clinic_demo_1'`,
+  // Keep demo clinic 1 (shifa-care) connected with its seeded demo API key for the standalone demo site
+  `UPDATE clinics SET slug = 'shifa-care', plan = 'Pro', billing_cycle = 'monthly', website_enabled = 1, allowed_origins = CASE WHEN allowed_origins = '' THEN 'shifa-care-clinic.pages.dev,shifacare.pk' ELSE allowed_origins END, api_key_hash = COALESCE(api_key_hash, '${DEMO_PUBLIC_API_KEY_HASH}'), api_key_prefix = COALESCE(api_key_prefix, '${DEMO_PUBLIC_API_KEY_PREFIX}'), api_key_created_at = COALESCE(api_key_created_at, '2026-01-01T00:00:00.000Z') WHERE id = 'clinic_demo_1'`,
   `UPDATE clinics SET slug = 'al-noor-family' WHERE id = 'clinic_demo_2' AND (slug IS NULL OR slug = '')`,
   `UPDATE clinics SET slug = 'margalla-ortho' WHERE id = 'clinic_demo_3' AND (slug IS NULL OR slug = '')`,
   `UPDATE clinics SET slug = 'platform' WHERE id = 'platform' AND (slug IS NULL OR slug = '')`,
@@ -492,14 +533,14 @@ const SEED_STATEMENTS: string[] = [
     'Block 10, Gulshan-e-Iqbal', 'Karachi', 'Starter', '#0369A1', '10:00', '22:00',
     '["Mon","Tue","Wed","Thu","Fri","Sat"]', 1500, 800, 2500, 0,
     'Thank you for visiting Al-Noor Family Clinic.', 'SHCC-KHI-44109',
-    'Trusted family healthcare in Gulshan-e-Iqbal.', '', '', '', '[]', '[]', '[]', 1, '', 'Getting Started with MediSaaS'
+    'Trusted family healthcare in Gulshan-e-Iqbal.', '', '', '', '[]', '[]', '[]', 0, '', 'Getting Started with MediSaaS'
   ),
   (
     'clinic_demo_3', 'Margalla Ortho Care', 'margalla-ortho', 'MO', 'Dr. Kamran Aziz', 'kamran@margallaortho.demo', '051-2288334', '923335566778',
     'F-10 Markaz', 'Islamabad', 'Growth', '#1D4ED8', '09:00', '20:00',
     '["Mon","Tue","Wed","Thu","Fri","Sat"]', 3000, 1500, 4500, 0,
     'Thank you for visiting Margalla Ortho Care.', 'IHRA-ISB-55210',
-    'Orthopedic & joint care clinic in F-10 Markaz.', '', '', '', '[]', '[]', '[]', 1, '', 'Getting Started with MediSaaS'
+    'Orthopedic & joint care clinic in F-10 Markaz.', '', '', '', '[]', '[]', '[]', 0, '', 'Getting Started with MediSaaS'
   )`,
 
   `UPDATE settings SET
@@ -513,6 +554,9 @@ const SEED_STATEMENTS: string[] = [
     gallery_json = CASE WHEN gallery_json = '[]' OR gallery_json = '' THEN '${SHIFA_GALLERY_JSON.replace(/'/g, "''")}' ELSE gallery_json END,
     faqs_json = CASE WHEN faqs_json = '[]' OR faqs_json = '' THEN '${SHIFA_FAQS_JSON.replace(/'/g, "''")}' ELSE faqs_json END,
     reviews_json = CASE WHEN reviews_json = '[]' OR reviews_json = '' THEN '${SHIFA_REVIEWS_JSON.replace(/'/g, "''")}' ELSE reviews_json END,
+    advance_threshold = CASE WHEN advance_threshold IS NULL OR advance_threshold <= 0 THEN 5000 ELSE advance_threshold END,
+    advance_percent = CASE WHEN advance_percent IS NULL OR advance_percent <= 0 THEN 5 ELSE advance_percent END,
+    advance_payment_details = CASE WHEN advance_payment_details = '' THEN 'Bank Transfer: Meezan Bank · Acct 0214-0105992211 (Title: Shifa Care Medical Center)\nJazzCash: 0300-4411220 (Imran Qadir)\nEasyPaisa: 0345-4411220 (Imran Qadir)' ELSE advance_payment_details END,
     website_enabled = 1
   WHERE clinic_id = 'clinic_demo_1'`,
 
@@ -522,7 +566,8 @@ const SEED_STATEMENTS: string[] = [
   ('srv_3', 'clinic_demo_1', 'Cardiology & 12-Lead ECG', 'Heart evaluation, blood pressure management, and in-clinic ECG.', 3500, 25, 1, 3),
   ('srv_4', 'clinic_demo_1', 'Dermatology & Skin Care', 'Acne, eczema, hair loss, allergy testing, and minor skin procedures.', 3000, 20, 1, 4),
   ('srv_5', 'clinic_demo_1', 'Lab Sample Collection', 'HbA1c, CBC, lipid profile, thyroid panel, and fasting glucose.', 1200, 10, 1, 5),
-  ('srv_6', 'clinic_demo_1', 'Emergency & IV Stabilization', 'Priority walk-in triage, nebulization, dressing, and IV drip.', 3500, 30, 1, 6)`,
+  ('srv_6', 'clinic_demo_1', 'Emergency & IV Stabilization', 'Priority walk-in triage, nebulization, dressing, and IV drip.', 3500, 30, 1, 6),
+  ('srv_7', 'clinic_demo_1', 'Executive Cardiac Echo & Full Checkup', 'Complete echocardiography, lipid panel, HbA1c, and specialist cardiac consultation.', 6500, 45, 1, 7)`,
 
   `INSERT OR IGNORE INTO doctors (id, clinic_id, name, specialty, qualification, bio, fee, room, phone, email, days, start_time, end_time, avatar_url, available, show_on_website, max_tokens_per_day) VALUES
   ('doc_1', 'clinic_demo_1', 'Dr. Tariq Khan', 'General Physician', 'MBBS, FCPS (Medicine)', '14+ years managing diabetes, hypertension, thyroid disorders, and preventive adult medicine.', 2000, 'Room 101', '0300-4411220', 'doctor@medisaas.demo', '["Mon","Tue","Wed","Thu","Fri","Sat"]', '09:00', '14:00', '/src/assets/images/doctor_tariq_portrait_1798117795678.jpg', 1, 1, 30),
@@ -550,7 +595,7 @@ const SEED_STATEMENTS: string[] = [
   (
     'req_demo_1', 'REQ-2026-1001', 'Rehman Heart & Medical Clinic', 'Dr. Salman Rehman',
     'salman@rehmanclinic.pk', '0300-7744112', 'Rawalpindi', 'Pro', 'monthly',
-    15000, 'Bank Transfer', 'HBL-88492014', 'Monthly Pro plan with AI Clinic Website & Booking Assistant.', 'Pending', NULL, NULL, NULL, datetime('now')
+    15000, 'Bank Transfer', 'HBL-88492014', 'Monthly Pro plan with External website connect.', 'Pending', NULL, NULL, NULL, datetime('now')
   ),
   (
     'req_demo_2', 'REQ-2026-1002', 'City Care Poly Clinic', 'Faisal Mahmood',
@@ -586,21 +631,28 @@ const SEED_STATEMENTS: string[] = [
   ('pat_5', 'clinic_demo_1', 'MR-2405', 'Kamran Malik', 37, 'Male', '0345-9081234', '33100-7483920-5', 'A-', 'Faisalabad', 'Aspirin', 'Gastritis', date('now', '-14 days'), date('now')),
   ('pat_6', 'clinic_demo_1', 'MR-2406', 'Sadia Mehmood', 34, 'Female', '0302-6612398', '35202-3318290-6', 'B+', 'Lahore', 'None', 'Hypothyroidism', date('now', '-12 days'), date('now'))`,
 
-  `INSERT OR IGNORE INTO appointments (id, clinic_id, patient_id, patient_name, doctor_id, doctor_name, date, time, reason, token_number, status, source, created_at) VALUES
-  ('apt_1', 'clinic_demo_1', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', date('now'), '09:15', 'Diabetes & BP follow-up', 1, 'Completed', 'desk', date('now')),
-  ('apt_2', 'clinic_demo_1', 'pat_5', 'Kamran Malik', 'doc_1', 'Dr. Tariq Khan', date('now'), '09:45', 'Persistent acidity & nausea', 2, 'In Consultation', 'desk', date('now')),
-  ('apt_3', 'clinic_demo_1', 'pat_6', 'Sadia Mehmood', 'doc_1', 'Dr. Tariq Khan', date('now'), '10:15', 'Thyroid lab review', 3, 'Waiting', 'website_ai', date('now')),
-  ('apt_4', 'clinic_demo_1', 'pat_3', 'Hamza Raza', 'doc_2', 'Dr. Hira Khan', date('now'), '10:30', 'Wheezing & cough', 1, 'Waiting', 'website_ai', date('now')),
-  ('apt_5', 'clinic_demo_1', 'pat_4', 'Fatima Noor', 'doc_3', 'Dr. Usman Farooq', date('now'), '15:15', 'ECG review', 1, 'Waiting', 'desk', date('now'))`,
+  `INSERT OR IGNORE INTO appointments (
+    id, clinic_id, patient_id, patient_name, doctor_id, doctor_name, date, time, reason, token_number, status, source,
+    services_json, bill_total, advance_required, advance_amount, payment_status, advance_payment_method, transaction_id,
+    advance_screenshot_key, advance_screenshot_name, advance_screenshot_type, advance_verified_by, advance_verified_at, advance_reject_reason, created_at
+  ) VALUES
+  ('apt_1', 'clinic_demo_1', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', date('now'), '09:15', 'Diabetes & BP follow-up', 1, 'Completed', 'desk', '[]', 2000, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', date('now')),
+  ('apt_2', 'clinic_demo_1', 'pat_5', 'Kamran Malik', 'doc_1', 'Dr. Tariq Khan', date('now'), '09:45', 'Persistent acidity & nausea', 2, 'In Consultation', 'desk', '[]', 2000, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', date('now')),
+  ('apt_3', 'clinic_demo_1', 'pat_6', 'Sadia Mehmood', 'doc_1', 'Dr. Tariq Khan', date('now'), '10:15', 'Thyroid lab review', 3, 'Waiting', 'website_ai', '[]', 2000, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', date('now')),
+  ('apt_4', 'clinic_demo_1', 'pat_3', 'Hamza Raza', 'doc_2', 'Dr. Hira Khan', date('now'), '10:30', 'Wheezing & cough', 1, 'Waiting', 'website_ai', '[]', 2500, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', date('now')),
+  ('apt_5', 'clinic_demo_1', 'pat_4', 'Fatima Noor', 'doc_3', 'Dr. Usman Farooq', date('now'), '15:15', 'ECG review', 1, 'Waiting', 'desk', '[]', 3500, 0, 0, 'none', '', '', '', '', '', NULL, NULL, '', date('now')),
+  ('apt_adv_pending', 'clinic_demo_1', 'pat_2', 'Ayesha Siddiqui', 'doc_3', 'Dr. Usman Farooq', date('now'), '16:00', 'Executive Cardiac Echo & Full Checkup', 2, 'Waiting', 'website_ai', '[{"id":"srv_7","name":"Executive Cardiac Echo & Full Checkup","pricePkr":6500}]', 10000, 1, 500, 'advance_pending_verification', 'Bank Transfer', 'HBL-77441122', 'demo:apt_adv_pending', 'hbl-advance-500.svg', 'image/svg+xml', NULL, NULL, '', date('now')),
+  ('apt_adv_verified', 'clinic_demo_1', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', date('now'), '11:00', 'Executive Cardiac Echo & Full Checkup', 4, 'Waiting', 'website', '[{"id":"srv_7","name":"Executive Cardiac Echo & Full Checkup","pricePkr":6500}]', 8500, 1, 425, 'advance_verified', 'JazzCash', 'JC-55889911', 'demo:apt_adv_verified', 'jazzcash-advance-425.svg', 'image/svg+xml', 'Amna Rasheed', date('now'), '', date('now'))`,
 
   `INSERT OR IGNORE INTO prescriptions (id, clinic_id, patient_id, doctor_id, doctor_name, date, diagnosis, notes, items_json) VALUES
   ('rx_1', 'clinic_demo_1', 'pat_1', 'doc_1', 'Dr. Tariq Khan', date('now'), 'Type 2 Diabetes Mellitus', 'Repeat HbA1c in 3 months.', '[{"medicine":"Tab. Glucophage 500mg","dosage":"1-0-1","duration":"30 days","instructions":"After meals"}]'),
   ('rx_2', 'clinic_demo_1', 'pat_3', 'doc_2', 'Dr. Hira Khan', date('now'), 'Mild Pediatric Asthma', 'Avoid cold drinks and dust.', '[{"medicine":"Ventolin Inhaler 100mcg","dosage":"2 puffs SOS","duration":"As needed","instructions":"Use with spacer"}]')`,
 
-  `INSERT OR IGNORE INTO bills (id, clinic_id, receipt_no, patient_id, patient_name, doctor_id, doctor_name, date, discount, tax_percent, tax_amount, total_amount, paid_amount, status, payment_method, notes) VALUES
-  ('bill_1', 'clinic_demo_1', 'MS-2026-1041', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', date('now'), 200, 0, 0, 4600, 4600, 'Paid', 'Cash', ''),
-  ('bill_2', 'clinic_demo_1', 'MS-2026-1042', 'pat_5', 'Kamran Malik', 'doc_1', 'Dr. Tariq Khan', date('now'), 0, 0, 0, 3200, 1500, 'Partial', 'JazzCash', ''),
-  ('bill_3', 'clinic_demo_1', 'MS-2026-1043', 'pat_4', 'Fatima Noor', 'doc_3', 'Dr. Usman Farooq', date('now'), 0, 0, 0, 6700, 0, 'Pending', 'Cash', '')`,
+  `INSERT OR IGNORE INTO bills (id, clinic_id, receipt_no, patient_id, patient_name, doctor_id, doctor_name, date, discount, tax_percent, tax_amount, total_amount, paid_amount, appointment_id, advance_paid, status, payment_method, notes) VALUES
+  ('bill_1', 'clinic_demo_1', 'MS-2026-1041', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', date('now'), 200, 0, 0, 4600, 4600, NULL, 0, 'Paid', 'Cash', ''),
+  ('bill_2', 'clinic_demo_1', 'MS-2026-1042', 'pat_5', 'Kamran Malik', 'doc_1', 'Dr. Tariq Khan', date('now'), 0, 0, 0, 3200, 1500, NULL, 0, 'Partial', 'JazzCash', ''),
+  ('bill_3', 'clinic_demo_1', 'MS-2026-1043', 'pat_4', 'Fatima Noor', 'doc_3', 'Dr. Usman Farooq', date('now'), 0, 0, 0, 6700, 0, NULL, 0, 'Pending', 'Cash', ''),
+  ('bill_adv_1', 'clinic_demo_1', 'MS-2026-1044', 'pat_1', 'Muhammad Bilal Ahmed', 'doc_1', 'Dr. Tariq Khan', date('now'), 0, 0, 0, 8500, 425, 'apt_adv_verified', 425, 'Partial', 'JazzCash', '5% online booking advance verified (Txn JC-55889911)')`,
 
   `INSERT OR IGNORE INTO bill_items (id, clinic_id, bill_id, category, description, qty, unit_price) VALUES
   ('bi_1', 'clinic_demo_1', 'bill_1', 'Consultation', 'Follow-up Consultation', 1, 2000),
@@ -608,7 +660,9 @@ const SEED_STATEMENTS: string[] = [
   ('bi_3', 'clinic_demo_1', 'bill_2', 'Consultation', 'General Consultation', 1, 2000),
   ('bi_4', 'clinic_demo_1', 'bill_2', 'Procedure', 'IV Drip & Antiemetic', 1, 1200),
   ('bi_5', 'clinic_demo_1', 'bill_3', 'Consultation', 'Cardiology Consultation', 1, 3500),
-  ('bi_6', 'clinic_demo_1', 'bill_3', 'Lab', '12-Lead ECG & Lipid Profile', 1, 3200)`,
+  ('bi_6', 'clinic_demo_1', 'bill_3', 'Lab', '12-Lead ECG & Lipid Profile', 1, 3200),
+  ('bi_adv_1', 'clinic_demo_1', 'bill_adv_1', 'Consultation', 'Dr. Tariq Khan Consultation', 1, 2000),
+  ('bi_adv_2', 'clinic_demo_1', 'bill_adv_1', 'Procedure', 'Executive Cardiac Echo & Full Checkup', 1, 6500)`,
 
   `INSERT OR IGNORE INTO files (id, clinic_id, patient_id, category, title, file_name, content_type, size, r2_key, uploaded_by, created_at) VALUES
   ('file_demo_1', 'clinic_demo_1', 'pat_1', 'Lab Report', 'HbA1c & Fasting Glucose Report (Demo)', 'hba1c-report-demo.pdf', 'application/pdf', 248320, 'kv:clinics/clinic_demo_1/patients/pat_1/demo-hba1c-report.pdf', 'Dr. Tariq Khan', date('now')),
@@ -616,9 +670,55 @@ const SEED_STATEMENTS: string[] = [
   ('file_demo_3', 'clinic_demo_1', 'pat_1', 'X-Ray-Scan', 'Chest X-Ray PA View (Demo)', 'chest-xray-demo.jpg', 'image/jpeg', 612400, 'kv:clinics/clinic_demo_1/patients/pat_1/demo-chest-xray.jpg', 'Rabia Bano', date('now', '-18 days'))`,
 ];
 
-export const onRequestGet: PagesFunction = async ({ env }) => {
+export interface DatabaseCountsDto {
+  clinics: number;
+  users: number;
+  patients: number;
+  appointments: number;
+  bills: number;
+  orders: number;
+  doctors: number;
+  services: number;
+}
+
+export async function getAccurateCounts(db: D1Database): Promise<DatabaseCountsDto> {
+  const [clinics, users, patients, appointments, bills, orders, doctors, services] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS c FROM clinics WHERE id != 'platform' AND status != 'removed'").first<{ c: number }>(),
+    db.prepare("SELECT COUNT(*) AS c FROM users WHERE clinic_id != 'platform'").first<{ c: number }>(),
+    db.prepare("SELECT COUNT(*) AS c FROM patients WHERE clinic_id IN (SELECT id FROM clinics WHERE id != 'platform' AND status != 'removed')").first<{ c: number }>(),
+    db.prepare("SELECT COUNT(*) AS c FROM appointments WHERE clinic_id IN (SELECT id FROM clinics WHERE id != 'platform' AND status != 'removed')").first<{ c: number }>(),
+    db.prepare("SELECT COUNT(*) AS c FROM bills WHERE clinic_id IN (SELECT id FROM clinics WHERE id != 'platform' AND status != 'removed')").first<{ c: number }>(),
+    db.prepare('SELECT COUNT(*) AS c FROM subscription_requests').first<{ c: number }>(),
+    db.prepare("SELECT COUNT(*) AS c FROM doctors WHERE clinic_id IN (SELECT id FROM clinics WHERE id != 'platform' AND status != 'removed')").first<{ c: number }>(),
+    db.prepare("SELECT COUNT(*) AS c FROM services WHERE clinic_id IN (SELECT id FROM clinics WHERE id != 'platform' AND status != 'removed')").first<{ c: number }>(),
+  ]);
+
+  return {
+    clinics: Number(clinics?.c || 0),
+    users: Number(users?.c || 0),
+    patients: Number(patients?.c || 0),
+    appointments: Number(appointments?.c || 0),
+    bills: Number(bills?.c || 0),
+    orders: Number(orders?.c || 0),
+    doctors: Number(doctors?.c || 0),
+    services: Number(services?.c || 0),
+  };
+}
+
+export const onRequestGet: PagesFunction = async ({ request, env }) => {
   if (!env.DB) {
     return errorJson('D1 database binding (DB) is not configured.', 503);
+  }
+
+  const url = new URL(request.url);
+  if (url.searchParams.get('counts') === '1' || url.searchParams.get('mode') === 'counts') {
+    try {
+      const counts = await getAccurateCounts(env.DB);
+      return json({ ok: true, counts });
+    } catch (err) {
+      console.error('Setup counts query failed:', err);
+      return errorJson('Failed to read database counts. Run GET /api/setup first.', 500);
+    }
   }
 
   try {
@@ -628,12 +728,15 @@ export const onRequestGet: PagesFunction = async ({ env }) => {
     await env.DB.batch(PLAN_UPSERTS.map((sql) => env.DB.prepare(sql)));
     await env.DB.batch(SEED_STATEMENTS.map((sql) => env.DB.prepare(sql)));
 
-    const { results } = await env.DB.prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name"
-    ).all<{ name: string }>();
+    const [{ results }, counts] = await Promise.all([
+      env.DB.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name"
+      ).all<{ name: string }>(),
+      getAccurateCounts(env.DB),
+    ]);
 
     const tables = (results || []).map((row) => row.name);
-    return json({ ok: true, tables, seeded: true, plansUpdated: { Starter: 2999, Growth: 6999, Pro: 15000 } });
+    return json({ ok: true, tables, counts, seeded: true, plansUpdated: { Starter: 2999, Growth: 6999, Pro: 15000 } });
   } catch (err) {
     console.error('Database setup failed:', err);
     return json(

@@ -11,6 +11,8 @@ import {
   Clock,
   Sparkles,
   RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { navigate } from '../router';
@@ -50,22 +52,27 @@ export const DashboardPage: React.FC = () => {
     return list;
   }, [state.appointments, today, isDoctor, user?.doctorId]);
 
+  const activeTodayAppointments = useMemo(
+    () => todayAppointments.filter((a) => a.status !== 'Cancelled'),
+    [todayAppointments]
+  );
+
   const waitingQueue = useMemo(
     () =>
-      todayAppointments
+      activeTodayAppointments
         .filter((a) => a.status === 'Waiting' || a.status === 'In Consultation')
         .sort((a, b) => {
           if (a.status === 'In Consultation' && b.status !== 'In Consultation') return -1;
           if (b.status === 'In Consultation' && a.status !== 'In Consultation') return 1;
           return a.tokenNumber - b.tokenNumber;
         }),
-    [todayAppointments]
+    [activeTodayAppointments]
   );
 
   const todayPatientsCount = useMemo(() => {
-    const ids = new Set(todayAppointments.map((a) => a.patientId));
+    const ids = new Set(activeTodayAppointments.map((a) => a.patientId));
     return ids.size;
-  }, [todayAppointments]);
+  }, [activeTodayAppointments]);
 
   const todayIncome = useMemo(
     () =>
@@ -82,6 +89,30 @@ export const DashboardPage: React.FC = () => {
         .reduce((sum, b) => sum + (b.totalAmount - b.paidAmount), 0),
     [state.bills]
   );
+
+  const advanceSummary = useMemo(() => {
+    let pendingCount = 0;
+    let pendingAmount = 0;
+    let verifiedTodayCount = 0;
+    let verifiedTodayAmount = 0;
+
+    for (const apt of state.appointments) {
+      if (isDoctor && apt.doctorId !== user?.doctorId) continue;
+      if (!isDoctor && apt.advanceRequired && apt.paymentStatus === 'advance_pending_verification') {
+        pendingCount += 1;
+        pendingAmount += Number(apt.advanceAmount || 0);
+      }
+      if (apt.paymentStatus === 'advance_verified') {
+        const verifiedDate = (apt.advanceVerifiedAt || apt.date || '').slice(0, 10);
+        if (verifiedDate === today) {
+          verifiedTodayCount += 1;
+          verifiedTodayAmount += Number(apt.advanceAmount || 0);
+        }
+      }
+    }
+
+    return { pendingCount, pendingAmount, verifiedTodayCount, verifiedTodayAmount };
+  }, [state.appointments, isDoctor, user?.doctorId, today]);
 
   const weeklyBars = useMemo(() => {
     const days = Array.from({ length: 7 }, (_, i) => offsetDateISO(i - 6));
@@ -263,11 +294,11 @@ export const DashboardPage: React.FC = () => {
             <CalendarClock className="w-4 h-4 text-teal-700" />
           </div>
           <div className="mt-3 text-3xl font-bold font-mono tabular-nums text-slate-900">
-            {todayAppointments.length}
+            {activeTodayAppointments.length}
           </div>
           <div className="mt-1 text-xs text-slate-500">
             {waitingQueue.filter((w) => w.status === 'Waiting').length} waiting ·{' '}
-            {todayAppointments.filter((a) => a.status === 'Completed').length} completed
+            {activeTodayAppointments.filter((a) => a.status === 'Completed').length} completed
           </div>
         </div>
 
@@ -295,6 +326,69 @@ export const DashboardPage: React.FC = () => {
           <div className="mt-1 text-xs text-slate-500">
             {state.bills.filter((b) => b.status !== 'Paid').length} unpaid or partial bills
           </div>
+        </div>
+      </div>
+
+      {/* Advance Payment Tracking Strip */}
+      <div className={`grid grid-cols-1 ${isDoctor ? '' : 'sm:grid-cols-2'} gap-4`}>
+        {!isDoctor && (
+          <button
+            type="button"
+            onClick={() => navigate('/appointments')}
+            className="text-left bg-amber-50/70 hover:bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-center justify-between gap-4 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-10 h-10 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold uppercase tracking-wide text-amber-800">
+                  Advance Pending Verification
+                </div>
+                <div className="mt-0.5 flex flex-wrap items-baseline gap-2">
+                  <span className="text-xl font-bold font-mono tabular-nums text-slate-900">
+                    {advanceSummary.pendingCount} {advanceSummary.pendingCount === 1 ? 'booking' : 'bookings'}
+                  </span>
+                  <span className="text-sm font-mono font-semibold text-amber-900 tabular-nums">
+                    ({formatPKR(advanceSummary.pendingAmount)})
+                  </span>
+                </div>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-900 shrink-0">
+              Review
+              <ArrowRight className="w-3.5 h-3.5" />
+            </span>
+          </button>
+        )}
+
+        <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
+                {isDoctor ? 'My Advance Verified Today' : 'Advance Verified Today'}
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-baseline gap-2">
+                <span className="text-xl font-bold font-mono tabular-nums text-slate-900">
+                  {formatPKR(advanceSummary.verifiedTodayAmount)}
+                </span>
+                <span className="text-xs text-emerald-800 font-medium">
+                  {advanceSummary.verifiedTodayCount} verified today
+                </span>
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/reports')}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-900 hover:underline shrink-0 cursor-pointer"
+          >
+            Reports
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 

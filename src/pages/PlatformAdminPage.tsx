@@ -30,11 +30,15 @@ import {
   Star,
   RotateCcw,
   Save,
+  Database,
+  AlertTriangle,
 } from 'lucide-react';
 import { useStore, IssuedCredentials } from '../store';
 import { Globe, Sparkles } from 'lucide-react';
 import {
   ClientClinic,
+  DatabaseCounts,
+  DemoCleanupResult,
   PlanConfig,
   PlanTier,
   SubscriptionRequest,
@@ -87,7 +91,11 @@ export const PlatformAdminPage: React.FC = () => {
     setClinicStatus,
     deleteClientClinic,
     resetClinicSuperAdminPassword,
+    generatePlatformClinicApiKey,
+    updatePlatformClinicWebsiteApi,
     revokePlatformClinicApiKey,
+    fetchSetupCounts,
+    runDemoDataCleanup,
     updatePlans,
     showToast,
   } = useStore();
@@ -138,8 +146,6 @@ export const PlatformAdminPage: React.FC = () => {
   const [newPhone, setNewPhone] = useState('');
   const [newCity, setNewCity] = useState('Lahore');
   const [newPlan, setNewPlan] = useState<PlanTier>('Pro');
-  const [newCustomDomain, setNewCustomDomain] = useState('');
-  const [newWebsiteEnabled, setNewWebsiteEnabled] = useState(true);
   const [newExpiresAt, setNewExpiresAt] = useState(() => computeExpiryDate('monthly'));
   const [newPrimaryColor, setNewPrimaryColor] = useState('#0F766E');
   const [newLogoDataUrl, setNewLogoDataUrl] = useState('');
@@ -185,6 +191,25 @@ export const PlatformAdminPage: React.FC = () => {
 
   // Ready-to-send credentials modal (for Approve & Password Reset)
   const [issuedModal, setIssuedModal] = useState<IssuedCredentials | null>(null);
+
+  // Platform Website API modal state
+  const [apiTarget, setApiTarget] = useState<ClientClinic | null>(null);
+  const [apiSlug, setApiSlug] = useState('');
+  const [apiAllowedOrigins, setApiAllowedOrigins] = useState('');
+  const [apiCustomDomain, setApiCustomDomain] = useState('');
+  const [apiWebsiteEnabled, setApiWebsiteEnabled] = useState(false);
+  const [apiGeneratedKey, setApiGeneratedKey] = useState('');
+  const [apiWorking, setApiWorking] = useState(false);
+  const [apiError, setApiError] = useState('');
+
+  // Demo Data Cleanup modal state
+  const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [cleanupCounts, setCleanupCounts] = useState<DatabaseCounts | null>(null);
+  const [cleanupCountsLoading, setCleanupCountsLoading] = useState(false);
+  const [cleanupConfirmText, setCleanupConfirmText] = useState('');
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [cleanupError, setCleanupError] = useState('');
+  const [cleanupResult, setCleanupResult] = useState<DemoCleanupResult | null>(null);
 
   // Editable Plans & Pricing draft state
   const [planDrafts, setPlanDrafts] = useState<PlanConfig[]>(() =>
@@ -289,11 +314,8 @@ export const PlatformAdminPage: React.FC = () => {
   const getBaseUrl = () => window.location.origin + window.location.pathname;
   const getLoginLink = (slug?: string) =>
     `${getBaseUrl()}#/software/${slug || 'shifa-care'}/login`;
-  const getWebsiteLink = (slug?: string) => (slug ? `${getBaseUrl()}#/clinic/${slug}` : '');
 
   const buildShareMessage = (cred: IssuedCredentials) => {
-    const pro = isProPlan(cred.plan);
-    const websiteUrl = cred.slug ? getWebsiteLink(cred.slug) : '';
     return [
       `Assalam-o-Alaikum ${cred.ownerName},`,
       ``,
@@ -303,34 +325,20 @@ export const PlatformAdminPage: React.FC = () => {
       `Username: ${cred.username}`,
       `Email: ${cred.email}`,
       `Temporary Password: ${cred.tempPassword}`,
-      ...(pro && websiteUrl
-        ? [
-            ``,
-            `Public Clinic Website: ${websiteUrl}`,
-            `AI Booking Link: ${websiteUrl}?book=1`,
-          ]
-        : [
-            ``,
-            `Note: Upgrade to Pro anytime to unlock your public clinic website & AI Booking Assistant.`,
-          ]),
       ``,
       `For security, you will be prompted to set your own username & strong password on your first login.`,
     ].join('\n');
   };
 
   const buildClinicLinkMessage = (clinic: ClientClinic) => {
-    const pro = isProPlan(clinic.plan);
     const slug = clinic.slug || slugifyClinicName(clinic.name);
-    const websiteUrl = getWebsiteLink(slug);
     return [
       `Assalam-o-Alaikum ${clinic.ownerName},`,
       ``,
-      `Here are your MediSaaS links for *${clinic.name}* (${clinic.plan} Plan):`,
+      `Here are your MediSaaS software details for *${clinic.name}* (${clinic.plan} Plan):`,
       `Software Login Link: ${getLoginLink(slug)}`,
       `Username: ${clinic.superAdminUsername || clinic.email}`,
       `Email: ${clinic.superAdminEmail || clinic.email}`,
-      pro && websiteUrl ? `Public Website: ${websiteUrl}` : '',
-      pro && websiteUrl ? `AI Booking Link: ${websiteUrl}?book=1` : '',
       clinic.expiresAt ? `Renewal Date: ${formatShortDate(clinic.expiresAt)}` : '',
     ]
       .filter(Boolean)
@@ -430,7 +438,7 @@ export const PlatformAdminPage: React.FC = () => {
       billingCycle: 'monthly',
       primaryColor: appPrimaryColor,
       logoDataUrl: appLogoDataUrl,
-      websiteEnabled: isProPlan(appPlan),
+      websiteEnabled: false,
       guidanceVideoUrl: appGuidanceUrl.trim(),
       expiresAt: appExpiresAt,
       username: appUsername,
@@ -459,8 +467,6 @@ export const PlatformAdminPage: React.FC = () => {
     setNewPhone('');
     setNewCity('Lahore');
     setNewPlan('Pro');
-    setNewCustomDomain('');
-    setNewWebsiteEnabled(true);
     setNewExpiresAt(computeExpiryDate('monthly'));
     setNewPrimaryColor('#0F766E');
     setNewLogoDataUrl('');
@@ -494,8 +500,7 @@ export const PlatformAdminPage: React.FC = () => {
       billingCycle: 'monthly',
       primaryColor: newPrimaryColor,
       logoDataUrl: newLogoDataUrl,
-      customDomain: newCustomDomain.trim(),
-      websiteEnabled: isProPlan(newPlan) ? newWebsiteEnabled : false,
+      websiteEnabled: false,
       guidanceVideoUrl: newGuidanceUrl.trim(),
       expiresAt: newExpiresAt,
       username: newUsername,
@@ -519,7 +524,7 @@ export const PlatformAdminPage: React.FC = () => {
     setEditCity(clinic.city);
     setEditPlan(clinic.plan);
     setEditCustomDomain(clinic.customDomain || '');
-    setEditWebsiteEnabled(clinic.websiteEnabled !== false && isProPlan(clinic.plan));
+    setEditWebsiteEnabled(Boolean(clinic.websiteEnabled) && isProPlan(clinic.plan));
     setEditExpiresAt(clinic.expiresAt ? clinic.expiresAt.slice(0, 10) : computeExpiryDate('monthly'));
     setEditColor(clinic.primaryColor || '#0F766E');
     setEditLogo(clinic.logoDataUrl || '');
@@ -558,6 +563,118 @@ export const PlatformAdminPage: React.FC = () => {
       return;
     }
     setEditTarget(null);
+  };
+
+  const openWebsiteApiModal = (clinic: ClientClinic) => {
+    setApiTarget(clinic);
+    setApiSlug(clinic.slug || slugifyClinicName(clinic.name));
+    setApiAllowedOrigins(clinic.allowedOrigins || '');
+    setApiCustomDomain(clinic.customDomain || '');
+    setApiWebsiteEnabled(Boolean(clinic.websiteEnabled));
+    setApiGeneratedKey('');
+    setApiError('');
+  };
+
+  const handleSaveWebsiteApi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!apiTarget) return;
+    setApiError('');
+    setApiWorking(true);
+    const res = await updatePlatformClinicWebsiteApi(apiTarget.id, {
+      slug: apiSlug || apiTarget.name,
+      allowedOrigins: apiAllowedOrigins,
+      customDomain: apiCustomDomain,
+      websiteEnabled: isProPlan(apiTarget.plan) ? apiWebsiteEnabled : false,
+    });
+    setApiWorking(false);
+    if (!res.ok) {
+      setApiError(res.error || 'Could not save Website API settings.');
+      return;
+    }
+    setApiTarget((prev) =>
+      prev
+        ? {
+            ...prev,
+            slug: res.slug || prev.slug,
+            allowedOrigins: apiAllowedOrigins.trim(),
+            customDomain: apiCustomDomain.trim(),
+            websiteEnabled: isProPlan(prev.plan) ? apiWebsiteEnabled : false,
+          }
+        : null
+    );
+  };
+
+  const handleGenerateClinicKey = async () => {
+    if (!apiTarget) return;
+    setApiError('');
+    setApiWorking(true);
+    const res = await generatePlatformClinicApiKey(apiTarget.id);
+    setApiWorking(false);
+    if (!res.ok || !res.apiKey) {
+      setApiError(res.error || 'Could not generate API key.');
+      return;
+    }
+    setApiGeneratedKey(res.apiKey);
+    setApiTarget((prev) =>
+      prev
+        ? {
+            ...prev,
+            hasApiKey: true,
+            apiKeyPrefix: res.apiKeyPrefix || prev.apiKeyPrefix,
+            apiKeyCreatedAt: res.apiKeyCreatedAt || new Date().toISOString(),
+          }
+        : null
+    );
+  };
+
+  const handleRevokeClinicKey = async () => {
+    if (!apiTarget) return;
+    setApiError('');
+    setApiWorking(true);
+    const res = await revokePlatformClinicApiKey(apiTarget.id);
+    setApiWorking(false);
+    if (!res.ok) {
+      setApiError(res.error || 'Could not revoke API key.');
+      return;
+    }
+    setApiGeneratedKey('');
+    setApiTarget((prev) =>
+      prev ? { ...prev, hasApiKey: false, apiKeyPrefix: '', apiKeyCreatedAt: '' } : null
+    );
+  };
+
+  const openCleanupModal = async () => {
+    setCleanupOpen(true);
+    setCleanupConfirmText('');
+    setCleanupError('');
+    setCleanupResult(null);
+    setCleanupCountsLoading(true);
+    const res = await fetchSetupCounts();
+    setCleanupCountsLoading(false);
+    if (res.ok && res.counts) {
+      setCleanupCounts(res.counts);
+    } else {
+      setCleanupError(res.error || 'Could not fetch live database counts.');
+    }
+  };
+
+  const handleRunCleanup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCleanupError('');
+    if (cleanupConfirmText.trim() !== 'CLEAN SHIFA CARE') {
+      setCleanupError('Type CLEAN SHIFA CARE exactly to confirm.');
+      return;
+    }
+    setCleanupBusy(true);
+    const res = await runDemoDataCleanup(cleanupConfirmText);
+    setCleanupBusy(false);
+    if (!res.ok || !res.result) {
+      setCleanupError(res.error || 'Could not clean demo data.');
+      return;
+    }
+    setCleanupResult(res.result);
+    if (res.result.counts) setCleanupCounts(res.result.counts);
+    setCleanupConfirmText('');
   };
 
   const handleConfirmRemove = async (e: React.FormEvent) => {
@@ -671,6 +788,15 @@ export const PlatformAdminPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void openCleanupModal()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-xs font-semibold cursor-pointer min-h-[40px]"
+            >
+              <Database className="w-4 h-4" />
+              <span className="hidden sm:inline">Data Cleanup</span>
+              <span className="sm:hidden">Cleanup</span>
+            </button>
             <button
               type="button"
               onClick={openCreateTab}
@@ -1147,7 +1273,7 @@ export const PlatformAdminPage: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Software Login Link, Website Slug & API Key Status */}
+                      {/* Software Login Link, Slug & External Website API Status */}
                       <div className="space-y-1.5 text-xs px-3 py-2.5 rounded-lg border border-slate-200 bg-white">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="min-w-0 truncate">
@@ -1160,45 +1286,34 @@ export const PlatformAdminPage: React.FC = () => {
                               #/software/{clinic.slug || slugifyClinicName(clinic.name)}/login
                             </button>
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className={clinic.hasApiKey ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
-                              {clinic.hasApiKey ? `API: ${clinic.apiKeyPrefix || 'active'}...` : 'No API key'}
-                            </span>
-                            {clinic.hasApiKey && (
-                              <button
-                                type="button"
-                                onClick={() => void revokePlatformClinicApiKey(clinic.id)}
-                                className="text-rose-700 font-semibold hover:underline cursor-pointer"
-                              >
-                                Revoke
-                              </button>
-                            )}
-                          </div>
+                          <span className={clinic.hasApiKey ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
+                            {clinic.hasApiKey ? `Key: ${clinic.apiKeyPrefix || 'active'}` : 'No API key'}
+                          </span>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <span className="text-slate-500 mr-1">Website:</span>
-                            <button
-                              type="button"
-                              onClick={() => navigate(`/clinic/${clinic.slug || slugifyClinicName(clinic.name)}`)}
-                              className="font-mono font-semibold text-teal-700 hover:underline cursor-pointer"
-                            >
-                              #/clinic/{clinic.slug || slugifyClinicName(clinic.name)}
-                            </button>
-                            {clinic.customDomain && (
-                              <span className="ml-2 text-slate-500 font-mono">
-                                ({clinic.customDomain})
+                          <div className="min-w-0 truncate">
+                            <span className="text-slate-500 mr-1">Slug:</span>
+                            <span className="font-mono font-semibold text-slate-800">
+                              {clinic.slug || slugifyClinicName(clinic.name)}
+                            </span>
+                            {clinic.allowedOrigins && (
+                              <span className="ml-2 text-slate-500 font-mono truncate">
+                                ({clinic.allowedOrigins})
                               </span>
                             )}
                           </div>
                           {isProPlan(clinic.plan) ? (
-                            <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1 font-semibold whitespace-nowrap ${
+                                clinic.websiteEnabled ? 'text-emerald-700' : 'text-slate-500'
+                              }`}
+                            >
                               <Sparkles className="w-3.5 h-3.5" />
-                              {clinic.websiteEnabled === false ? 'AI Site Off' : 'AI Site Live'}
+                              {clinic.websiteEnabled ? 'Website API On' : 'Website API Off'}
                             </span>
                           ) : (
                             <span className="text-amber-700 font-semibold whitespace-nowrap">
-                              Upgrade to Pro for AI site
+                              Pro required for API
                             </span>
                           )}
                         </div>
@@ -1216,15 +1331,15 @@ export const PlatformAdminPage: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => navigate(`/clinic/${clinic.slug || slugifyClinicName(clinic.name)}`)}
+                          onClick={() => openWebsiteApiModal(clinic)}
                           className={btnSecondary}
                         >
                           <Globe className="w-3.5 h-3.5" />
-                          Website
+                          Website API
                         </button>
                         <button
                           type="button"
-                          onClick={() => void copyText(buildClinicLinkMessage(clinic), 'Software & website links')}
+                          onClick={() => void copyText(buildClinicLinkMessage(clinic), 'Software login link')}
                           className={btnSecondary}
                         >
                           <Link2 className="w-3.5 h-3.5" />
@@ -1326,15 +1441,11 @@ export const PlatformAdminPage: React.FC = () => {
                   {createdSuccess.slug && (
                     <div className="sm:col-span-2">
                       <span className="text-xs text-slate-500 block">
-                        Public Website Link {isProPlan(createdSuccess.plan) ? '(Active on Pro)' : '(Upgrade to Pro to unlock)'}
+                        Clinic Slug (External Website Connect disabled by default — manage from Clinics → Website API)
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/clinic/${createdSuccess.slug}`)}
-                        className="font-mono text-xs font-semibold text-teal-700 hover:underline break-all cursor-pointer"
-                      >
-                        {getWebsiteLink(createdSuccess.slug)}
-                      </button>
+                      <span className="font-mono text-xs font-semibold text-slate-800">
+                        {createdSuccess.slug}
+                      </span>
                     </div>
                   )}
                   <div>
@@ -1430,7 +1541,7 @@ export const PlatformAdminPage: React.FC = () => {
                       className={inputClass}
                     />
                   </FormField>
-                  <FormField label="Website slug (auto-generated)">
+                  <FormField label="Clinic slug (auto-generated)">
                     <input
                       type="text"
                       value={newSlug}
@@ -1478,40 +1589,19 @@ export const PlatformAdminPage: React.FC = () => {
                   <FormField label="Plan (Monthly Billing)" required>
                     <select
                       value={newPlan}
-                      onChange={(e) => {
-                        const p = e.target.value as PlanTier;
-                        setNewPlan(p);
-                        setNewWebsiteEnabled(isProPlan(p));
-                      }}
+                      onChange={(e) => setNewPlan(e.target.value as PlanTier)}
                       className={inputClass}
                     >
                       <option value="Starter">Starter (Software only)</option>
                       <option value="Growth">Growth (Software + Reports + Files)</option>
-                      <option value="Pro">Pro (Includes AI Clinic Website)</option>
+                      <option value="Pro">Pro (External Website Connect eligible)</option>
                     </select>
-                  </FormField>
-                  <FormField label="Custom domain (optional, Pro)">
-                    <input
-                      type="text"
-                      value={newCustomDomain}
-                      onChange={(e) => setNewCustomDomain(e.target.value)}
-                      placeholder="clinicname.pk"
-                      className={`${inputClass} font-mono`}
-                    />
                   </FormField>
                 </div>
 
-                {isProPlan(newPlan) && (
-                  <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={newWebsiteEnabled}
-                      onChange={(e) => setNewWebsiteEnabled(e.target.checked)}
-                      className="w-4 h-4 accent-teal-700"
-                    />
-                    Enable public clinic website & AI Booking Assistant immediately
-                  </label>
-                )}
+                <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-600">
+                  Creating a clinic provisions the software workspace only. To connect an external website later (Pro plan), use <strong>Softwares / Clinics → Website API</strong> to configure slug, domain, and generate an API key.
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
                   <FormField label="Brand primary color">
@@ -1915,7 +2005,7 @@ export const PlatformAdminPage: React.FC = () => {
               <select value={appPlan} onChange={(e) => setAppPlan(e.target.value as PlanTier)} className={inputClass}>
                 <option value="Starter">Starter</option>
                 <option value="Growth">Growth</option>
-                <option value="Pro">Pro (AI Clinic Website)</option>
+                <option value="Pro">Pro (External Website Connect eligible)</option>
               </select>
             </FormField>
             <FormField label="Expiry / Renewal date" required>
@@ -2034,7 +2124,7 @@ export const PlatformAdminPage: React.FC = () => {
               >
                 <option value="Starter">Starter (Software only)</option>
                 <option value="Growth">Growth (Software + Reports + Files)</option>
-                <option value="Pro">Pro (AI Clinic Website + Booking)</option>
+                <option value="Pro">Pro (External Website Connect eligible)</option>
               </select>
             </FormField>
             <FormField label="Custom domain (Pro)">
@@ -2057,11 +2147,11 @@ export const PlatformAdminPage: React.FC = () => {
                   onChange={(e) => setEditWebsiteEnabled(e.target.checked)}
                   className="w-4 h-4 accent-teal-700"
                 />
-                Public clinic website & AI Booking Assistant enabled
+                External website connect enabled (configure API key via Website API button)
               </label>
             ) : (
               <span className="text-amber-800 text-xs font-semibold">
-                Upgrade this clinic to Pro to unlock its AI clinic website & AI booking assistant.
+                Upgrade this clinic to Pro to enable External website connect (slug + API key).
               </span>
             )}
           </div>
@@ -2284,6 +2374,254 @@ export const PlatformAdminPage: React.FC = () => {
             </div>
           </form>
         )}
+      </Modal>
+
+      {/* Website API Connect & Key Modal */}
+      <Modal
+        open={Boolean(apiTarget)}
+        onClose={() => {
+          setApiTarget(null);
+          setApiGeneratedKey('');
+          setApiError('');
+        }}
+        title={apiTarget ? `Website API — ${apiTarget.name}` : 'Website API'}
+        subtitle="Manage external website connect: slug, allowed domains, enable toggle, and clinic API key."
+        size="lg"
+      >
+        {apiTarget && (
+          <div className="space-y-5">
+            {apiError && (
+              <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">
+                {apiError}
+              </div>
+            )}
+
+            {!isProPlan(apiTarget.plan) && (
+              <div className="px-3.5 py-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium">
+                This clinic is on the <strong>{apiTarget.plan}</strong> plan. Switch the clinic to <strong>Pro</strong> via Edit before enabling external website connect.
+              </div>
+            )}
+
+            {apiTarget.id === 'clinic_demo_1' && (
+              <div className="px-3.5 py-3 rounded-lg bg-teal-50 border border-teal-200 text-xs text-teal-900 space-y-1">
+                <div className="font-bold">Connected Demo Clinic Exception (Shifa Care)</div>
+                <div>
+                  Seeded demo key:{' '}
+                  <code className="font-mono bg-white px-1.5 py-0.5 rounded border border-teal-200 font-semibold">
+                    msk_demo_shifa_care_public_2026
+                  </code>{' '}
+                  (Demo only — safe to share with <span className="font-mono">shifa-care-clinic.pages.dev</span>).
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveWebsiteApi} className="space-y-4">
+              <div className="grid sm:grid-cols-2 gap-4">
+                <FormField label="Clinic Slug" required>
+                  <input
+                    type="text"
+                    value={apiSlug}
+                    onChange={(e) => setApiSlug(slugifyClinicName(e.target.value))}
+                    placeholder="clinic-slug"
+                    className={`${inputClass} font-mono`}
+                  />
+                </FormField>
+                <FormField label="Custom Domain (optional)">
+                  <input
+                    type="text"
+                    value={apiCustomDomain}
+                    onChange={(e) => setApiCustomDomain(e.target.value)}
+                    placeholder="clinic.pk"
+                    className={`${inputClass} font-mono`}
+                  />
+                </FormField>
+              </div>
+
+              <FormField label="Allowed Domain / Origins (comma-separated, e.g. myclinic.pk, shifa-care-clinic.pages.dev)">
+                <input
+                  type="text"
+                  value={apiAllowedOrigins}
+                  onChange={(e) => setApiAllowedOrigins(e.target.value)}
+                  placeholder="myclinic.pk, www.myclinic.pk"
+                  className={`${inputClass} font-mono text-xs`}
+                />
+              </FormField>
+
+              <label className="inline-flex items-center gap-2.5 text-sm font-medium text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={!isProPlan(apiTarget.plan)}
+                  checked={isProPlan(apiTarget.plan) && apiWebsiteEnabled}
+                  onChange={(e) => setApiWebsiteEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-teal-700"
+                />
+                Enable External Website Connect (requires Pro plan + valid X-Api-Key)
+              </label>
+
+              <div className="flex justify-end">
+                <button type="submit" disabled={apiWorking} className={btnSecondary}>
+                  <Save className="w-4 h-4" />
+                  {apiWorking ? 'Saving...' : 'Save Website Settings'}
+                </button>
+              </div>
+            </form>
+
+            {/* Platform-Admin API Key Management */}
+            <div className="border-t border-slate-200 pt-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Clinic Public API Key</h3>
+                  <p className="text-xs text-slate-500">
+                    Required in <span className="font-mono">X-Api-Key</span> header for external website requests. Plaintext key is shown once.
+                  </p>
+                </div>
+                <span
+                  className={`text-xs font-semibold px-2.5 py-1 rounded border ${
+                    apiTarget.hasApiKey
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                  }`}
+                >
+                  {apiTarget.hasApiKey ? `Active (${apiTarget.apiKeyPrefix || 'issued'})` : 'No API Key'}
+                </span>
+              </div>
+
+              {apiGeneratedKey && (
+                <div className="rounded-xl bg-amber-50 border-2 border-amber-300 p-3.5 space-y-2">
+                  <div className="text-xs font-bold text-amber-900 uppercase tracking-wide">
+                    Copy API Key Now — Shown Once
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <code className="flex-1 px-3 py-2 rounded-lg bg-white border border-amber-200 font-mono text-xs text-slate-900 break-all">
+                      {apiGeneratedKey}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void copyText(apiGeneratedKey, 'Clinic API key')}
+                      className={btnPrimary}
+                    >
+                      <Copy className="w-4 h-4" />
+                      Copy Key
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={apiWorking}
+                  onClick={() => void handleGenerateClinicKey()}
+                  className={btnPrimary}
+                >
+                  <KeyRound className="w-4 h-4" />
+                  {apiTarget.hasApiKey ? 'Regenerate API Key' : 'Generate API Key'}
+                </button>
+                {apiTarget.hasApiKey && (
+                  <button
+                    type="button"
+                    disabled={apiWorking}
+                    onClick={() => void handleRevokeClinicKey()}
+                    className={btnDanger}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    Revoke API Key
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Demo Data Cleanup Modal (Shifa Care Demo Clinic Only) */}
+      <Modal
+        open={cleanupOpen}
+        onClose={() => setCleanupOpen(false)}
+        title="Data Cleanup — Shifa Care Demo"
+        subtitle="Remove verification/test bookings and test orders in shifa-care while keeping seeded demo records intact."
+        size="md"
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+            <div className="space-y-1">
+              <div className="font-bold">Demo Clinic Only (clinic_demo_1 / shifa-care)</div>
+              <p>
+                Deletes non-seed patients, appointments, advance proofs, bills, vitals, prescriptions, and test/unprovisioned orders created during testing. Seeded Shifa Care demo records, Pro plan, and real client clinics are never removed.
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+              <span>Current Database Counts</span>
+              {cleanupCountsLoading && <span className="text-slate-400">Loading...</span>}
+            </div>
+            {cleanupCounts && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                {[
+                  ['Clinics', cleanupCounts.clinics],
+                  ['Users', cleanupCounts.users],
+                  ['Patients', cleanupCounts.patients],
+                  ['Appointments', cleanupCounts.appointments],
+                  ['Bills', cleanupCounts.bills],
+                  ['Orders', cleanupCounts.orders],
+                  ['Doctors', cleanupCounts.doctors],
+                  ['Services', cleanupCounts.services],
+                ].map(([label, val]) => (
+                  <div key={String(label)} className="bg-white rounded-lg border border-slate-200 px-2.5 py-2">
+                    <div className="text-slate-500 text-[11px]">{label}</div>
+                    <div className="font-mono font-bold text-slate-900 text-sm">{val}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {cleanupResult && (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs text-emerald-900 space-y-1">
+              <div className="font-bold">Cleanup Completed Successfully</div>
+              <div className="font-mono">
+                {Object.entries(cleanupResult.deleted || {})
+                  .filter(([, count]) => Number(count) > 0)
+                  .map(([k, v]) => `${k}: -${v}`)
+                  .join(' · ') || 'No extra test records found (already clean).'}
+              </div>
+            </div>
+          )}
+
+          {cleanupError && (
+            <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">
+              {cleanupError}
+            </div>
+          )}
+
+          <form onSubmit={handleRunCleanup} className="space-y-3">
+            <FormField label='Type "CLEAN SHIFA CARE" to confirm' required>
+              <input
+                type="text"
+                value={cleanupConfirmText}
+                onChange={(e) => setCleanupConfirmText(e.target.value)}
+                placeholder="CLEAN SHIFA CARE"
+                className={`${inputClass} font-mono`}
+              />
+            </FormField>
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setCleanupOpen(false)} className={btnSecondary}>
+                Close
+              </button>
+              <button
+                type="submit"
+                disabled={cleanupBusy || cleanupConfirmText.trim() !== 'CLEAN SHIFA CARE'}
+                className={btnDanger}
+              >
+                <Trash2 className="w-4 h-4" />
+                {cleanupBusy ? 'Cleaning...' : 'Clean Demo Test Data'}
+              </button>
+            </div>
+          </form>
+        </div>
       </Modal>
     </div>
   );

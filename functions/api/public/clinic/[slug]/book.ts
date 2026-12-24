@@ -1,20 +1,41 @@
 import {
   checkPublicRateLimit,
   cleanStr,
+  computeAdvanceAmount,
+  DEFAULT_ADVANCE_PERCENT,
+  DEFAULT_ADVANCE_THRESHOLD,
   isProPlan,
   isValidIsoDate,
   isValidPhone,
   makeId,
   normalizePhoneDigits,
-  parseJsonBody,
   publicJson,
   publicOptions,
+  sanitizeFilename,
+  storeBinary,
   todayISO,
   validatePublicApiAccess,
 } from '../../../_lib';
 import { PagesFunction } from '../../../_types';
 
 export const onRequestOptions: PagesFunction = async ({ request }) => publicOptions(request);
+
+const ALLOWED_METHODS = new Set(['Bank Transfer', 'JazzCash', 'EasyPaisa']);
+const ALLOWED_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'application/pdf',
+]);
+const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024; // 10 MB
+
+interface ParsedFilePayload {
+  buffer: ArrayBuffer;
+  fileName: string;
+  contentType: string;
+  size: number;
+}
 
 function generateNextMrn(existingMrns: string[]): string {
   let maxNum = 2400;
@@ -37,6 +58,46 @@ function generateNextMrn(existingMrns: string[]): string {
   return candidate;
 }
 
+function parseDataUrlFile(raw: unknown, fallbackName = 'payment-proof.png'): ParsedFilePayload | null {
+  if (typeof raw !== 'string') return null;
+  const match = raw.trim().match(/^data:(image\/(?:png|jpeg|jpg|webp)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return null;
+  const mime = match[1] === 'image/jpg' ? 'image/jpeg' : match[1];
+  const binStr = atob(match[2]);
+  if (binStr.length > MAX_SCREENSHOT_BYTES) return null;
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  return {
+    buffer: bytes.buffer,
+    fileName: sanitizeFilename(fallbackName),
+    contentType: mime,
+    size: bytes.byteLength,
+  };
+}
+
+function parseServiceIds(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((v) => cleanStr(v, 80)).filter(Boolean).slice(0, 12);
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((v) => cleanStr(v, 80)).filter(Boolean).slice(0, 12);
+      }
+    } catch {
+      return raw
+        .split(',')
+        .map((s) => cleanStr(s, 80))
+        .filter(Boolean)
+        .slice(0, 12);
+    }
+  }
+  return [];
+}
+
 export const onRequestPost: PagesFunction<{ slug: string }> = async ({ request, env, params }) => {
   try {
     const slug = cleanStr(params.slug, 80).toLowerCase();
@@ -52,21 +113,86 @@ export const onRequestPost: PagesFunction<{ slug: string }> = async ({ request, 
       );
     }
 
-    const body = await parseJsonBody(request);
-    if (!body) return publicJson({ error: 'Invalid JSON request.' }, request, 400);
+    const contentTypeHeader = (request.headers.get('Content-Type') || '').toLowerCase();
+    let patientName = '';
+    let rawPhone = '';
+    let doctorId = '';
+    let date = todayISO();
+    let rawTime = '';
+    let reason = '';
+    let consent = false;
+    let source: 'website' | 'website_ai' = 'website_ai';
+    let serviceIds: string[] = [];
+    let paymentMethod = '';
+    let transactionId = '';
+    let uploadedProof: ParsedFilePayload | null = null;
+    let proofTooLargeOrInvalid = false;
 
-    const patientName = cleanStr(body.patientName, 100);
-    const rawPhone = cleanStr(body.phone, 30);
-    const doctorId = cleanStr(body.doctorId, 80);
-    const date = isValidIsoDate(body.date) ? String(body.date).trim() : todayISO();
-    const rawTime = cleanStr(body.time, 10);
+    if (contentTypeHeader.includes('multipart/form-data')) {
+      const formData = await request.formData();
+      patientName = cleanStr(formData.get('patientName'), 100);
+      rawPhone = cleanStr(formData.get('phone'), 30);
+      doctorId = cleanStr(formData.get('doctorId'), 80);
+      const rawDate = formData.get('date');
+      date = isValidIsoDate(rawDate) ? String(rawDate).trim() : todayISO();
+      rawTime = cleanStr(formData.get('time'), 10);
+      reason = cleanStr(formData.get('reason'), 220) || 'Online clinic consultation';
+      const consentVal = String(formData.get('consent') || '').toLowerCase();
+      consent = consentVal === 'true' || consentVal === '1' || consentVal === 'on';
+      source = formData.get('source') === 'website' ? 'website' : 'website_ai';
+      serviceIds = parseServiceIds(formData.get('serviceIds'));
+      paymentMethod = cleanStr(formData.get('paymentMethod'), 40);
+      transactionId = cleanStr(formData.get('transactionId'), 80);
+
+      const fileEntry = formData.get('screenshot');
+      if (fileEntry && typeof fileEntry === 'object' && 'arrayBuffer' in fileEntry) {
+        const mime = String((fileEntry as File).type || '').toLowerCase();
+        const fSize = Number((fileEntry as File).size || 0);
+        if (!ALLOWED_MIME_TYPES.has(mime) || fSize <= 0 || fSize > MAX_SCREENSHOT_BYTES) {
+          proofTooLargeOrInvalid = true;
+        } else {
+          const buf = await (fileEntry as File).arrayBuffer();
+          uploadedProof = {
+            buffer: buf,
+            fileName: sanitizeFilename((fileEntry as File).name || 'payment-proof.png'),
+            contentType: mime === 'image/jpg' ? 'image/jpeg' : mime,
+            size: buf.byteLength,
+          };
+        }
+      } else if (typeof formData.get('screenshotDataUrl') === 'string') {
+        uploadedProof = parseDataUrlFile(formData.get('screenshotDataUrl'), cleanStr(formData.get('screenshotName'), 120) || 'payment-proof.png');
+      }
+    } else {
+      let body: Record<string, unknown> | null = null;
+      try {
+        body = (await request.json()) as Record<string, unknown>;
+      } catch {
+        body = null;
+      }
+      if (!body) return publicJson({ error: 'Invalid request payload.' }, request, 400);
+
+      patientName = cleanStr(body.patientName, 100);
+      rawPhone = cleanStr(body.phone, 30);
+      doctorId = cleanStr(body.doctorId, 80);
+      date = isValidIsoDate(body.date) ? String(body.date).trim() : todayISO();
+      rawTime = cleanStr(body.time, 10);
+      reason = cleanStr(body.reason, 220) || 'Online clinic consultation';
+      consent = Boolean(body.consent);
+      source = body.source === 'website' ? 'website' : 'website_ai';
+      serviceIds = parseServiceIds(body.serviceIds);
+      paymentMethod = cleanStr(body.paymentMethod, 40);
+      transactionId = cleanStr(body.transactionId, 80);
+      if (body.screenshotDataUrl) {
+        uploadedProof = parseDataUrlFile(
+          body.screenshotDataUrl,
+          cleanStr(body.screenshotName, 120) || 'payment-proof.png'
+        );
+        if (!uploadedProof) proofTooLargeOrInvalid = true;
+      }
+    }
+
     const timeMatch = rawTime.match(/^(\d{1,2}):(\d{2})$/);
-    const time = timeMatch
-      ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}`
-      : '';
-    const reason = cleanStr(body.reason, 220) || 'Online clinic consultation';
-    const consent = Boolean(body.consent);
-    const source = body.source === 'website' ? 'website' : 'website_ai';
+    const time = timeMatch ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}` : '';
 
     if (!consent) {
       return publicJson({ error: 'Please accept the booking privacy consent to continue.' }, request, 400);
@@ -86,6 +212,13 @@ export const onRequestPost: PagesFunction<{ slug: string }> = async ({ request, 
     }
     if (date < todayISO()) {
       return publicJson({ error: 'Please choose today or a future date.' }, request, 400);
+    }
+    if (proofTooLargeOrInvalid) {
+      return publicJson(
+        { error: 'Payment proof must be PNG, JPG, WebP, or PDF and under 10 MB.' },
+        request,
+        400
+      );
     }
 
     const clinic = await env.DB.prepare(
@@ -110,22 +243,80 @@ export const onRequestPost: PagesFunction<{ slug: string }> = async ({ request, 
     const access = await validatePublicApiAccess(request, env, clinic, `book:${slug}`);
     if (!access.ok) return access.response;
 
-    if (!isProPlan(clinic.plan) || !Number(clinic.website_enabled ?? 1)) {
+    if (!isProPlan(clinic.plan) || !Number(clinic.website_enabled ?? 0)) {
       return publicJson(
-        { error: 'Online AI booking is available on the Pro plan only.', upgradeRequired: true },
+        { error: 'Online booking is available on the Pro plan with External Website Connect enabled.', upgradeRequired: true },
         request,
         403
       );
     }
 
-    const doctor = await env.DB.prepare(
-      `SELECT id, name, fee, room, max_tokens_per_day
-       FROM doctors WHERE id = ? AND clinic_id = ? AND COALESCE(show_on_website, 1) = 1 LIMIT 1`
-    )
-      .bind(doctorId, clinic.id)
-      .first<{ id: string; name: string; fee: number; room: string; max_tokens_per_day: number }>();
+    const [doctor, settingsRow, clinicServicesRes] = await Promise.all([
+      env.DB.prepare(
+        `SELECT id, name, fee, room, max_tokens_per_day
+         FROM doctors WHERE id = ? AND clinic_id = ? AND COALESCE(show_on_website, 1) = 1 LIMIT 1`
+      )
+        .bind(doctorId, clinic.id)
+        .first<{ id: string; name: string; fee: number; room: string; max_tokens_per_day: number }>(),
+      env.DB.prepare(
+        `SELECT COALESCE(advance_threshold, 5000) AS advance_threshold,
+                COALESCE(advance_percent, 5) AS advance_percent
+         FROM settings WHERE clinic_id = ? LIMIT 1`
+      )
+        .bind(clinic.id)
+        .first<{ advance_threshold: number; advance_percent: number }>(),
+      env.DB.prepare(
+        `SELECT id, name, price_pkr AS pricePkr FROM services WHERE clinic_id = ? AND active = 1`
+      )
+        .bind(clinic.id)
+        .all<{ id: string; name: string; pricePkr: number }>(),
+    ]);
 
     if (!doctor) return publicJson({ error: 'Selected doctor not found.' }, request, 404);
+
+    // Server-authoritative bill total from doctor fee + selected clinic services
+    const activeServiceMap = new Map(
+      (clinicServicesRes.results || []).map((s) => [
+        String(s.id),
+        { id: String(s.id), name: String(s.name), pricePkr: Number(s.pricePkr || 0) },
+      ])
+    );
+    const uniqueSelectedIds = Array.from(new Set(serviceIds)).filter((id) => activeServiceMap.has(id));
+    const selectedServices = uniqueSelectedIds.map((id) => activeServiceMap.get(id)!);
+    const servicesSum = selectedServices.reduce((sum, s) => sum + s.pricePkr, 0);
+    const doctorFee = Math.max(0, Number(doctor.fee || 0));
+    const billTotal = doctorFee + servicesSum;
+
+    const threshold = Number(settingsRow?.advance_threshold ?? DEFAULT_ADVANCE_THRESHOLD);
+    const percent = Number(settingsRow?.advance_percent ?? DEFAULT_ADVANCE_PERCENT);
+    const advanceAmount = computeAdvanceAmount(billTotal, threshold, percent);
+    const advanceRequired = advanceAmount > 0;
+
+    if (advanceRequired) {
+      if (!ALLOWED_METHODS.has(paymentMethod)) {
+        return publicJson(
+          { error: 'Please choose Bank Transfer, JazzCash, or EasyPaisa for advance payment.' },
+          request,
+          400
+        );
+      }
+      if (!transactionId || transactionId.length < 4) {
+        return publicJson(
+          { error: 'Please enter a valid transaction ID for your 5% advance transfer.' },
+          request,
+          400
+        );
+      }
+      if (!uploadedProof) {
+        return publicJson(
+          {
+            error: `Bookings above Rs ${threshold.toLocaleString('en-PK')} require uploading your ${percent}% advance payment screenshot (Rs ${advanceAmount.toLocaleString('en-PK')}).`,
+          },
+          request,
+          400
+        );
+      }
+    }
 
     // Prevent double-booking the same doctor/date/time slot
     const existingSlot = await env.DB.prepare(
@@ -213,11 +404,44 @@ export const onRequestPost: PagesFunction<{ slug: string }> = async ({ request, 
     const tokenNumber = Number(maxRow?.maxToken || 0) + 1;
     const aptId = makeId('apt');
 
+    let screenshotKey = '';
+    let screenshotName = '';
+    let screenshotType = '';
+
+    if (advanceRequired && uploadedProof) {
+      const storageKey = `clinics/${clinic.id}/appointments/${aptId}/${uploadedProof.fileName}`;
+      const stored = await storeBinary(
+        env,
+        storageKey,
+        uploadedProof.buffer,
+        uploadedProof.contentType,
+        uploadedProof.fileName
+      );
+      if (!stored) {
+        return publicJson(
+          { error: 'File storage is not configured on this server. Contact the clinic desk.' },
+          request,
+          503
+        );
+      }
+      screenshotKey = stored.storedKey;
+      screenshotName = uploadedProof.fileName;
+      screenshotType = uploadedProof.contentType;
+    }
+
+    const paymentStatus = advanceRequired ? 'advance_pending_verification' : 'none';
+    const finalReason =
+      selectedServices.length > 0 && reason === 'Online clinic consultation'
+        ? selectedServices.map((s) => s.name).join(', ').slice(0, 220)
+        : reason;
+
     statements.push(
       env.DB.prepare(
         `INSERT INTO appointments (
-           id, clinic_id, patient_id, patient_name, doctor_id, doctor_name, date, time, reason, token_number, status, source, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Waiting', ?, ?)`
+           id, clinic_id, patient_id, patient_name, doctor_id, doctor_name, date, time, reason, token_number, status, source,
+           services_json, bill_total, advance_required, advance_amount, payment_status, advance_payment_method,
+           transaction_id, advance_screenshot_key, advance_screenshot_name, advance_screenshot_type, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Waiting', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         aptId,
         clinic.id,
@@ -227,9 +451,19 @@ export const onRequestPost: PagesFunction<{ slug: string }> = async ({ request, 
         doctor.name,
         date,
         time,
-        reason,
+        finalReason,
         tokenNumber,
         source,
+        JSON.stringify(selectedServices),
+        billTotal,
+        advanceRequired ? 1 : 0,
+        advanceAmount,
+        paymentStatus,
+        advanceRequired ? paymentMethod : '',
+        advanceRequired ? transactionId : '',
+        screenshotKey,
+        screenshotName,
+        screenshotType,
         today
       )
     );
@@ -249,7 +483,15 @@ export const onRequestPost: PagesFunction<{ slug: string }> = async ({ request, 
           doctorId: doctor.id,
           doctorName: doctor.name,
           room: doctor.room,
-          feePkr: Number(doctor.fee || 0),
+          feePkr: doctorFee,
+          services: selectedServices,
+          billTotal,
+          advanceRequired,
+          advanceAmount,
+          remainingDue: Math.max(0, billTotal - advanceAmount),
+          paymentStatus,
+          paymentMethod: advanceRequired ? paymentMethod : '',
+          transactionId: advanceRequired ? transactionId : '',
           date,
           time,
           status: 'Waiting',

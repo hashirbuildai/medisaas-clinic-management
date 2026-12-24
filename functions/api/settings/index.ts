@@ -25,7 +25,10 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
             open_time, close_time, working_days, default_consultation_fee, follow_up_fee,
             emergency_fee, tax_percent, receipt_footer, registration_no, logo_data_url,
             tagline, about, maps_url, cover_image_url, gallery_json, faqs_json, reviews_json,
-            website_enabled, custom_domain, guidance_video_url, guidance_video_title, guidance_video_file_key
+            website_enabled, custom_domain, guidance_video_url, guidance_video_title, guidance_video_file_key,
+            COALESCE(advance_threshold, 5000) AS advance_threshold,
+            COALESCE(advance_percent, 5) AS advance_percent,
+            COALESCE(advance_payment_details, '') AS advance_payment_details
      FROM settings WHERE clinic_id = ?`
   )
     .bind(clinicId)
@@ -91,7 +94,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
       reviews: parseJsonObjectArray<{ author: string; rating: number; text: string; isDemo?: boolean }>(
         row.reviews_json
       ),
-      websiteEnabled: Boolean(Number(clinicRow?.website_enabled ?? row.website_enabled ?? 1)),
+      websiteEnabled: Boolean(Number(clinicRow?.website_enabled ?? row.website_enabled ?? 0)),
       customDomain: String(clinicRow?.custom_domain ?? row.custom_domain ?? ''),
       expiresAt: clinicRow?.expires_at || undefined,
       hasApiKey: Boolean(clinicRow?.api_key_prefix),
@@ -110,6 +113,9 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
       guidanceVideoUrl: String(row.guidance_video_url || ''),
       guidanceVideoTitle: String(row.guidance_video_title || 'Getting Started with MediSaaS'),
       guidanceVideoHasFile: Boolean(row.guidance_video_file_key),
+      advanceThreshold: Math.max(0, Number(row.advance_threshold ?? 5000)),
+      advancePercent: Math.max(1, Math.min(50, Number(row.advance_percent ?? 5))),
+      advancePaymentDetails: String(row.advance_payment_details || ''),
     },
   });
 };
@@ -122,10 +128,19 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
   if (!body) return errorJson('Invalid JSON payload.', 400);
 
   const { clinicId } = auth.session;
-  const currentClinic = await env.DB.prepare('SELECT plan, slug FROM clinics WHERE id = ? LIMIT 1')
+  const currentClinic = await env.DB.prepare(
+    'SELECT plan, slug, COALESCE(website_enabled, 0) AS website_enabled, COALESCE(allowed_origins, \'\') AS allowed_origins, COALESCE(custom_domain, \'\') AS custom_domain FROM clinics WHERE id = ? LIMIT 1'
+  )
     .bind(clinicId)
-    .first<{ plan: string; slug: string | null }>();
+    .first<{
+      plan: string;
+      slug: string | null;
+      website_enabled: number;
+      allowed_origins: string;
+      custom_domain: string;
+    }>();
 
+  const isPlatformAdminUser = auth.session.role === 'platform_admin';
   const clinicName = cleanStr(body.clinicName, 120);
   const logoInitials = (cleanStr(body.logoInitials, 3) || 'MS').toUpperCase();
   const ownerName = cleanStr(body.ownerName, 100);
@@ -136,7 +151,7 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
   const city = cleanStr(body.city, 60);
   // Prevent non-platform admins from self-upgrading plan tier
   const plan =
-    auth.session.role === 'platform_admin' && ['Starter', 'Growth', 'Pro'].includes(String(body.plan))
+    isPlatformAdminUser && ['Starter', 'Growth', 'Pro'].includes(String(body.plan))
       ? String(body.plan)
       : currentClinic?.plan || 'Growth';
   const primaryColor = isValidHexColor(body.primaryColor) ? String(body.primaryColor).trim() : '#0F766E';
@@ -153,17 +168,37 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
   const about = cleanStr(body.about, 1200);
   const mapsUrl = cleanStr(body.mapsUrl, 500);
   const coverImageUrl = typeof body.coverImageUrl === 'string' ? body.coverImageUrl.trim() : '';
-  const customDomain = cleanStr(body.customDomain, 120)
-    .toLowerCase()
-    .replace(/^https?:\/\//, '')
-    .replace(/\/.*$/, '');
-  const websiteEnabled = body.websiteEnabled === undefined ? 1 : body.websiteEnabled ? 1 : 0;
+  const customDomain = isPlatformAdminUser
+    ? cleanStr(body.customDomain, 120)
+        .toLowerCase()
+        .replace(/^https?:\/\//, '')
+        .replace(/\/.*$/, '')
+    : currentClinic?.custom_domain || '';
+  const websiteEnabled = isPlatformAdminUser
+    ? body.websiteEnabled === undefined
+      ? Number(currentClinic?.website_enabled ?? 0)
+      : body.websiteEnabled
+        ? 1
+        : 0
+    : Number(currentClinic?.website_enabled ?? 0);
   const allowedOrigins =
-    body.allowedOrigins !== undefined ? cleanStr(String(body.allowedOrigins), 600) : undefined;
+    isPlatformAdminUser && body.allowedOrigins !== undefined
+      ? cleanStr(String(body.allowedOrigins), 600)
+      : undefined;
   const doctorCanEditFee =
     body.doctorCanEditFee !== undefined ? (body.doctorCanEditFee ? 1 : 0) : undefined;
   const guidanceVideoUrl = cleanStr(body.guidanceVideoUrl, 500);
   const guidanceVideoTitle = cleanStr(body.guidanceVideoTitle, 160) || 'Getting Started with MediSaaS';
+  const advanceThreshold =
+    body.advanceThreshold !== undefined
+      ? Math.max(0, Math.round(Number(body.advanceThreshold) || 0))
+      : undefined;
+  const advancePercent =
+    body.advancePercent !== undefined
+      ? Math.max(1, Math.min(50, Number(body.advancePercent) || 5))
+      : undefined;
+  const advancePaymentDetails =
+    body.advancePaymentDetails !== undefined ? cleanStr(String(body.advancePaymentDetails), 800) : undefined;
   const rawLogo = typeof body.logoDataUrl === 'string' ? body.logoDataUrl.trim() : '';
 
   if (!isValidLogoDataUrl(rawLogo)) {
@@ -177,7 +212,9 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
   }
   if (!clinicName) return errorJson('Clinic name is required.', 400);
 
-  const desiredSlug = cleanStr(body.slug, 60) || currentClinic?.slug || clinicName;
+  const desiredSlug = isPlatformAdminUser
+    ? cleanStr(body.slug, 60) || currentClinic?.slug || clinicName
+    : currentClinic?.slug || clinicName;
   const slug = await ensureUniqueClinicSlug(env, desiredSlug, clinicId);
 
   const gallery = Array.isArray(body.gallery)
@@ -224,7 +261,11 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
            faqs_json = COALESCE(?, faqs_json), reviews_json = COALESCE(?, reviews_json),
            website_enabled = ?, custom_domain = ?,
            doctor_can_edit_fee = COALESCE(?, doctor_can_edit_fee),
-           guidance_video_url = ?, guidance_video_title = ?, updated_at = datetime('now')
+           guidance_video_url = ?, guidance_video_title = ?,
+           advance_threshold = COALESCE(?, advance_threshold),
+           advance_percent = COALESCE(?, advance_percent),
+           advance_payment_details = COALESCE(?, advance_payment_details),
+           updated_at = datetime('now')
        WHERE clinic_id = ?`
     ).bind(
       clinicName,
@@ -260,6 +301,9 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
       doctorCanEditFee !== undefined ? doctorCanEditFee : null,
       guidanceVideoUrl,
       guidanceVideoTitle,
+      advanceThreshold !== undefined ? advanceThreshold : null,
+      advancePercent !== undefined ? advancePercent : null,
+      advancePaymentDetails !== undefined ? advancePaymentDetails : null,
       clinicId
     ),
     env.DB.prepare(

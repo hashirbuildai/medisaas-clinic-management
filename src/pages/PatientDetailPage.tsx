@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../store';
 import { navigate } from '../router';
-import { formatShortDate, todayISO } from '../utils';
+import { formatPKR, formatShortDate, todayISO } from '../utils';
 import {
   AppointmentStatusBadge,
   EmptyState,
@@ -351,6 +351,25 @@ export const PatientDetailPage: React.FC<{ patientId: string }> = ({ patientId }
                       <div className="text-xs text-slate-500 mt-0.5">
                         {formatShortDate(v.date)} · {v.time} · Token #{v.tokenNumber} · {v.doctorName}
                       </div>
+                      {v.advanceRequired && (
+                        <div className="mt-1">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border ${
+                              v.paymentStatus === 'advance_verified'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : v.paymentStatus === 'advance_rejected'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            {v.paymentStatus === 'advance_verified'
+                              ? `Advance Verified (${formatPKR(Number(v.advanceAmount || 0))})`
+                              : v.paymentStatus === 'advance_rejected'
+                                ? `Advance Rejected (${formatPKR(Number(v.advanceAmount || 0))})`
+                                : `Advance Pending (${formatPKR(Number(v.advanceAmount || 0))})`}
+                          </span>
+                        </div>
+                      )}
                     </div>
                     <AppointmentStatusBadge status={v.status} />
                   </div>

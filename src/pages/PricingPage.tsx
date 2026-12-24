@@ -16,10 +16,10 @@ const COMPARISON = [
   { label: 'Staff roles & extra clinic admins', starter: false, growth: true, pro: true },
   { label: 'Custom clinic branding & logo', starter: true, growth: true, pro: true },
   { label: 'Guidance video per clinic', starter: false, growth: true, pro: true },
-  { label: 'Public AI Clinic Website', starter: false, growth: false, pro: true },
-  { label: 'AI Booking Assistant (auto tokens)', starter: false, growth: false, pro: true },
-  { label: 'Live Token Status page', starter: false, growth: false, pro: true },
-  { label: 'Custom Domain ready', starter: false, growth: false, pro: true },
+  { label: 'External website connect (slug + API key)', starter: false, growth: false, pro: true },
+  { label: 'Remote booking & AI assistant API', starter: false, growth: false, pro: true },
+  { label: 'Live Token Status API', starter: false, growth: false, pro: true },
+  { label: 'Custom domain allowlist', starter: false, growth: false, pro: true },
   { label: 'Multi-branch ready', starter: false, growth: false, pro: true },
   { label: 'Priority onboarding & support', starter: false, growth: false, pro: true },
 ];
@@ -52,7 +52,7 @@ export const PricingPage: React.FC = () => {
               Choose the right plan for your clinic
             </h1>
             <p className="text-slate-600 text-base">
-              Simple monthly PKR billing. Pay manually via Bank Transfer, JazzCash, or EasyPaisa—no card needed. Pro includes your public AI Clinic Website & Booking Assistant.
+              Simple monthly PKR billing. Pay manually via Bank Transfer, JazzCash, or EasyPaisa—no card needed. Pro supports External website connect (slug + API key issued by Platform Admin).
             </p>
             <div className="pt-1">
               <button
@@ -61,7 +61,7 @@ export const PricingPage: React.FC = () => {
                 className="inline-flex items-center gap-2 text-sm font-semibold text-teal-700 hover:text-teal-800 cursor-pointer"
               >
                 <Globe className="w-4 h-4" />
-                Preview live Pro clinic website (#/clinic/shifa-care)
+                Preview connected demo clinic site (#/clinic/shifa-care)
               </button>
             </div>
           </div>
@@ -91,7 +91,7 @@ export const PricingPage: React.FC = () => {
                     {!plan.popular && isPro && (
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-900 text-teal-300 text-[11px] font-bold uppercase whitespace-nowrap">
                         <Sparkles className="w-3 h-3" />
-                        AI Website
+                        Website API
                       </span>
                     )}
                   </div>

@@ -24,7 +24,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
     `SELECT c.id, c.name, c.slug, c.owner_name AS ownerName, c.email, c.phone, c.city, c.plan,
             c.billing_cycle AS billingCycle, c.status, c.primary_color AS primaryColor,
             c.logo_data_url AS logoDataUrl, c.custom_domain AS customDomain,
-            COALESCE(c.website_enabled, 1) AS websiteEnabled, c.expires_at AS expiresAt,
+            COALESCE(c.website_enabled, 0) AS websiteEnabled, c.expires_at AS expiresAt,
             c.api_key_prefix AS apiKeyPrefix, c.api_key_created_at AS apiKeyCreatedAt,
             c.allowed_origins AS allowedOrigins,
             c.removed_at AS removedAt, c.created_at AS createdAt,
@@ -42,7 +42,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
     ...row,
     slug: String(row.slug || ''),
     customDomain: String(row.customDomain || ''),
-    websiteEnabled: Boolean(Number(row.websiteEnabled ?? 1)),
+    websiteEnabled: Boolean(Number(row.websiteEnabled ?? 0)),
     hasApiKey: Boolean(row.apiKeyPrefix),
     apiKeyPrefix: String(row.apiKeyPrefix || ''),
     apiKeyCreatedAt: String(row.apiKeyCreatedAt || ''),
@@ -122,7 +122,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO clinics (id, name, slug, owner_name, email, phone, address, city, plan, billing_cycle, status, primary_color, logo_data_url, custom_domain, website_enabled, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, 'active', ?, ?, ?, 1, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, 'active', ?, ?, ?, 0, ?)`
     ).bind(
       clinicId,
       clinicName,
@@ -141,7 +141,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
     env.DB.prepare(
       `INSERT INTO settings (
          clinic_id, clinic_name, slug, logo_initials, owner_name, email, phone, whatsapp_number, address, city, plan, primary_color, logo_data_url, custom_domain, website_enabled, guidance_video_url, guidance_video_title
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 1, ?, ?)`
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 0, ?, ?)`
     ).bind(
       clinicId,
       clinicName,
@@ -186,7 +186,10 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         primaryColor,
         logoDataUrl: rawLogo,
         customDomain,
-        websiteEnabled: true,
+        websiteEnabled: false,
+        hasApiKey: false,
+        apiKeyPrefix: '',
+        allowedOrigins: '',
         guidanceVideoUrl,
         expiresAt,
         superAdminUsername: username,
@@ -201,8 +204,6 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         tempPassword,
         slug,
         softwareLoginPath: `#/software/${slug}/login`,
-        websitePath: `#/clinic/${slug}`,
-        aiBookingPath: `#/clinic/${slug}?book=1`,
       },
     },
     201

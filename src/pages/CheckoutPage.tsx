@@ -430,9 +430,9 @@ export const CheckoutPage: React.FC<{
                   <span className="font-medium text-slate-800">Monthly (no lock-in)</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Public AI Website</span>
+                  <span className="text-slate-500">External Website Connect</span>
                   <span className={`font-semibold ${plan === 'Pro' ? 'text-emerald-700' : 'text-slate-500'}`}>
-                    {plan === 'Pro' ? 'Included' : 'Pro plan only'}
+                    {plan === 'Pro' ? 'Eligible (Platform Admin key)' : 'Pro plan only'}
                   </span>
                 </div>
                 <div className="flex justify-between">

@@ -19,6 +19,7 @@ import {
   RefreshCw,
   CheckCircle2,
   Code2,
+  Wallet,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { navigate } from '../router';
@@ -29,7 +30,17 @@ import {
   ClinicService,
   PlanTier,
 } from '../types';
-import { generateId, isProPlan, slugifyClinicName, todayISO } from '../utils';
+import {
+  DEFAULT_ADVANCE_PAYMENT_DETAILS,
+  DEFAULT_ADVANCE_PERCENT,
+  DEFAULT_ADVANCE_THRESHOLD,
+  computeAdvanceAmount,
+  formatPKR,
+  generateId,
+  isProPlan,
+  slugifyClinicName,
+  todayISO,
+} from '../utils';
 import { fileToDataUrl } from '../fileDb';
 import {
   FormField,
@@ -51,8 +62,6 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
     updateSettings,
     uploadPublicMedia,
     uploadGuidanceVideo,
-    generateClinicApiKey,
-    revokeClinicApiKey,
     updateApiSettings,
     resetDemoData,
     showToast,
@@ -61,7 +70,6 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
   const isPro = isProPlan(s.plan);
 
   const [clinicName, setClinicName] = useState(s.clinicName);
-  const [slug, setSlug] = useState(s.slug || slugifyClinicName(s.clinicName));
   const [logoInitials, setLogoInitials] = useState(s.logoInitials || 'SC');
   const [logoDataUrl, setLogoDataUrl] = useState(s.logoDataUrl || '');
   const [primaryColor, setPrimaryColor] = useState(s.primaryColor || '#0F766E');
@@ -76,8 +84,6 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
   const [tagline, setTagline] = useState(s.tagline || '');
   const [about, setAbout] = useState(s.about || '');
   const [mapsUrl, setMapsUrl] = useState(s.mapsUrl || '');
-  const [customDomain, setCustomDomain] = useState(s.customDomain || '');
-  const [websiteEnabled, setWebsiteEnabled] = useState(s.websiteEnabled !== false);
   const [coverImageUrl, setCoverImageUrl] = useState(s.coverImageUrl || '');
   const [gallery, setGallery] = useState<ClinicGalleryItem[]>(s.gallery || []);
   const [services, setServices] = useState<ClinicService[]>(s.services || []);
@@ -91,6 +97,15 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
   const [emergencyFee, setEmergencyFee] = useState(String(s.emergencyFee));
   const [taxPercent, setTaxPercent] = useState(String(s.taxPercent || 0));
   const [receiptFooter, setReceiptFooter] = useState(s.receiptFooter);
+  const [advanceThreshold, setAdvanceThreshold] = useState(
+    String(s.advanceThreshold ?? DEFAULT_ADVANCE_THRESHOLD)
+  );
+  const [advancePercent, setAdvancePercent] = useState(
+    String(s.advancePercent ?? DEFAULT_ADVANCE_PERCENT)
+  );
+  const [advancePaymentDetails, setAdvancePaymentDetails] = useState(
+    s.advancePaymentDetails ?? DEFAULT_ADVANCE_PAYMENT_DETAILS
+  );
   const [guidanceVideoTitle, setGuidanceVideoTitle] = useState(
     s.guidanceVideoTitle || 'Getting Started with MediSaaS'
   );
@@ -99,10 +114,8 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
   const [uploadingCover, setUploadingCover] = useState(false);
   const [uploadingGallery, setUploadingGallery] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
-  const [allowedOrigins, setAllowedOrigins] = useState(s.allowedOrigins || '');
   const [doctorCanEditFee, setDoctorCanEditFee] = useState(s.doctorCanEditFee !== false);
-  const [newlyGeneratedKey, setNewlyGeneratedKey] = useState('');
-  const [keyWorking, setKeyWorking] = useState(false);
+  const [policySaving, setPolicySaving] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
   const [connResult, setConnResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
@@ -110,9 +123,10 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
 
+  const clinicSlug = s.slug || slugifyClinicName(clinicName || s.clinicName);
+
   useEffect(() => {
     setClinicName(s.clinicName);
-    setSlug(s.slug || slugifyClinicName(s.clinicName));
     setLogoInitials(s.logoInitials || 'SC');
     setLogoDataUrl(s.logoDataUrl || '');
     setPrimaryColor(s.primaryColor || '#0F766E');
@@ -127,8 +141,6 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
     setTagline(s.tagline || '');
     setAbout(s.about || '');
     setMapsUrl(s.mapsUrl || '');
-    setCustomDomain(s.customDomain || '');
-    setWebsiteEnabled(s.websiteEnabled !== false);
     setCoverImageUrl(s.coverImageUrl || '');
     setGallery(s.gallery || []);
     setServices(s.services || []);
@@ -142,9 +154,11 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
     setEmergencyFee(String(s.emergencyFee));
     setTaxPercent(String(s.taxPercent || 0));
     setReceiptFooter(s.receiptFooter);
+    setAdvanceThreshold(String(s.advanceThreshold ?? DEFAULT_ADVANCE_THRESHOLD));
+    setAdvancePercent(String(s.advancePercent ?? DEFAULT_ADVANCE_PERCENT));
+    setAdvancePaymentDetails(s.advancePaymentDetails ?? DEFAULT_ADVANCE_PAYMENT_DETAILS);
     setGuidanceVideoTitle(s.guidanceVideoTitle || 'Getting Started with MediSaaS');
     setGuidanceVideoUrl(s.guidanceVideoUrl || '');
-    setAllowedOrigins(s.allowedOrigins || '');
     setDoctorCanEditFee(s.doctorCanEditFee !== false);
   }, [s]);
 
@@ -213,10 +227,8 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanedInitials = (logoInitials.trim() || 'MS').slice(0, 3).toUpperCase();
-    const cleanSlug = slugifyClinicName(slug || clinicName || s.clinicName);
     updateSettings({
       clinicName: clinicName.trim() || s.clinicName,
-      slug: cleanSlug,
       logoInitials: cleanedInitials,
       logoDataUrl,
       primaryColor,
@@ -231,8 +243,6 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
       tagline: tagline.trim(),
       about: about.trim(),
       mapsUrl: mapsUrl.trim(),
-      customDomain: customDomain.trim(),
-      websiteEnabled,
       coverImageUrl,
       gallery,
       services: services.filter((item) => item.name.trim()),
@@ -248,73 +258,49 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
       emergencyFee: Math.max(0, Number(emergencyFee) || 3500),
       taxPercent: Math.max(0, Math.min(50, Number(taxPercent) || 0)),
       receiptFooter: receiptFooter.trim(),
+      advanceThreshold: Math.max(0, Number(advanceThreshold) || DEFAULT_ADVANCE_THRESHOLD),
+      advancePercent: Math.max(0, Math.min(100, Number(advancePercent) || DEFAULT_ADVANCE_PERCENT)),
+      advancePaymentDetails: advancePaymentDetails.trim() || DEFAULT_ADVANCE_PAYMENT_DETAILS,
       guidanceVideoTitle: guidanceVideoTitle.trim() || 'Getting Started with MediSaaS',
       guidanceVideoUrl: guidanceVideoUrl.trim(),
-      allowedOrigins: allowedOrigins.trim(),
       doctorCanEditFee,
     });
   };
 
-  const handleGenerateKey = async () => {
-    setKeyWorking(true);
-    const res = await generateClinicApiKey();
-    setKeyWorking(false);
-    if (!res.ok || !res.apiKey) {
-      showToast(res.error || 'Could not generate API key.', 'error');
-      return;
-    }
-    setNewlyGeneratedKey(res.apiKey);
-    showToast('New API key generated — copy it now, it will only be shown once.');
-  };
-
-  const handleRevokeKey = async () => {
-    setKeyWorking(true);
-    const res = await revokeClinicApiKey();
-    setKeyWorking(false);
-    if (!res.ok) {
-      showToast(res.error || 'Could not revoke API key.', 'error');
-      return;
-    }
-    setNewlyGeneratedKey('');
-    showToast('API key revoked');
-  };
-
-  const handleSaveApiConfig = async () => {
-    setKeyWorking(true);
+  const handleSaveDoctorPolicy = async () => {
+    setPolicySaving(true);
     const res = await updateApiSettings({
-      allowedOrigins: allowedOrigins.trim(),
       doctorCanEditFee,
     });
-    setKeyWorking(false);
+    setPolicySaving(false);
     if (!res.ok) {
-      showToast(res.error || 'Could not save API settings.', 'error');
+      showToast(res.error || 'Could not save clinic policy.', 'error');
       return;
     }
-    showToast('API & doctor permissions saved');
+    showToast('Doctor fee policy saved');
   };
 
   const handleTestConnection = async () => {
-    const activeSlug = slugifyClinicName(slug || clinicName || s.clinicName);
     setTestingConn(true);
     setConnResult(null);
     try {
       if (dataMode !== 'api') {
         setConnResult({
-          ok: true,
-          msg: `Offline preview ready for #/clinic/${activeSlug}. Deploy to Cloudflare to test live API.`,
+          ok: s.websiteEnabled === true,
+          msg: s.websiteEnabled
+            ? `Demo preview connected for slug "${clinicSlug}". External sites use X-Api-Key generated by Platform Admin.`
+            : 'External website connect is currently disabled. Ask MediSaaS Platform Admin to enable it and generate your API key.',
         });
       } else {
-        const headers: Record<string, string> = {};
-        if (newlyGeneratedKey) headers['X-Api-Key'] = newlyGeneratedKey;
-        const res = await fetch(`/api/public/clinic/${encodeURIComponent(activeSlug)}`, { headers });
+        const res = await fetch(`/api/public/clinic/${encodeURIComponent(clinicSlug)}`);
         const data = (await res.json().catch(() => ({}))) as { error?: string; clinic?: { name?: string }; doctors?: unknown[] };
         if (res.ok) {
           setConnResult({
             ok: true,
-            msg: `Connected! Found "${data.clinic?.name || activeSlug}" with ${Array.isArray(data.doctors) ? data.doctors.length : 0} public doctor(s).`,
+            msg: `Endpoint reachable for "${data.clinic?.name || clinicSlug}" (${Array.isArray(data.doctors) ? data.doctors.length : 0} doctor(s) listed).`,
           });
         } else {
-          setConnResult({ ok: false, msg: data.error || `HTTP ${res.status} error.` });
+          setConnResult({ ok: false, msg: data.error || `HTTP ${res.status} — Ask Platform Admin to configure Website API.` });
         }
       }
     } catch {
@@ -552,7 +538,7 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
           </div>
         </section>
 
-        {/* Public Clinic Website & AI Booking */}
+        {/* External Website Profile & Services Content */}
         <section className="bg-white rounded-xl border border-slate-200 p-5 sm:p-6 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
             <div className="flex items-center gap-3">
@@ -561,24 +547,26 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
               </div>
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  Public Clinic Website & AI Booking
+                  Clinic Website Profile &amp; Services
                 </h2>
                 <p className="text-xs text-slate-500">
                   {isPro
-                    ? 'Active on your Pro plan. Changes publish immediately to your patient website.'
-                    : 'Pro plan exclusive feature — upgrade to launch your public AI clinic website.'}
+                    ? s.websiteEnabled
+                      ? 'Connected via Platform Admin Website API. Updates here sync to your external website.'
+                      : 'Pro plan active. Ask MediSaaS Platform Admin to enable External website connect & issue your API key.'
+                    : 'Pro plan exclusive feature — upgrade for External website connect (slug + API key).'}
                 </p>
               </div>
             </div>
-            {isPro && (
+            {isPro && s.websiteEnabled && (
               <div className="flex flex-wrap gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => navigate(`/clinic/${slugifyClinicName(slug || clinicName)}`)}
+                  onClick={() => navigate(`/clinic/${clinicSlug}`)}
                   className={btnSecondary}
                 >
                   <ExternalLink className="w-4 h-4" />
-                  Open Live Website
+                  Preview Connected Site
                 </button>
               </div>
             )}
@@ -591,14 +579,14 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
                   <Sparkles className="w-3.5 h-3.5" />
                   Pro Plan Feature
                 </div>
-                <h3 className="text-lg font-bold">Upgrade to Pro for your AI clinic website</h3>
+                <h3 className="text-lg font-bold">Upgrade to Pro for External Website Connect</h3>
                 <p className="text-sm text-slate-300 max-w-xl">
-                  Give patients a mobile-ready clinic website, 24/7 AI Booking Assistant that issues real tokens into your queue, live token status tracker, and custom domain support for Rs 15,000/month.
+                  Connect an external clinic website using a clinic slug + API key issued by MediSaaS Platform Admin to sync doctor schedules, services, remote online bookings, advance payment proofs, and live token status for Rs 15,000/month.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => navigate('/checkout?plan=Pro')}
+                onClick={() => navigate('/your-plan')}
                 className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-sm whitespace-nowrap shrink-0 cursor-pointer min-h-[46px]"
               >
                 Upgrade to Pro
@@ -607,43 +595,23 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
             </div>
           ) : (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-teal-50/70 border border-teal-200/80 px-4 py-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 border border-slate-200 px-4 py-3 text-sm">
                 <div className="min-w-0">
-                  <span className="text-teal-900 font-semibold">Live URL: </span>
-                  <span className="font-mono text-teal-800 break-all">
-                    #/clinic/{slugifyClinicName(slug || clinicName)}
-                  </span>
+                  <span className="text-slate-600 font-semibold">Assigned Clinic Slug: </span>
+                  <span className="font-mono font-bold text-slate-900 break-all">{clinicSlug}</span>
                 </div>
-                <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-teal-900 shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={websiteEnabled}
-                    onChange={(e) => setWebsiteEnabled(e.target.checked)}
-                    className="w-4 h-4 accent-teal-700"
-                  />
-                  Website Live
-                </label>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border ${
+                    s.websiteEnabled
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  {s.websiteEnabled ? 'External Connect Enabled' : 'Disabled (Platform Admin controlled)'}
+                </span>
               </div>
 
               <div className="grid sm:grid-cols-2 gap-4">
-                <FormField label="Website URL slug">
-                  <input
-                    type="text"
-                    value={slug}
-                    onChange={(e) => setSlug(slugifyClinicName(e.target.value))}
-                    placeholder="shifa-care"
-                    className={`${inputClass} font-mono`}
-                  />
-                </FormField>
-                <FormField label="Custom domain (optional)">
-                  <input
-                    type="text"
-                    value={customDomain}
-                    onChange={(e) => setCustomDomain(e.target.value)}
-                    placeholder="shifacare.pk"
-                    className={`${inputClass} font-mono`}
-                  />
-                </FormField>
                 <FormField label="WhatsApp number (with country code)">
                   <input
                     type="tel"
@@ -1176,6 +1144,69 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
           </FormField>
         </section>
 
+        {/* Booking Advance Payment Rules */}
+        <section className="bg-white rounded-xl border border-slate-200 p-5 sm:p-6 space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+              <Wallet className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">Booking Advance Payment Rules</h2>
+              <p className="text-xs text-slate-500">
+                When an online booking bill exceeds the threshold, patients pay a refundable advance percentage (minimum Rs 100) and upload their payment screenshot before confirmation.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField label="Advance required if bill exceeds (PKR)">
+              <input
+                type="number"
+                min={0}
+                step={100}
+                value={advanceThreshold}
+                onChange={(e) => setAdvanceThreshold(e.target.value)}
+                className={`${inputClass} font-mono`}
+              />
+            </FormField>
+            <FormField label="Advance percentage (%) — min Rs 100">
+              <input
+                type="number"
+                min={1}
+                max={100}
+                step={1}
+                value={advancePercent}
+                onChange={(e) => setAdvancePercent(e.target.value)}
+                className={`${inputClass} font-mono`}
+              />
+            </FormField>
+          </div>
+
+          <FormField label="Clinic Bank Transfer / JazzCash / EasyPaisa account details">
+            <textarea
+              rows={3}
+              value={advancePaymentDetails}
+              onChange={(e) => setAdvancePaymentDetails(e.target.value)}
+              placeholder="Bank Transfer: ... | JazzCash: ... | EasyPaisa: ..."
+              className={inputClass}
+            />
+          </FormField>
+
+          <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-600 tabular-nums">
+            Live example: For an {formatPKR((Number(advanceThreshold) || 5000) + 3500)} bill, patient pays{' '}
+            <strong className="text-slate-900">
+              {formatPKR(
+                computeAdvanceAmount(
+                  (Number(advanceThreshold) || 5000) + 3500,
+                  Math.max(0, Number(advanceThreshold) || 5000),
+                  Math.max(0, Math.min(100, Number(advancePercent) || 5))
+                )
+              )}
+            </strong>{' '}
+            advance online and pays the remaining balance at the clinic desk.
+          </div>
+        </section>
+
         <div className="flex justify-end">
           <button type="submit" className={`${btnPrimary} w-full sm:w-auto`}>
             <Save className="w-4 h-4" />
@@ -1184,7 +1215,7 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
         </div>
       </form>
 
-      {/* External Website & API Connect */}
+      {/* External Website & API Connect (Platform Admin Managed) */}
       <section className="bg-white rounded-xl border border-slate-200 p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
           <div className="flex items-start gap-3">
@@ -1192,74 +1223,39 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
               <KeyRound className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">External Custom Website &amp; API Connect</h2>
+              <h2 className="text-base font-bold text-slate-900">Website &amp; API</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Connect your own domain or the standalone <span className="font-mono">clinic-website/</span> template using a clinic API key.
+                Connect an external clinic website (<span className="font-mono">clinic-website/</span>) using your slug and a platform-issued API key.
               </p>
             </div>
           </div>
           <span
             className={`text-xs font-semibold px-2.5 py-1 rounded-md border shrink-0 w-fit ${
-              s.hasApiKey
+              s.websiteEnabled && s.hasApiKey
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                 : 'bg-slate-100 text-slate-600 border-slate-200'
             }`}
           >
-            {s.hasApiKey ? `Key Active (${s.apiKeyPrefix || 'ms_...'}...)` : 'No API Key Yet'}
+            {s.websiteEnabled && s.hasApiKey
+              ? `Connected (${s.apiKeyPrefix || 'active'})`
+              : s.hasApiKey
+                ? `Key Issued · External Connect Off`
+                : 'No API Key Yet'}
           </span>
         </div>
 
-        {/* One-time generated API key display */}
-        {newlyGeneratedKey && (
-          <div className="rounded-xl bg-amber-50 border-2 border-amber-300 p-4 space-y-2">
-            <div className="text-xs font-bold text-amber-900 uppercase tracking-wide">
-              Copy your API key now — shown only once
-            </div>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <code className="flex-1 px-3 py-2 rounded-lg bg-white border border-amber-200 font-mono text-xs text-slate-900 break-all">
-                {newlyGeneratedKey}
-              </code>
-              <button
-                type="button"
-                onClick={() => copyText(newlyGeneratedKey, 'API key copied')}
-                className={btnPrimary}
-              >
-                <Copy className="w-4 h-4" />
-                Copy Key
-              </button>
-            </div>
+        <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <strong>API keys are managed centrally:</strong> Ask MediSaaS platform admin to generate your API key, configure your allowed domain, and enable external website connect.
           </div>
-        )}
-
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={keyWorking}
-            onClick={() => void handleGenerateKey()}
-            className={btnPrimary}
-          >
-            <KeyRound className="w-4 h-4" />
-            {s.hasApiKey ? 'Regenerate API Key' : 'Generate API Key'}
-          </button>
-          {s.hasApiKey && (
-            <button
-              type="button"
-              disabled={keyWorking}
-              onClick={() => void handleRevokeKey()}
-              className={btnDanger}
-            >
-              <Trash2 className="w-4 h-4" />
-              Revoke Key
-            </button>
-          )}
           <button
             type="button"
             disabled={testingConn}
             onClick={() => void handleTestConnection()}
-            className={btnSecondary}
+            className={`${btnSecondary} shrink-0`}
           >
             <RefreshCw className={`w-4 h-4 ${testingConn ? 'animate-spin' : ''}`} />
-            Test Connection
+            Check Status
           </button>
         </div>
 
@@ -1276,40 +1272,54 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
           </div>
         )}
 
-        <div className="grid sm:grid-cols-2 gap-4">
-          <FormField label="Allowed Origins (CORS domains, comma-separated)">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+            <div className="text-slate-500">Clinic Slug</div>
+            <div className="font-mono font-bold text-slate-900 mt-0.5 break-all">{clinicSlug}</div>
+          </div>
+          <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+            <div className="text-slate-500">Connection Status</div>
+            <div className={`font-semibold mt-0.5 ${s.websiteEnabled ? 'text-emerald-700' : 'text-slate-700'}`}>
+              {s.websiteEnabled ? 'Enabled' : 'Disabled'}
+            </div>
+          </div>
+          <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+            <div className="text-slate-500">API Key Status</div>
+            <div className="font-mono font-semibold text-slate-900 mt-0.5 break-all">
+              {s.hasApiKey ? `Active (${s.apiKeyPrefix || 'issued'})` : 'Not issued'}
+            </div>
+          </div>
+          <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+            <div className="text-slate-500">Allowed Domain / Origins</div>
+            <div className="font-mono text-slate-800 mt-0.5 break-all">
+              {s.allowedOrigins || s.customDomain || 'Not configured'}
+            </div>
+          </div>
+        </div>
+
+        <FormField label="Clinic Software Login Link">
+          <div className="flex gap-2">
             <input
               type="text"
-              value={allowedOrigins}
-              onChange={(e) => setAllowedOrigins(e.target.value)}
-              placeholder="https://myclinic.pk, https://www.myclinic.pk"
-              className={`${inputClass} font-mono text-xs`}
+              readOnly
+              value={`#/software/${clinicSlug}/login`}
+              className={`${inputClass} font-mono text-xs bg-slate-50`}
             />
-          </FormField>
-          <FormField label="Clinic Software Login Link">
-            <div className="flex gap-2">
-              <input
-                type="text"
-                readOnly
-                value={`#/software/${slugifyClinicName(slug || clinicName)}/login`}
-                className={`${inputClass} font-mono text-xs bg-slate-50`}
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  copyText(
-                    `${window.location.origin}/#/software/${slugifyClinicName(slug || clinicName)}/login`,
-                    'Software login link copied'
-                  )
-                }
-                className={`${btnSecondary} px-3 shrink-0`}
-                aria-label="Copy software login link"
-              >
-                <Copy className="w-4 h-4" />
-              </button>
-            </div>
-          </FormField>
-        </div>
+            <button
+              type="button"
+              onClick={() =>
+                copyText(
+                  `${window.location.origin}/#/software/${clinicSlug}/login`,
+                  'Software login link copied'
+                )
+              }
+              className={`${btnSecondary} px-3 shrink-0`}
+              aria-label="Copy software login link"
+            >
+              <Copy className="w-4 h-4" />
+            </button>
+          </div>
+        </FormField>
 
         <label className="flex items-start gap-2.5 text-sm text-slate-700 cursor-pointer bg-slate-50 border border-slate-200 rounded-lg p-3.5">
           <input
@@ -1329,12 +1339,12 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
         <div className="flex justify-end">
           <button
             type="button"
-            disabled={keyWorking}
-            onClick={() => void handleSaveApiConfig()}
+            disabled={policySaving}
+            onClick={() => void handleSaveDoctorPolicy()}
             className={btnSecondary}
           >
             <Save className="w-4 h-4" />
-            Save API &amp; Doctor Settings
+            {policySaving ? 'Saving...' : 'Save Doctor Policy'}
           </button>
         </div>
 
@@ -1343,27 +1353,29 @@ export const SettingsPage: React.FC<{ onOpenGuidance?: () => void }> = ({ onOpen
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-300">
               <Code2 className="w-4 h-4" />
-              Quick Integration Snippet (fetch)
+              External Website Setup Instructions
             </span>
             <button
               type="button"
               onClick={() =>
                 copyText(
-                  `const res = await fetch('${window.location.origin}/api/public/clinic/${slugifyClinicName(slug || clinicName)}', {\n  headers: { 'X-Api-Key': '${newlyGeneratedKey || 'YOUR_CLINIC_API_KEY'}' }\n});\nconst clinicData = await res.json();`,
-                  'Code snippet copied'
+                  `VITE_CLINIC_SLUG=${clinicSlug}\nVITE_API_BASE=${window.location.origin}\nVITE_API_KEY=PASTE_PLATFORM_ADMIN_KEY`,
+                  'Env config copied'
                 )
               }
               className="text-xs font-semibold text-teal-300 hover:text-white cursor-pointer"
             >
-              Copy snippet
+              Copy .env config
             </button>
           </div>
-          <pre className="text-[11px] font-mono overflow-x-auto leading-relaxed text-slate-200">{`const res = await fetch('${typeof window !== 'undefined' ? window.location.origin : ''}/api/public/clinic/${slugifyClinicName(slug || clinicName)}', {
-  headers: { 'X-Api-Key': '${newlyGeneratedKey || 'YOUR_CLINIC_API_KEY'}' }
-});
-const clinicData = await res.json();`}</pre>
+          <pre className="text-[11px] font-mono overflow-x-auto leading-relaxed text-slate-200">{`VITE_CLINIC_SLUG=${clinicSlug}
+VITE_API_BASE=${typeof window !== 'undefined' ? window.location.origin : ''}
+VITE_API_KEY=YOUR_PLATFORM_ADMIN_API_KEY
+
+// Requests must include:
+// headers: { 'X-Api-Key': import.meta.env.VITE_API_KEY }`}</pre>
           <p className="text-[11px] text-slate-400">
-            Standalone React template included in <span className="font-mono text-slate-200">clinic-website/</span> — set <span className="font-mono text-slate-200">VITE_CLINIC_SLUG</span>, <span className="font-mono text-slate-200">VITE_API_BASE</span>, and optional <span className="font-mono text-slate-200">VITE_API_KEY</span>.
+            Deploy <span className="font-mono text-slate-200">clinic-website/</span> with the env vars above. Ask MediSaaS platform admin to generate your API key and allowlist your domain.
           </p>
         </div>
       </section>

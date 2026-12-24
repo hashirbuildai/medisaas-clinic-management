@@ -52,16 +52,16 @@ export const PLAN_CATALOG: PlanConfig[] = [
     yearlyPkr: null,
     doctorLimit: 'Unlimited Doctors',
     staffLimit: 'Unlimited Staff',
-    tagline: 'Complete software + your own AI Clinic Website & Booking Assistant.',
+    tagline: 'Complete software + External website connect (slug + API key).',
     popular: false,
     active: true,
     sortOrder: 3,
     features: [
       'Everything in Growth (unlimited doctors & staff)',
-      'Public AI Clinic Website (#/clinic/your-name)',
-      'AI Booking Assistant with auto tokens',
-      'Live patient token status tracking link',
-      'Custom domain ready & priority support',
+      'External website connect (slug + API key)',
+      'Remote booking & live token status API',
+      'Advance payment verification workflow',
+      'Custom domain allowlist & priority support',
       'Multi-branch ready architecture',
     ],
   },
@@ -318,3 +318,30 @@ export function getPasswordStrength(password: string): {
   const score = checks.filter((c) => c.ok).length;
   return { score, valid: score === checks.length, checks };
 }
+
+export const DEFAULT_ADVANCE_THRESHOLD = 5000;
+export const DEFAULT_ADVANCE_PERCENT = 5;
+export const DEFAULT_ADVANCE_PAYMENT_DETAILS = [
+  'Bank Transfer: Meezan Bank · Acct 0214-0105992211 (Title: Shifa Care Medical Center)',
+  'JazzCash: 0300-4411220 (Imran Qadir)',
+  'EasyPaisa: 0345-4411220 (Imran Qadir)',
+].join('\n');
+
+export function computeAdvanceAmount(
+  totalBill: number,
+  threshold = DEFAULT_ADVANCE_THRESHOLD,
+  percent = DEFAULT_ADVANCE_PERCENT
+): number {
+  const cleanTotal = Number.isFinite(Number(totalBill)) ? Math.max(0, Number(totalBill)) : 0;
+  const cleanThreshold =
+    Number.isFinite(Number(threshold)) && Number(threshold) > 0
+      ? Number(threshold)
+      : DEFAULT_ADVANCE_THRESHOLD;
+  const cleanPercent =
+    Number.isFinite(Number(percent)) && Number(percent) > 0
+      ? Number(percent)
+      : DEFAULT_ADVANCE_PERCENT;
+  if (cleanTotal <= cleanThreshold) return 0;
+  return Math.max(100, Math.round((cleanTotal * cleanPercent) / 100));
+}
+

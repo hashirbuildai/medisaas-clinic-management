@@ -121,14 +121,14 @@ export const YourPlanPage: React.FC = () => {
         title="Your Plan"
         description={`Monthly subscription billing for ${state.settings.clinicName}`}
         actions={
-          isPro ? (
+          isPro && state.settings.websiteEnabled ? (
             <button
               type="button"
               onClick={() => navigate(`/clinic/${clinicSlug}`)}
               className={btnSecondary}
             >
               <ExternalLink className="w-4 h-4" />
-              Open Public Website
+              Open Connected Site
             </button>
           ) : undefined
         }
@@ -170,9 +170,13 @@ export const YourPlanPage: React.FC = () => {
                 </span>
               </div>
               <div className="inline-flex items-center gap-1.5">
-                <Globe className={`w-4 h-4 ${isPro ? 'text-teal-700' : 'text-slate-400'}`} />
-                <span className={isPro ? 'text-teal-800 font-semibold' : 'text-slate-500'}>
-                  {isPro ? 'AI Website & Booking Live' : 'AI Website locked (Pro only)'}
+                <Globe className={`w-4 h-4 ${isPro && state.settings.websiteEnabled ? 'text-teal-700' : 'text-slate-400'}`} />
+                <span className={isPro && state.settings.websiteEnabled ? 'text-teal-800 font-semibold' : 'text-slate-500'}>
+                  {isPro
+                    ? state.settings.websiteEnabled
+                      ? 'External Website Connect: Active'
+                      : 'External Website Connect: Eligible (Ask Platform Admin)'
+                    : 'External Website Connect (Pro only)'}
                 </span>
               </div>
             </div>
@@ -201,7 +205,7 @@ export const YourPlanPage: React.FC = () => {
                 Unlock Pro
               </div>
               <p className="text-sm font-semibold">
-                Upgrade to Pro (Rs 15,000/mo) for your public AI clinic website & 24/7 token booking.
+                Upgrade to Pro (Rs 15,000/mo) for External website connect (slug + API key) &amp; remote booking sync.
               </p>
             </div>
             <button
@@ -257,7 +261,7 @@ export const YourPlanPage: React.FC = () => {
                     </span>
                   ) : tier === 'Pro' ? (
                     <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-teal-100 text-teal-800">
-                      AI Website
+                      Website API
                     </span>
                   ) : null}
                 </div>

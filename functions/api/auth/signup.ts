@@ -55,7 +55,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
 
     await env.DB.batch([
       env.DB.prepare(
-        'INSERT INTO clinics (id, name, owner_name, email, phone, address, city, plan) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO clinics (id, name, owner_name, email, phone, address, city, plan, website_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)'
       ).bind(clinicId, clinicName, ownerName, email, phone, '', city, plan),
       env.DB.prepare(
         'INSERT INTO users (id, clinic_id, name, email, password_hash, role, doctor_id, active) VALUES (?, ?, ?, ?, ?, ?, NULL, 1)'
@@ -64,8 +64,8 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         `INSERT INTO settings (
           clinic_id, clinic_name, logo_initials, owner_name, email, phone, address, city, plan,
           open_time, close_time, working_days, default_consultation_fee, follow_up_fee,
-          emergency_fee, tax_percent, receipt_footer, registration_no
-        ) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, '09:00', '21:00', '["Mon","Tue","Wed","Thu","Fri","Sat"]', 2000, 1000, 3500, 0, ?, '')`
+          emergency_fee, tax_percent, receipt_footer, registration_no, website_enabled
+        ) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, '09:00', '21:00', '["Mon","Tue","Wed","Thu","Fri","Sat"]', 2000, 1000, 3500, 0, ?, '', 0)`
       ).bind(
         clinicId,
         clinicName,
