@@ -27,6 +27,6 @@ export const onRequestPost: PagesFunction<SetupEnv> = async ({ request, env }) =
   await env.DB.prepare(
     "INSERT INTO users (id, clinic_id, name, username, email, password_hash, role, active) VALUES ('usr_platform', 'platform', 'Platform Admin', ?, ?, ?, 'platform_admin', 1) ON CONFLICT(id) DO UPDATE SET clinic_id = 'platform', username = excluded.username, email = excluded.email, password_hash = excluded.password_hash, role = 'platform_admin', active = 1"
   ).bind(username, email, passwordHash).run();
-  await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind('usr_platform').run();
+  // Sessions are KV-backed; existing sessions expire naturally.
   return json({ ok: true, username, email });
 };
