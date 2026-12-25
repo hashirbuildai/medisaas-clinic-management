@@ -1,1 +1,6 @@
 https://www.devwithhash.site/* https://devwithhash.site/:splat 301
+/platform-admin /admin 301
+/* /index.html 200
+
+
+
