@@ -17,9 +17,9 @@ export const onRequestPost: PagesFunction<SetupEnv> = async ({ request, env }) =
   const password = String(body?.password || '');
   if (identifier.length < 3) return errorJson('Identifier is required');
   if (password.length < 8) return errorJson('Password must be at least 8 characters');
-  const isEmail = identifier.includes('@');
-  const username = (isEmail ? identifier.split('@')[0] : identifier).replace(/[^a-z0-9._-]/g, '');
-  const email = isEmail ? identifier : username + '@devwithhash.site';
+  const isEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(identifier);
+  const username = isEmail ? identifier.split('@')[0].replace(/[^a-z0-9._-]/g, '') : identifier;
+  const email = isEmail ? identifier : username.replace(/[^a-z0-9._-]/g, '') + '@devwithhash.site';
   if (!username) return errorJson('Invalid identifier');
   const passwordHash = await hashPassword(password);
   const now = new Date().toISOString();
