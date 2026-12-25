@@ -103,8 +103,8 @@ export const PlatformAdminPage: React.FC = () => {
   const isPlatformAdmin = state.currentUser?.role === 'platform_admin';
 
   // Login form state
-  const [loginId, setLoginId] = useState('platform@medisaas.demo');
-  const [loginPw, setLoginPw] = useState('demo123');
+  const [loginId, setLoginId] = useState('');
+  const [loginPw, setLoginPw] = useState('');
   const [loginErr, setLoginErr] = useState('');
   const [loggingIn, setLoggingIn] = useState(false);
 
@@ -740,7 +740,7 @@ export const PlatformAdminPage: React.FC = () => {
             <div className="pt-3 border-t border-slate-100 space-y-2">
               <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
                 <span className="font-semibold text-amber-700 shrink-0">Demo Login</span>
-                <span className="font-mono truncate">platform@medisaas.demo / demo123</span>
+                <span className="font-mono truncate"> / </span>
               </div>
               <button
                 type="button"
@@ -748,7 +748,7 @@ export const PlatformAdminPage: React.FC = () => {
                 onClick={async () => {
                   setLoginErr('');
                   setLoggingIn(true);
-                  const res = await demoLogin('platform_admin');
+                  const res = await login('', '');
                   setLoggingIn(false);
                   if (!res.ok) setLoginErr(res.error || 'Demo sign in failed.');
                 }}
