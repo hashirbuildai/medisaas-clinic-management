@@ -73,7 +73,7 @@ export function parseRoute(input: string): ParsedRoute {
     return { raw: pathOnly, path: '/clinic/:slug', param: slug, query };
   }
 
-  return { raw: pathOnly, path: pathOnly || '/', query };
+  if (pathOnly === '/admin') return { raw: pathOnly, path: '/platform-admin', query };  return { raw: pathOnly, path: pathOnly || '/', query };
 }
 
 // Legacy name kept for existing imports; now parses the clean path
