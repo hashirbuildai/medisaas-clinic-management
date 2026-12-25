@@ -739,7 +739,7 @@ export const PlatformAdminPage: React.FC = () => {
 
             <div className="pt-3 border-t border-slate-100 space-y-2">
               <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                <span className="font-semibold text-amber-700 shrink-0">Demo Login</span>
+                <span className="font-semibold text-amber-700 shrink-0">Demo login disabled</span>
                 <span className="font-mono truncate"> / </span>
               </div>
               <button
@@ -754,7 +754,7 @@ export const PlatformAdminPage: React.FC = () => {
                 }}
                 className={`${btnSecondary} w-full`}
               >
-                {loggingIn ? 'Signing in...' : 'One-Click Platform Admin Demo Login'}
+                {loggingIn ? 'Signing in...' : 'Demo login disabled disabled'}
               </button>
             </div>
           </form>
