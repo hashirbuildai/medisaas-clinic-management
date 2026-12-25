@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 export interface ParsedRoute {
   raw: string;
@@ -8,34 +8,46 @@ export interface ParsedRoute {
   query: Record<string, string>;
 }
 
-export function softwarePath(slug: string | undefined, subPath: string): string {
-  const cleanSub = subPath.startsWith('/') ? subPath : `/${subPath}`;
-  if (!slug) return cleanSub;
-  return `/software/${encodeURIComponent(slug.toLowerCase())}${cleanSub}`;
+const NAV_EVENT = 'medisaas:navigate';
+
+// Clean-path router (History API). Legacy hash URLs such as
+// /#/pricing or /#/software/:slug/login are converted to
+// /pricing and /software/:slug/login on load and on click.
+export function normalisePath(to: string): string {
+  let value = (to || '/').trim();
+  if (value.startsWith('#')) value = value.slice(1);
+  if (!value.startsWith('/')) value = `/${value}`;
+  const [pathPart, ...rest] = value.split('?');
+  const query = rest.length > 0 ? `?${rest.join('?')}` : '';
+  let path = pathPart.replace(/\/+$/, '') || '/';
+  if (path === '/platform-admin') path = '/admin';
+  return `${path}${query}`;
 }
 
-function parseHash(): ParsedRoute {
-  const hash = window.location.hash || '';
-  const cleaned = hash.startsWith('#') ? hash.slice(1) : hash;
-  const normalized = cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
-  const [pathOnly, queryString] = normalized.split('?');
+function legacyHashPath(): string | null {
+  const hash = window.location.hash;
+  return hash.startsWith('#/') ? normalisePath(hash.slice(1)) : null;
+}
 
+function currentPath(): string {
+  return legacyHashPath() ?? normalisePath(`${window.location.pathname}${window.location.search}`);
+}
+
+export function parseRoute(input: string): ParsedRoute {
+  const rawInput = normalisePath(input || '/');
+  const [pathOnly, queryString = ''] = rawInput.split('?');
   const query: Record<string, string> = {};
-  if (queryString) {
-    const params = new URLSearchParams(queryString);
-    params.forEach((value, key) => {
-      query[key] = value;
-    });
-  }
+  new URLSearchParams(queryString).forEach((value, key) => {
+    query[key] = value;
+  });
 
-  // Per-clinic software routes: #/software/:slug/...
+  // Per-clinic software routes: /software/:slug/...
   if (pathOnly.startsWith('/software/')) {
     const rest = pathOnly.slice('/software/'.length);
     const parts = rest.split('/').filter(Boolean);
     const clinicSlug = decodeURIComponent(parts[0] || '').toLowerCase();
     const subParts = parts.slice(1);
     const subPath = subParts.length > 0 ? `/${subParts.join('/')}` : '/dashboard';
-
     if (subPath === '/login') {
       return { raw: pathOnly, path: '/software/:slug/login', clinicSlug, query };
     }
@@ -64,21 +76,91 @@ function parseHash(): ParsedRoute {
   return { raw: pathOnly, path: pathOnly || '/', query };
 }
 
-export function navigate(to: string): void {
-  const normalized = to.startsWith('/') ? to : `/${to}`;
-  window.location.hash = `#${normalized}`;
+// Legacy name kept for existing imports; now parses the clean path
+// (or a legacy hash URL, which is converted to its clean path).
+export function parseHash(): ParsedRoute {
+  return parseRoute(currentPath());
 }
 
-export function useHashRoute(): ParsedRoute {
+export function navigate(to: string): void {
+  const target = normalisePath(to);
+  const current = `${window.location.pathname}${window.location.search}`;
+  if (target !== current) {
+    window.history.pushState({}, '', target);
+  } else if (window.location.hash.startsWith('#/')) {
+    window.history.replaceState({}, '', target);
+  }
+  window.dispatchEvent(new Event(NAV_EVENT));
+  window.scrollTo({ top: 0 });
+}
+
+let linkInterceptorInstalled = false;
+
+// Convert every in-app link click to clean-path navigation, including
+// older href="#/…" links still present in page markup.
+function installLinkInterceptor(): void {
+  if (linkInterceptorInstalled || typeof document === 'undefined') return;
+  linkInterceptorInstalled = true;
+  document.addEventListener('click', (event) => {
+    if (event.defaultPrevented || event.button !== 0) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = event.target as Element | null;
+    const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
+    if (!anchor) return;
+    if (anchor.target && anchor.target !== '_self') return;
+    if (anchor.hasAttribute('download')) return;
+    const href = anchor.getAttribute('href') || '';
+    if (href.startsWith('#/')) {
+      event.preventDefault();
+      navigate(href.slice(1));
+      return;
+    }
+    if (href.startsWith('#')) return;
+    let url: URL;
+    try {
+      url = new URL(anchor.href);
+    } catch {
+      return;
+    }
+    if (url.origin !== window.location.origin) return;
+    if (url.pathname.startsWith('/api/')) return;
+    if (url.pathname === '/platform-setup') return;
+    if (/\.[a-z0-9]+$/i.test(url.pathname)) return;
+    event.preventDefault();
+    navigate(`${url.pathname}${url.search}`);
+  });
+}
+
+export function useRoute(): ParsedRoute {
   const [route, setRoute] = useState<ParsedRoute>(parseHash);
 
   useEffect(() => {
-    const onHashChange = () => setRoute(parseHash());
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    installLinkInterceptor();
+    const sync = () => {
+      const clean = currentPath();
+      const shown = `${window.location.pathname}${window.location.search}`;
+      if (clean !== shown || window.location.hash.startsWith('#/')) {
+        window.history.replaceState({}, '', clean);
+      }
+      setRoute(parseRoute(clean));
+    };
+    sync();
+    window.addEventListener('popstate', sync);
+    window.addEventListener('hashchange', sync);
+    window.addEventListener(NAV_EVENT, sync);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.removeEventListener('hashchange', sync);
+      window.removeEventListener(NAV_EVENT, sync);
+    };
   }, []);
 
   return route;
+}
+
+// Legacy name kept for existing imports.
+export function useHashRoute(): ParsedRoute {
+  return useRoute();
 }
 
 export function useNavigate() {
