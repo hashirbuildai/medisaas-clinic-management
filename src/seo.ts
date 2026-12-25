@@ -1,6 +1,6 @@
 // MediSaaS SEO helper: per-route title/meta, image alt + lazy loading, internal links.
 // SITE_URL future switch: devwithhash.site (see SEO-README.md)
-const SITE = 'https://medisaas-clinic.pages.dev';
+const SITE = 'https://devwithhash.site';
 const routes: Record<string, {title: string; desc: string; index: boolean}> = {
   '': {title: 'MediSaaS — Clinic Management Software in Pakistan | Patients, Tokens, Billing & AI Booking', desc: 'MediSaaS is clinic management software for Pakistani clinics: patient records, live token queue, appointments, PKR billing, doctor logins, notifications and AI booking. Plans from Rs 2,999/month.', index: true},
   pricing: {title: 'Clinic Software Pricing in Pakistan — Rs 2,999/month | MediSaaS', desc: 'MediSaaS pricing: Starter Rs 2,999, Growth Rs 6,999, Pro Rs 15,000 per month. Pay by Bank, JazzCash or EasyPaisa, no card needed.', index: true},
