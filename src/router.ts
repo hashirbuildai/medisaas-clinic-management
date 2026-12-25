@@ -8,7 +8,7 @@ export interface ParsedRoute {
   query: Record<string, string>;
 }
 
-const NAV_EVENT = 'medisaas:navigate';
+const NAV_EVENT = 'medisaas:navigate'; export function softwarePath(slug: string, subPath = '/dashboard'): string { const cleanSlug = encodeURIComponent((slug || '').trim().toLowerCase()); const cleanSub = subPath.startsWith('/') ? subPath : `/${subPath}`; return `/software/${cleanSlug}${cleanSub}`; } export function buildPath(slug: string, subPath = '/dashboard'): string { return softwarePath(slug, subPath); }
 
 // Clean-path router (History API). Legacy hash URLs such as
 // /#/pricing or /#/software/:slug/login are converted to
