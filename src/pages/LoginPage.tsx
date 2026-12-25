@@ -313,7 +313,7 @@ export const LoginPage: React.FC<{ clinicSlug?: string }> = ({ clinicSlug }) => 
             <p className="text-sm text-slate-600 mt-1">
               {branding.city} ·{' '}
               <span className="font-mono text-xs text-teal-700">
-                #/software/{branding.slug}/login
+                /software/{branding.slug}/login
               </span>
             </p>
           </div>
