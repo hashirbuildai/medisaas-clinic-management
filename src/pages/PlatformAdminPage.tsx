@@ -717,9 +717,9 @@ export const PlatformAdminPage: React.FC = () => {
                 {loginErr}
               </div>
             )}
-            <FormField label="Platform Admin Email" required>
+            <FormField label="Platform Admin Username or Email" required>
               <input
-                type="email"
+                type="text" autoComplete="username"
                 value={loginId}
                 onChange={(e) => setLoginId(e.target.value)}
                 className={inputClass}
@@ -1568,7 +1568,7 @@ export const PlatformAdminPage: React.FC = () => {
                   </FormField>
                   <FormField label="Email" required>
                     <input
-                      type="email"
+                      type="text" autoComplete="username"
                       value={newEmail}
                       onChange={(e) => setNewEmail(e.target.value)}
                       placeholder="owner@clinic.pk"
@@ -2000,7 +2000,7 @@ export const PlatformAdminPage: React.FC = () => {
               <input type="text" value={appOwnerName} onChange={(e) => setAppOwnerName(e.target.value)} className={inputClass} />
             </FormField>
             <FormField label="Email" required>
-              <input type="email" value={appEmail} onChange={(e) => setAppEmail(e.target.value)} className={inputClass} />
+              <input type="text" autoComplete="username" value={appEmail} onChange={(e) => setAppEmail(e.target.value)} className={inputClass} />
             </FormField>
             <FormField label="WhatsApp / Phone" required>
               <input type="tel" value={appPhone} onChange={(e) => setAppPhone(e.target.value)} className={`${inputClass} font-mono`} />
@@ -2111,7 +2111,7 @@ export const PlatformAdminPage: React.FC = () => {
               <input type="text" value={editOwner} onChange={(e) => setEditOwner(e.target.value)} className={inputClass} />
             </FormField>
             <FormField label="Email" required>
-              <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} className={inputClass} />
+              <input type="text" autoComplete="username" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} className={inputClass} />
             </FormField>
             <FormField label="Phone" required>
               <input type="tel" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} className={`${inputClass} font-mono`} />
