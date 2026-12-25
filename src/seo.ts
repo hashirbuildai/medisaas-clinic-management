@@ -23,7 +23,7 @@ function enhanceImages() {
   document.querySelectorAll('a[target="_blank"]').forEach(a => a.setAttribute('rel', 'noopener noreferrer'));
 }
 function addSeoLinks() {
-  const hash = location.hash.replace('#/', '').split('/')[0];
+  const hash = (location.hash.startsWith('#/') ? location.hash.replace('#/', '') : location.pathname.replace(/^\//, '')).split('/')[0];
   const existing = document.getElementById('medisaas-seo-links');
   if (hash && !routes[hash]) { existing?.remove(); return; }
   if (existing) return;
@@ -33,21 +33,21 @@ function addSeoLinks() {
   nav.style.cssText = 'padding:20px;text-align:center;font-size:14px;line-height:2;background:#0b2530;color:#cbd5e1';
   nav.innerHTML = '<h2 style="font-size:16px;color:#fff;margin:0 0 6px">Clinic Management Software in Pakistan</h2>' +
     '<p style="max-width:760px;margin:0 auto 8px">MediSaaS helps clinics and doctors manage patient records, live token queues, appointments, PKR billing, prescriptions, staff roles, notifications and AI booking from one mobile-friendly dashboard.</p>' +
-    '<a style="color:#5eead4" href="/#/pricing">Clinic software pricing plans</a> · ' +
-    '<a style="color:#5eead4" href="/#/checkout">Activate your clinic</a> · ' +
+    '<a style="color:#5eead4" href="/pricing">Clinic software pricing plans</a> · ' +
+    '<a style="color:#5eead4" href="/checkout">Activate your clinic</a> · ' +
     '<a style="color:#5eead4" href="https://shifa-care-clinic.pages.dev/" target="_blank" rel="noopener noreferrer">Demo clinic website with AI booking</a> · ' +
     '<a style="color:#5eead4" href="https://youtu.be/lV6UpIgz8mk" target="_blank" rel="noopener noreferrer">Watch MediSaaS live demo</a>';
   document.body.appendChild(nav);
 }
 function applySeo() {
-  const hash = location.hash.replace('#/', '').split('/')[0];
+  const hash = (location.hash.startsWith('#/') ? location.hash.replace('#/', '') : location.pathname.replace(/^\//, '')).split('/')[0];
   const r = routes[hash];
   if (r) {
     document.title = r.title;
     setMeta('description', r.desc);
     setMeta('robots', 'index, follow, max-image-preview:large');
     const c = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
-    if (c) c.href = SITE + '/' + (hash ? '#/' + hash : '');
+    if (c) c.href = SITE + '/' + hash;
   } else {
     document.title = 'MediSaaS — Clinic Software';
     setMeta('robots', 'noindex, nofollow');
@@ -55,6 +55,6 @@ function applySeo() {
   enhanceImages();
   addSeoLinks();
 }
-window.addEventListener('hashchange', () => setTimeout(applySeo, 300));
+window.addEventListener('hashchange', () => setTimeout(applySeo, 300));window.addEventListener('popstate', () => setTimeout(applySeo, 300));window.addEventListener('medisaas:navigate', () => setTimeout(applySeo, 300));
 new MutationObserver(() => enhanceImages()).observe(document.documentElement, {childList: true, subtree: true});
 setTimeout(applySeo, 500);
