@@ -1,4 +1,4 @@
-# MediSaaS robots.txt — future domain devwithhash.site: update Sitemap host when live (see SEO-README.md)
+# MediSaaS robots.txt — devwithhash.site
 User-agent: *
 Allow: /
 Disallow: /api/
@@ -11,4 +11,4 @@ Allow: /
 Disallow: /api/
 Disallow: /tour
 
-Sitemap: https://medisaas-clinic.pages.dev/sitemap.xml
+Sitemap: https://devwithhash.site/sitemap.xml
