@@ -311,9 +311,9 @@ export const PlatformAdminPage: React.FC = () => {
     }
   };
 
-  const getBaseUrl = () => window.location.origin + window.location.pathname;
+  const getBaseUrl = () => window.location.origin;
   const getLoginLink = (slug?: string) =>
-    `${getBaseUrl()}#/software/${slug || 'shifa-care'}/login`;
+    `${getBaseUrl()}/software/${slug || 'shifa-care'}/login`;
 
   const buildShareMessage = (cred: IssuedCredentials) => {
     return [
@@ -982,7 +982,7 @@ export const PlatformAdminPage: React.FC = () => {
 
             {filteredOrders.length === 0 ? (
               <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-500">
-                No matching software orders found. New orders from <strong>#/checkout</strong> appear here automatically.
+                No matching software orders found. New orders from <strong>/checkout</strong> appear here automatically.
               </div>
             ) : (
               <div className="space-y-3">
@@ -1290,7 +1290,7 @@ export const PlatformAdminPage: React.FC = () => {
                               onClick={() => navigate(`/software/${clinic.slug || slugifyClinicName(clinic.name)}/login`)}
                               className="font-mono font-semibold text-slate-800 hover:underline cursor-pointer"
                             >
-                              #/software/{clinic.slug || slugifyClinicName(clinic.name)}/login
+                              /software/{clinic.slug || slugifyClinicName(clinic.name)}/login
                             </button>
                           </div>
                           <span className={clinic.hasApiKey ? 'text-emerald-700 font-semibold' : 'text-slate-400'}>
@@ -1751,7 +1751,7 @@ export const PlatformAdminPage: React.FC = () => {
                   Editable Plans & Pricing
                 </h2>
                 <p className="text-sm text-slate-600 mt-0.5">
-                  Changes update the public sales website (<strong>#/</strong>, <strong>#/pricing</strong>) and checkout (<strong>#/checkout</strong>) immediately. Existing purchase orders keep their original recorded PKR amount.
+                  Changes update the public sales website (<strong>/</strong>, <strong>/pricing</strong>) and checkout (<strong>/checkout</strong>) immediately. Existing purchase orders keep their original recorded PKR amount.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2 shrink-0">
