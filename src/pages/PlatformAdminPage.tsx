@@ -86,6 +86,7 @@ export const PlatformAdminPage: React.FC = () => {
     resolveScreenshotUrl,
     approveSubscriptionRequest,
     rejectSubscriptionRequest,
+    deleteSubscriptionRequest,
     createClientClinic,
     updateClientClinic,
     setClinicStatus,
@@ -121,6 +122,10 @@ export const PlatformAdminPage: React.FC = () => {
 
   // Approve order modal
   const [approveTarget, setApproveTarget] = useState<SubscriptionRequest | null>(null);
+  // Delete order / request confirmation modal
+  const [deleteReqTarget, setDeleteReqTarget] = useState<SubscriptionRequest | null>(null);
+  const [deleteReqSaving, setDeleteReqSaving] = useState(false);
+  const [deleteReqError, setDeleteReqError] = useState('');
   const [appClinicName, setAppClinicName] = useState('');
   const [appSlug, setAppSlug] = useState('');
   const [appOwnerName, setAppOwnerName] = useState('');
@@ -1132,6 +1137,19 @@ export const PlatformAdminPage: React.FC = () => {
                           </button>
                         </>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteReqError('');
+                          setDeleteReqTarget(req);
+                        }}
+                        disabled={deleteReqSaving && deleteReqTarget?.id === req.id}
+                        aria-label={`Delete request ${req.referenceNo} for ${req.clinicName}`}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 px-3 py-2 text-sm font-semibold transition-colors cursor-pointer min-h-[44px] disabled:opacity-50"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        Delete
+                      </button>
                     </div>
                   </article>
                 ))}
@@ -2380,6 +2398,81 @@ export const PlatformAdminPage: React.FC = () => {
               </button>
             </div>
           </form>
+        )}
+      </Modal>
+
+      {/* Delete Request / Order Permanently Modal */}
+      <Modal
+        open={Boolean(deleteReqTarget)}
+        onClose={() => {
+          if (deleteReqSaving) return;
+          setDeleteReqTarget(null);
+          setDeleteReqError('');
+        }}
+        title="Delete request permanently?"
+        subtitle={
+          deleteReqTarget
+            ? `${deleteReqTarget.clinicName} · ${deleteReqTarget.referenceNo}`
+            : undefined
+        }
+        size="sm"
+      >
+        {deleteReqTarget && (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-rose-200 bg-rose-50 p-3.5 text-sm text-rose-900 leading-relaxed">
+              This will permanently delete the <strong>{deleteReqTarget.status}</strong> request for{' '}
+              <strong>{deleteReqTarget.clinicName}</strong> (
+              <span className="font-mono text-xs">{deleteReqTarget.referenceNo}</span>). This action
+              cannot be undone.
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Only the request/order record and its attached payment proof are deleted. Any
+              already-provisioned clinic workspace and its patient, appointment, or billing data
+              will <strong>not</strong> be deleted.
+            </p>
+            {deleteReqError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-medium text-rose-700"
+              >
+                {deleteReqError}
+              </div>
+            )}
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deleteReqSaving}
+                onClick={() => {
+                  setDeleteReqTarget(null);
+                  setDeleteReqError('');
+                }}
+                className={btnSecondary}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleteReqSaving}
+                onClick={() => {
+                  void (async () => {
+                    setDeleteReqSaving(true);
+                    setDeleteReqError('');
+                    const res = await deleteSubscriptionRequest(deleteReqTarget.id);
+                    setDeleteReqSaving(false);
+                    if (res.ok) {
+                      setDeleteReqTarget(null);
+                    } else {
+                      setDeleteReqError(res.error || 'Could not delete request.');
+                    }
+                  })();
+                }}
+                className={btnDanger}
+              >
+                <Trash2 className="w-4 h-4" />
+                {deleteReqSaving ? 'Deleting...' : 'Delete permanently'}
+              </button>
+            </div>
+          </div>
         )}
       </Modal>
 

@@ -443,6 +443,7 @@ interface StoreContextValue {
     input: ProvisionClinicInput
   ) => Promise<{ ok: boolean; upgraded?: boolean; credentials?: IssuedCredentials; error?: string }>;
   rejectSubscriptionRequest: (reqId: string, reason?: string) => Promise<void>;
+  deleteSubscriptionRequest: (reqId: string) => Promise<{ ok: boolean; error?: string }>;
   createClientClinic: (
     input: ProvisionClinicInput
   ) => Promise<{ ok: boolean; credentials?: IssuedCredentials; error?: string }>;
@@ -2626,6 +2627,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         )
       );
       showToast('Subscription request marked rejected', 'info');
+    },
+    [dataMode, showToast]
+  );
+
+  const deleteSubscriptionRequest = useCallback(
+    async (reqId: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        if (dataMode === 'api') {
+          await apiRequest(`/api/platform/requests/${encodeURIComponent(reqId)}`, {
+            method: 'DELETE',
+          });
+        }
+        setState((prev) => ({
+          ...prev,
+          subscriptionRequests: prev.subscriptionRequests.filter((r) => r.id !== reqId),
+        }));
+        setClinicPlanRequests((prev) => prev.filter((r) => r.id !== reqId));
+        showToast('Request deleted permanently');
+        return { ok: true };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Could not delete request.';
+        showToast(message, 'error');
+        return { ok: false, error: message };
+      }
     },
     [dataMode, showToast]
   );
@@ -4899,6 +4924,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         resolveScreenshotUrl,
         approveSubscriptionRequest,
         rejectSubscriptionRequest,
+        deleteSubscriptionRequest,
         createClientClinic,
         updateClientClinic,
         setClinicStatus,
