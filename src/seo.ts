@@ -1,6 +1,9 @@
+import { useEffect } from 'react';
 // MediSaaS SEO helper: per-route title/meta, image alt + lazy loading, internal links.
 // SITE_URL future switch: devwithhash.site (see SEO-README.md)
 const SITE = 'https://devwithhash.site';
+export const DEMO_CLINIC_URL = 'https://shifa-care-clinic.pages.dev/';
+export const YOUTUBE_DEMO_URL = 'https://youtu.be/lV6UpIgz8mk';
 const routes: Record<string, {title: string; desc: string; index: boolean}> = {
   '': {title: 'MediSaaS — Clinic Management Software in Pakistan | Patients, Tokens, Billing & AI Booking', desc: 'MediSaaS is clinic management software for Pakistani clinics: patient records, live token queue, appointments, PKR billing, doctor logins, notifications and AI booking. Plans from Rs 2,999/month.', index: true},
   pricing: {title: 'Clinic Software Pricing in Pakistan — Rs 2,999/month | MediSaaS', desc: 'MediSaaS pricing: Starter Rs 2,999, Growth Rs 6,999, Pro Rs 15,000 per month. Pay by Bank, JazzCash or EasyPaisa, no card needed.', index: true},
@@ -58,3 +61,9 @@ function applySeo() {
 window.addEventListener('hashchange', () => setTimeout(applySeo, 300));window.addEventListener('popstate', () => setTimeout(applySeo, 300));window.addEventListener('medisaas:navigate', () => setTimeout(applySeo, 300));
 new MutationObserver(() => enhanceImages()).observe(document.documentElement, {childList: true, subtree: true});
 setTimeout(applySeo, 500);
+
+export function useRouteSeo(routePath?: string) {
+  useEffect(() => {
+    applySeo();
+  }, [routePath]);
+}

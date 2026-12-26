@@ -957,13 +957,13 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
           <p className="text-sm text-slate-600 leading-relaxed">{apiKeyError}</p>
           <div className="flex flex-col sm:flex-row gap-2 justify-center pt-1">
             <a
-              href="#/clinic/shifa-care"
+              href="/clinic/shifa-care"
               className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 px-4 py-2.5 text-sm font-semibold text-white min-h-[44px]"
             >
               View Connected Demo Clinic
             </a>
             <a
-              href="#/"
+              href="/"
               className="inline-flex items-center justify-center rounded-xl border border-slate-200 hover:bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-700 min-h-[44px]"
             >
               Back to Home
@@ -985,19 +985,19 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
           <p className="text-sm text-slate-600">
             We couldn’t find a connected clinic page at{' '}
             <span className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">
-              #/clinic/{normalizedSlug}
+              /clinic/{normalizedSlug}
             </span>
             . Please check the link and try again.
           </p>
           <div className="flex flex-col sm:flex-row gap-2 justify-center pt-1">
             <a
-              href="#/clinic/shifa-care"
+              href="/clinic/shifa-care"
               className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 px-4 py-2.5 text-sm font-semibold text-white min-h-[44px]"
             >
               View Demo Clinic
             </a>
             <a
-              href="#/"
+              href="/"
               className="inline-flex items-center justify-center rounded-xl border border-slate-200 hover:bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-700 min-h-[44px]"
             >
               Back to Home
@@ -1041,7 +1041,7 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
               <span className="font-bold text-slate-900 truncate">{clinic.name}</span>
             </div>
             <a
-              href="#/"
+              href="/"
               className="text-xs font-semibold text-slate-600 hover:text-slate-900 shrink-0"
             >
               MediSaaS Home
@@ -1069,14 +1069,14 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
             {clinic.upgradeRequired && (
               <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
                 <a
-                  href="#/checkout?plan=Pro"
+                  href="/checkout?plan=Pro"
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 px-5 py-3 text-sm font-semibold text-white min-h-[46px]"
                 >
                   Upgrade to Pro — Rs 15,000/mo
                   <ArrowRight className="w-4 h-4" />
                 </a>
                 <a
-                  href="#/clinic/shifa-care"
+                  href="/clinic/shifa-care"
                   className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 hover:bg-slate-50 px-5 py-3 text-sm font-semibold text-slate-700 min-h-[46px]"
                 >
                   Preview Live Demo
@@ -1816,7 +1816,7 @@ export const ClinicWebsitePage: React.FC<{ slug: string; initialBook?: boolean }
               <button type="button" onClick={openAssistantGeneral} className="hover:text-white cursor-pointer">
                 Book Appointment
               </button>
-              <a href="#/" className="hover:text-white">
+              <a href="/" className="hover:text-white">
                 Powered by MediSaaS
               </a>
             </div>

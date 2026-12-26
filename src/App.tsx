@@ -144,7 +144,7 @@ const AppRoutes: React.FC = () => {
               action={
                 <button
                   type="button"
-                  onClick={() => navigate(softwarePath(user.clinicSlug, '/dashboard'))}
+                  onClick={() => navigate(softwarePath(user.clinicSlug || '', '/dashboard'))}
                   className={btnPrimary}
                 >
                   Go to My Clinic

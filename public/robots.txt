@@ -3,6 +3,8 @@ User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /tour
+Disallow: /admin
+Disallow: /software/
 Disallow: /#/software/
 Disallow: /#/platform-admin
 
@@ -10,5 +12,7 @@ User-agent: Googlebot
 Allow: /
 Disallow: /api/
 Disallow: /tour
+Disallow: /admin
+Disallow: /software/
 
 Sitemap: https://devwithhash.site/sitemap.xml

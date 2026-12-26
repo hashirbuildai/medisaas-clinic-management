@@ -226,7 +226,7 @@ export const SalesLayout: React.FC<{
             >
               <li>
                 <a
-                  href="#/"
+                  href="/"
                   onClick={(e) => {
                     e.preventDefault();
                     handleNav('/');
@@ -238,7 +238,7 @@ export const SalesLayout: React.FC<{
               </li>
               <li>
                 <a
-                  href="#/pricing"
+                  href="/pricing"
                   onClick={(e) => {
                     e.preventDefault();
                     handleNav('/pricing');
@@ -250,7 +250,7 @@ export const SalesLayout: React.FC<{
               </li>
               <li>
                 <a
-                  href="#/checkout"
+                  href="/checkout"
                   onClick={(e) => {
                     e.preventDefault();
                     handleNav('/checkout');

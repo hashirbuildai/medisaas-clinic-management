@@ -1,13 +1,11 @@
 import { errorJson, hashPassword, json } from '../_lib';
-import type { Env } from '../_types';
-
-interface SetupEnv extends Env { PLATFORM_SETUP_TOKEN?: string }
+import type { PagesFunction } from '../_types';
 
 // One-time platform-admin credential setup. Disabled unless the
 // PLATFORM_SETUP_TOKEN secret is set in the Pages environment;
 // remove that secret immediately after use. Only a PBKDF2 hash
 // (hashPassword) is stored in D1, never the plaintext password.
-export const onRequestPost: PagesFunction<SetupEnv> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction = async ({ request, env }) => {
   if (!env.PLATFORM_SETUP_TOKEN) return errorJson('Platform setup is disabled', 403);
   let body: any;
   try { body = await request.json(); } catch { return errorJson('Invalid JSON'); }

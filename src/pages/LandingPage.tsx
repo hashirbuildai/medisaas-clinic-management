@@ -514,7 +514,7 @@ export const LandingPage: React.FC = () => {
           )}
           <div className="text-center mt-6">
             <a
-              href="#/pricing"
+              href="/pricing"
               onClick={(e) => {
                 e.preventDefault();
                 navigate('/pricing');
@@ -583,7 +583,7 @@ export const LandingPage: React.FC = () => {
           <p className={`text-[15px] text-slate-600 leading-relaxed ${aboutExpanded ? 'block' : 'hidden md:block'}`}>
             Doctors get a clean mobile-friendly login to review their own patients, submit structured treatment schedule reports to the admin inbox, and receive instant clinic notifications. Need online appointments on your own website? Upgrade to the Pro plan to connect any external clinic website or AI booking flow directly to your live schedule. Review{' '}
             <a
-              href="#/pricing"
+              href="/pricing"
               onClick={(e) => {
                 e.preventDefault();
                 navigate('/pricing');
@@ -594,7 +594,7 @@ export const LandingPage: React.FC = () => {
             </a>
             ,{' '}
             <a
-              href="#/checkout"
+              href="/checkout"
               onClick={(e) => {
                 e.preventDefault();
                 navigate('/checkout');

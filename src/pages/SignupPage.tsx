@@ -205,7 +205,7 @@ export const SignupPage: React.FC = () => {
             <div className="text-center text-sm text-slate-600 pt-1">
               Already registered?{' '}
               <a
-                href="#/login"
+                href="/login"
                 className="font-semibold text-teal-700 hover:text-teal-800 hover:underline"
               >
                 Sign in

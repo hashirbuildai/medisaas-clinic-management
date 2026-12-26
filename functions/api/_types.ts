@@ -59,6 +59,7 @@ export interface Env {
   SESSIONS: KVNamespace;
   FILES_KV?: KVNamespace;
   FILES?: R2Bucket;
+  PLATFORM_SETUP_TOKEN?: string;
 }
 
 export type UserRole =
