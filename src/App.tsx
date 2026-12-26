@@ -28,6 +28,7 @@ import { YourPlanPage } from './pages/YourPlanPage';
 import { ClinicWebsitePage } from './pages/ClinicWebsitePage';
 import { TokenStatusPage } from './pages/TokenStatusPage';
 import { InboxPage } from './pages/InboxPage';
+import { useRouteSeo } from './seo';
 
 const PUBLIC_SALES_ROUTES = new Set(['/', '/pricing', '/checkout']);
 
@@ -36,6 +37,8 @@ const AppRoutes: React.FC = () => {
   const route = useHashRoute();
   const user = state.currentUser;
   const [guidanceOpen, setGuidanceOpen] = useState(false);
+
+  useRouteSeo(route.path);
 
   const isSalesPage = PUBLIC_SALES_ROUTES.has(route.path);
   const isPlatformAdminRoute = route.path === '/platform-admin';

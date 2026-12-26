@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   CheckCircle2,
   Upload,
@@ -62,10 +62,21 @@ export const CheckoutPage: React.FC<{
   const [transactionId, setTransactionId] = useState('');
   const [notes, setNotes] = useState('');
   const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submittedRequest, setSubmittedRequest] = useState<SubscriptionRequest | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!screenshotFile || !screenshotFile.type.startsWith('image/')) {
+      setPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(screenshotFile);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [screenshotFile]);
 
   const selectedPlanObj = state.plans.find((p) => p.id === plan);
   const amountPkr = computePlanPrice(plan, 'monthly', state.plans);
@@ -137,7 +148,7 @@ export const CheckoutPage: React.FC<{
   if (submittedRequest) {
     return (
       <SalesLayout activePath="/checkout">
-        <div className="max-w-2xl mx-auto px-4 sm:px-6 py-16">
+        <div className="max-w-2xl mx-auto px-4 sm:px-6 py-12 sm:py-16">
           <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-10 text-center space-y-5 shadow-sm">
             <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-9 h-9" />
@@ -153,8 +164,8 @@ export const CheckoutPage: React.FC<{
                 Thank you, <strong>{submittedRequest.ownerName}</strong>. Our admin team will verify your{' '}
                 {submittedRequest.paymentMethod} payment, create your clinic's{' '}
                 <strong>Super Admin login</strong>, and send the software link to{' '}
-                <span className="font-mono">{submittedRequest.phone}</span> and{' '}
-                <span className="font-mono">{submittedRequest.email}</span>.
+                <span className="font-mono break-all">{submittedRequest.phone}</span> and{' '}
+                <span className="font-mono break-all">{submittedRequest.email}</span>.
               </p>
             </div>
 
@@ -181,7 +192,7 @@ export const CheckoutPage: React.FC<{
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-slate-500">Transaction ID</span>
-                <span className="font-mono text-slate-800">{submittedRequest.transactionId}</span>
+                <span className="font-mono text-slate-800 break-all">{submittedRequest.transactionId}</span>
               </div>
             </div>
 
@@ -209,19 +220,22 @@ export const CheckoutPage: React.FC<{
 
   return (
     <SalesLayout activePath="/checkout">
-      <div className="bg-slate-50 py-10 sm:py-14">
+      <div className="bg-slate-50 py-8 sm:py-14 pb-28 lg:pb-14">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
           <button
             type="button"
             onClick={() => navigate('/pricing')}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 mb-5 cursor-pointer min-h-[40px]"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 mb-4 sm:mb-5 cursor-pointer min-h-[44px]"
           >
             <ArrowLeft className="w-4 h-4" />
             Back to Pricing
           </button>
 
-          <div className="mb-8">
-            <h1 className="font-display text-3xl font-extrabold text-slate-900 tracking-tight">
+          <div className="mb-6 sm:mb-8">
+            <h1
+              className="font-display font-extrabold text-slate-900 tracking-tight"
+              style={{ fontSize: 'clamp(1.55rem, 3.8vw, 2rem)' }}
+            >
               Activate Your Clinic (Manual Payment)
             </h1>
             <p className="text-slate-600 mt-1 text-sm sm:text-base">
@@ -234,21 +248,23 @@ export const CheckoutPage: React.FC<{
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="grid lg:grid-cols-12 gap-6 items-start">
+          <form id="checkout-form" onSubmit={handleSubmit} className="grid lg:grid-cols-12 gap-5 sm:gap-6 items-start">
             {/* Left Form */}
             <div className="lg:col-span-7 space-y-5">
               {error && (
-                <div className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-700">
+                <div role="alert" className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-700">
                   {error}
                 </div>
               )}
 
-              <section className="bg-white rounded-xl border border-slate-200 p-5 sm:p-6 space-y-4">
-                <h2 className="text-base font-bold text-slate-900">1. Clinic & Owner Details</h2>
+              <section className="bg-white rounded-xl border border-slate-200 p-4 sm:p-6 space-y-4 scroll-mt-20">
+                <h2 className="text-base font-bold text-slate-900">1. Clinic &amp; Owner Details</h2>
                 <div className="grid sm:grid-cols-2 gap-4">
                   <FormField label="Clinic name" required>
                     <input
                       type="text"
+                      autoComplete="organization"
+                      enterKeyHint="next"
                       value={clinicName}
                       onChange={(e) => setClinicName(e.target.value)}
                       placeholder="e.g. Al-Shifa Medical Center"
@@ -258,6 +274,8 @@ export const CheckoutPage: React.FC<{
                   <FormField label="Owner / Doctor name" required>
                     <input
                       type="text"
+                      autoComplete="name"
+                      enterKeyHint="next"
                       value={ownerName}
                       onChange={(e) => setOwnerName(e.target.value)}
                       placeholder="e.g. Dr. Kamran Siddiqui"
@@ -267,6 +285,9 @@ export const CheckoutPage: React.FC<{
                   <FormField label="Email address" required>
                     <input
                       type="email"
+                      inputMode="email"
+                      autoComplete="email"
+                      enterKeyHint="next"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="owner@clinic.pk"
@@ -276,6 +297,9 @@ export const CheckoutPage: React.FC<{
                   <FormField label="WhatsApp / Phone" required>
                     <input
                       type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      enterKeyHint="next"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="0300-1234567"
@@ -285,6 +309,8 @@ export const CheckoutPage: React.FC<{
                   <FormField label="City" required>
                     <input
                       type="text"
+                      autoComplete="address-level2"
+                      enterKeyHint="next"
                       value={city}
                       onChange={(e) => setCity(e.target.value)}
                       placeholder="Lahore"
@@ -307,8 +333,8 @@ export const CheckoutPage: React.FC<{
                 </div>
               </section>
 
-              <section className="bg-white rounded-xl border border-slate-200 p-5 sm:p-6 space-y-4">
-                <h2 className="text-base font-bold text-slate-900">2. Manual Payment & Proof Upload</h2>
+              <section className="bg-white rounded-xl border border-slate-200 p-4 sm:p-6 space-y-4 scroll-mt-20">
+                <h2 className="text-base font-bold text-slate-900">2. Manual Payment &amp; Proof Upload</h2>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   {(['Bank Transfer', 'JazzCash', 'EasyPaisa'] as ManualPaymentMethod[]).map((method) => {
@@ -347,7 +373,7 @@ export const CheckoutPage: React.FC<{
                     <button
                       type="button"
                       onClick={() => void handleCopyAccount()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer min-h-[36px]"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer min-h-[44px] sm:min-h-[36px]"
                     >
                       <Copy className="w-3.5 h-3.5" />
                       Copy
@@ -359,6 +385,7 @@ export const CheckoutPage: React.FC<{
                 <FormField label="Transaction / Reference ID" required>
                   <input
                     type="text"
+                    enterKeyHint="next"
                     value={transactionId}
                     onChange={(e) => setTransactionId(e.target.value)}
                     placeholder="e.g. HBL-9940128 or JC-55192033"
@@ -379,14 +406,22 @@ export const CheckoutPage: React.FC<{
                     <button
                       type="button"
                       onClick={() => fileRef.current?.click()}
-                      className={`${btnSecondary} w-full sm:w-auto`}
+                      className={`${btnSecondary} w-full sm:w-auto min-h-[48px]`}
                     >
                       <Upload className="w-4 h-4" />
                       {screenshotFile ? 'Change Screenshot' : 'Upload Payment Screenshot'}
                     </button>
                     {screenshotFile && (
-                      <div className="flex items-center gap-2 text-xs text-emerald-700 font-medium min-w-0">
-                        <FileText className="w-4 h-4 shrink-0" />
+                      <div className="flex items-center gap-2.5 text-xs text-emerald-700 font-medium min-w-0">
+                        {previewUrl ? (
+                          <img
+                            src={previewUrl}
+                            alt="Uploaded payment proof preview"
+                            className="w-10 h-10 rounded-md object-cover border border-emerald-200 shrink-0"
+                          />
+                        ) : (
+                          <FileText className="w-4 h-4 shrink-0" />
+                        )}
                         <span className="truncate">{screenshotFile.name}</span>
                       </div>
                     )}
@@ -399,6 +434,7 @@ export const CheckoutPage: React.FC<{
                 <FormField label="Notes (optional)">
                   <textarea
                     rows={2}
+                    enterKeyHint="done"
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="Any special request, branch count, or preferred username..."
@@ -410,36 +446,36 @@ export const CheckoutPage: React.FC<{
               <button
                 type="submit"
                 disabled={submitting}
-                className={`${btnPrimary} w-full py-3.5 text-base min-h-[52px]`}
+                className={`hidden lg:inline-flex ${btnPrimary} w-full py-3.5 text-base min-h-[52px]`}
               >
                 {submitting ? 'Submitting Request...' : 'Request Admin Approval'}
               </button>
             </div>
 
             {/* Right Summary */}
-            <aside className="lg:col-span-5 lg:sticky lg:top-24 bg-white rounded-xl border border-slate-200 p-5 sm:p-6 space-y-5">
+            <aside className="lg:col-span-5 lg:sticky lg:top-24 bg-white rounded-xl border border-slate-200 p-4 sm:p-6 space-y-4 sm:space-y-5">
               <h2 className="text-base font-bold text-slate-900">Order Summary</h2>
 
               <div className="space-y-2.5 text-sm border-y border-slate-100 py-4">
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-2">
                   <span className="text-slate-500">Selected Plan</span>
                   <span className="font-bold text-slate-900">{selectedPlanObj?.name || plan}</span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-2">
                   <span className="text-slate-500">Billing</span>
                   <span className="font-medium text-slate-800">Monthly (no lock-in)</span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-2">
                   <span className="text-slate-500">External Website Connect</span>
-                  <span className={`font-semibold ${plan === 'Pro' ? 'text-emerald-700' : 'text-slate-500'}`}>
+                  <span className={`font-semibold text-right ${plan === 'Pro' ? 'text-emerald-700' : 'text-slate-500'}`}>
                     {plan === 'Pro' ? 'Eligible (Platform Admin key)' : 'Pro plan only'}
                   </span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-2">
                   <span className="text-slate-500">Payment Method</span>
                   <span className="font-medium text-slate-800">{paymentMethod}</span>
                 </div>
-                <div className="flex justify-between pt-2 border-t border-slate-100 text-base">
+                <div className="flex justify-between gap-2 pt-2 border-t border-slate-100 text-base">
                   <span className="font-bold text-slate-900">Total Payable</span>
                   <span className="font-mono font-extrabold text-teal-700 tabular-nums">
                     {formatPKR(amountPkr)}/mo
@@ -450,11 +486,33 @@ export const CheckoutPage: React.FC<{
               <div className="flex items-start gap-2.5 text-xs text-slate-600 leading-relaxed">
                 <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
                 <span>
-                  After approval, you receive a clinic login link, Super Admin username, and temporary password. On first login you will set your own private username & password.
+                  After approval, you receive a clinic login link, Super Admin username, and temporary password. On first login you will set your own private username &amp; password.
                 </span>
               </div>
             </aside>
           </form>
+        </div>
+
+        {/* Sticky Mobile Submit Bar */}
+        <div className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(15,23,42,0.06)]">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold text-slate-500 truncate">
+                {selectedPlanObj?.name || plan} Plan
+              </div>
+              <div className="font-mono text-base font-extrabold text-teal-700 tabular-nums">
+                {formatPKR(amountPkr)}/mo
+              </div>
+            </div>
+            <button
+              type="submit"
+              form="checkout-form"
+              disabled={submitting}
+              className={`${btnPrimary} min-h-[48px] px-5 shrink-0`}
+            >
+              {submitting ? 'Submitting...' : 'Request Approval'}
+            </button>
+          </div>
         </div>
       </div>
     </SalesLayout>

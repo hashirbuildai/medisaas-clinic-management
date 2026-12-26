@@ -12,14 +12,16 @@ import {
   ChevronDown,
   MessageCircle,
   PlayCircle,
-  Building2,
+  Globe,
+  Sparkles,
+  ExternalLink,
 } from 'lucide-react';
-import { Globe, Sparkles } from 'lucide-react';
 import { SalesLayout } from '../components/SalesLayout';
 import { CLINIC_AUTH_IMAGE, DOCTOR_AVATARS } from '../seed';
 import { navigate } from '../router';
 import { computePlanPrice, formatPKR } from '../utils';
 import { useStore } from '../store';
+import { DEMO_CLINIC_URL, YOUTUBE_DEMO_URL } from '../seo';
 
 const FEATURES = [
   {
@@ -40,7 +42,7 @@ const FEATURES = [
   {
     icon: Receipt,
     title: 'PKR Billing & Receipts',
-    desc: 'Create consultation, lab, medicine, and procedure bills with Cash, JazzCash, EasyPaisa, or Card and instant printable receipts.',
+    desc: 'Create bills from unpaid bookings with lab/medicine items, partial payments, JazzCash/EasyPaisa, and printable receipts.',
   },
   {
     icon: FolderUp,
@@ -55,12 +57,12 @@ const FEATURES = [
   {
     icon: ShieldCheck,
     title: 'Roles & Super Admin Control',
-    desc: 'Give receptionists, doctors, nurses, and clinic admins only the access they need—isolated per clinic.',
+    desc: 'Give receptionists, doctors, and clinic admins only the access they need—strictly isolated per clinic.',
   },
   {
     icon: PlayCircle,
-    title: 'Built-in Staff Guidance Video',
-    desc: 'Upload your clinic training video or link YouTube so every new staff member learns the system in minutes.',
+    title: 'Doctor Inbox & Notifications',
+    desc: 'Send treatment schedule reports straight to admin inbox, book follow-up visits in one click, and alert staff live.',
   },
 ];
 
@@ -68,56 +70,84 @@ const STEPS = [
   {
     num: '01',
     title: 'Choose Your Plan',
-    desc: 'Pick Starter, Growth, or Pro on simple monthly PKR billing—upgrade anytime as your clinic grows.',
+    desc: 'Pick Starter (Rs 2,999), Growth (Rs 6,999), or Pro (Rs 15,000) on monthly PKR billing.',
   },
   {
     num: '02',
     title: 'Pay & Upload Screenshot',
-    desc: 'Transfer via Bank Transfer, JazzCash, or EasyPaisa and attach your payment receipt. No card required.',
+    desc: 'Transfer via Bank Transfer, JazzCash, or EasyPaisa and attach your receipt. No card required.',
   },
   {
     num: '03',
     title: 'Admin Approval',
-    desc: 'Our team verifies your payment, sets up your branded clinic workspace, and creates your Super Admin login.',
+    desc: 'We verify your payment, set up your branded clinic workspace, and create your Super Admin login.',
   },
   {
     num: '04',
     title: 'Launch Software Portal',
-    desc: 'Receive your clinic login link and temporary password on WhatsApp to start managing tokens, patients, and billing.',
+    desc: 'Receive your clinic login link and temporary password on WhatsApp to start managing tokens and billing.',
   },
 ];
 
+// Matches FAQPage JSON-LD in index.html verbatim for rich results
 const FAQS = [
   {
-    q: 'Do I need a credit or debit card to subscribe?',
-    a: 'No. MediSaaS uses manual Pakistani payment methods—Bank Transfer, JazzCash, and EasyPaisa. Simply upload your transfer screenshot on the checkout page and our team activates your clinic.',
+    q: 'What are the MediSaaS pricing plans in Pakistan?',
+    a: 'MediSaaS offers three simple monthly PKR plans: Starter at Rs 2,999/month for solo clinics (1 doctor), Growth at Rs 6,999/month for multi-doctor practices (up to 5 doctors, lab files, and reports), and Pro at Rs 15,000/month with unlimited doctors and staff plus external website booking API.',
   },
   {
-    q: 'How fast is my clinic account activated after payment?',
-    a: 'During business hours (9 AM – 9 PM PKT), most clinics are verified and activated within 1–2 hours. You receive your clinic software login link and temporary Super Admin credentials on WhatsApp and email.',
+    q: 'How do I pay for MediSaaS?',
+    a: 'We accept JazzCash, EasyPaisa, and direct Pakistani bank transfer with no credit card required. On the checkout page, copy our payment account details, transfer your plan fee, and upload the payment screenshot along with your clinic details.',
   },
   {
-    q: 'Is my clinic data private from other clinics?',
-    a: 'Yes. Every patient, appointment, bill, staff account, and uploaded file is strictly scoped to your clinic ID in Cloudflare D1 and KV storage. Other clinics can never view your records.',
+    q: 'How long does clinic approval and setup take?',
+    a: 'After you submit your payment screenshot on the checkout page, our team reviews and approves your order—usually within 1–2 hours during business hours (9 AM – 9 PM PKT). Once approved, your clinic receives its own software login link and temporary Super Admin credentials that you replace on first sign-in.',
   },
   {
-    q: 'Can our clinic add multiple receptionists, doctors, and admins?',
-    a: 'Yes. Once your Super Admin logs in and sets a private password, you can add clinic Admins, Doctors, Receptionists, and Nurses from the Staff & Roles page with custom login credentials.',
+    q: 'Does MediSaaS include an external clinic website API?',
+    a: 'Yes. The Pro plan (Rs 15,000/month) includes a clinic slug and scoped API key so your external clinic website or AI booking assistant can fetch doctors, services, live token queues, and accept online bookings with advance payment screenshots.',
   },
   {
-    q: 'Does it work properly on mobile phones for doctors and receptionists?',
-    a: 'Yes. The software includes a mobile bottom navigation bar, large 44px+ tap targets, stacked card views on small screens, and camera capture for uploading patient prescriptions or reports.',
+    q: 'Is MediSaaS mobile friendly for doctors and receptionists?',
+    a: 'Yes. Every screen—including patient lookup, appointment tokens, billing receipts, notifications, and the doctor-to-admin inbox—works smoothly on Android phones, iPhones, tablets, and desktop browsers with bottom navigation, large tap targets, and camera capture for report uploads.',
+  },
+  {
+    q: 'How is our clinic data secured?',
+    a: 'Your clinic records are isolated by clinic ID in Cloudflare D1 and KV storage. Every API request enforces server-side role permissions (Super Admin, Admin, Doctor, and Receptionist) with PBKDF2 password hashing, so other clinics can never access your data.',
   },
 ];
 
 export const LandingPage: React.FC = () => {
   const { state } = useStore();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [aboutExpanded, setAboutExpanded] = useState(false);
+  const [activePlanSlide, setActivePlanSlide] = useState(0);
+  const plansScrollRef = React.useRef<HTMLDivElement>(null);
   const activePlans = state.plans.filter((p) => p.active);
   const lowestMonthly =
     activePlans.length > 0
       ? Math.min(...activePlans.map((p) => p.monthlyPkr))
       : 2999;
+
+  const handlePlansScroll = () => {
+    const el = plansScrollRef.current;
+    if (!el || !activePlans.length) return;
+    const cardWidth = el.scrollWidth / activePlans.length;
+    const idx = Math.min(activePlans.length - 1, Math.max(0, Math.round(el.scrollLeft / cardWidth)));
+    setActivePlanSlide(idx);
+  };
+
+  const scrollToPlan = (idx: number) => {
+    const el = plansScrollRef.current;
+    if (!el) return;
+    const card = el.children[idx] as HTMLElement | undefined;
+    if (card) card.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  };
+
+  const scrollToSection = (id: string) => {
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   return (
     <SalesLayout activePath="/">
@@ -125,22 +155,29 @@ export const LandingPage: React.FC = () => {
       <section className="relative overflow-hidden bg-[#0B1526] text-white">
         <img
           src={CLINIC_AUTH_IMAGE}
-          alt="Modern Pakistani outpatient clinic"
+          alt="Modern outpatient clinic reception desk in Pakistan using MediSaaS clinic management software"
+          width={1280}
+          height={720}
+          fetchPriority="high"
+          decoding="async"
           className="absolute inset-0 w-full h-full object-cover opacity-20"
         />
         <div className="absolute inset-0 bg-gradient-to-br from-[#0B1526] via-[#0B1526]/95 to-teal-950/85" />
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-24 grid lg:grid-cols-12 gap-12 items-center">
-          <div className="lg:col-span-7 space-y-6">
+        <div className="relative max-w-7xl mx-auto px-4 max-[360px]:px-3 sm:px-6 lg:px-8 py-10 sm:py-16 lg:py-24 grid lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          <div className="lg:col-span-7 space-y-5 sm:space-y-6">
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-teal-300 border-l-2 border-teal-400 pl-3">
-              Trusted workflow for Pakistani OPD & multi-doctor clinics
+              Trusted workflow for Pakistani OPD &amp; multi-doctor clinics
             </div>
-            <h1 className="font-display text-4xl sm:text-5xl lg:text-[54px] font-extrabold tracking-tight leading-[1.08]" style={{ textWrap: 'balance' }}>
-              Run your entire clinic from token queue to PKR receipt.
+            <h1
+              className="font-display font-extrabold tracking-tight leading-[1.08]"
+              style={{ fontSize: 'clamp(1.85rem, 5.2vw, 3.35rem)', textWrap: 'balance' }}
+            >
+              Clinic Management Software for Pakistan — From Token Queue to PKR Receipt.
             </h1>
-            <p className="text-base sm:text-lg text-slate-300 max-w-2xl leading-relaxed">
-              MediSaaS replaces paper registers with a calm, mobile-ready dashboard for patients, daily doctor queues, digital prescriptions, lab file uploads, billing, and monthly income reports.
+            <p className="text-[15px] sm:text-lg text-slate-300 max-w-2xl leading-relaxed">
+              MediSaaS replaces paper registers with a calm, mobile-ready dashboard for patients, daily doctor queues, PKR billing, doctor inbox reports, advance payment verification, and AI booking.
             </p>
-            <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <div className="flex flex-col sm:flex-row gap-3 pt-1">
               <button
                 type="button"
                 onClick={() => navigate('/pricing')}
@@ -149,29 +186,55 @@ export const LandingPage: React.FC = () => {
                 Choose a Plan (PKR)
                 <ArrowRight className="w-4 h-4" />
               </button>
+              <a
+                href={YOUTUBE_DEMO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-base transition-colors min-h-[50px]"
+              >
+                <PlayCircle className="w-4 h-4 text-teal-300" />
+                Watch Video Tour
+              </a>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs sm:text-sm text-teal-200/90 pt-1">
               <button
                 type="button"
-                onClick={() => navigate('/clinic/shifa-care')}
-                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-base transition-colors cursor-pointer min-h-[50px]"
+                onClick={() => scrollToSection('features')}
+                className="underline underline-offset-4 hover:text-white cursor-pointer min-h-[36px] inline-flex items-center"
               >
-                <Globe className="w-4 h-4 text-teal-300" />
-                Connected Demo Clinic Site
+                Explore features
               </button>
+              <button
+                type="button"
+                onClick={() => scrollToSection('faq')}
+                className="underline underline-offset-4 hover:text-white cursor-pointer min-h-[36px] inline-flex items-center"
+              >
+                Read FAQ
+              </button>
+              <a
+                href={DEMO_CLINIC_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-4 hover:text-white inline-flex items-center gap-1 min-h-[36px]"
+              >
+                Live demo clinic website
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
             </div>
-            <div className="grid grid-cols-3 gap-4 sm:gap-8 pt-6 border-t border-white/10 max-w-lg text-sm">
+            <div className="grid grid-cols-3 gap-3 sm:gap-8 pt-5 border-t border-white/10 max-w-lg text-sm">
               <div>
-                <div className="font-mono text-2xl font-bold text-white">
+                <div className="font-mono text-lg sm:text-2xl font-bold text-white tabular-nums">
                   Rs {lowestMonthly.toLocaleString('en-PK')}
                 </div>
-                <div className="text-slate-400 text-xs mt-0.5">Starting monthly</div>
+                <div className="text-slate-400 text-[11px] sm:text-xs mt-0.5">Starting monthly</div>
               </div>
               <div>
-                <div className="font-mono text-2xl font-bold text-white">No Card</div>
-                <div className="text-slate-400 text-xs mt-0.5">Bank / JazzCash / EasyPaisa</div>
+                <div className="font-mono text-lg sm:text-2xl font-bold text-white">No Card</div>
+                <div className="text-slate-400 text-[11px] sm:text-xs mt-0.5">JazzCash / EasyPaisa</div>
               </div>
               <div>
-                <div className="font-mono text-2xl font-bold text-white">Mobile</div>
-                <div className="text-slate-400 text-xs mt-0.5">Works at 360px</div>
+                <div className="font-mono text-lg sm:text-2xl font-bold text-white">Mobile</div>
+                <div className="text-slate-400 text-[11px] sm:text-xs mt-0.5">Ready at 360px</div>
               </div>
             </div>
           </div>
@@ -180,39 +243,39 @@ export const LandingPage: React.FC = () => {
           <div className="lg:col-span-5">
             <div className="rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-200 overflow-hidden">
               <div className="bg-slate-900 px-4 py-3 flex items-center justify-between text-xs text-slate-300">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
-                  <span className="font-semibold text-white">Shifa Care Medical Center</span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0" />
+                  <span className="font-semibold text-white truncate">Shifa Care Medical Center</span>
                 </div>
-                <span className="font-mono text-teal-300">Live Preview</span>
+                <span className="font-mono text-teal-300 shrink-0">Live Preview</span>
               </div>
-              <div className="p-4 sm:p-5 space-y-4 bg-[#F4F7F9]">
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="bg-white rounded-xl border border-slate-200 p-3.5">
+              <div className="p-3.5 sm:p-5 space-y-3 sm:space-y-4 bg-[#F4F7F9]">
+                <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                  <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-3.5">
                     <div className="text-xs text-slate-500 font-medium">Today's Income</div>
-                    <div className="font-mono text-lg sm:text-xl font-bold text-slate-900 mt-1">
+                    <div className="font-mono text-base sm:text-xl font-bold text-slate-900 mt-1 tabular-nums">
                       PKR 17,600
                     </div>
                     <div className="text-[11px] font-semibold text-emerald-700 mt-0.5">+18% vs yesterday</div>
                   </div>
-                  <div className="bg-white rounded-xl border border-slate-200 p-3.5">
+                  <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-3.5">
                     <div className="text-xs text-slate-500 font-medium">Tokens Waiting</div>
-                    <div className="font-mono text-lg sm:text-xl font-bold text-teal-700 mt-1">
+                    <div className="font-mono text-base sm:text-xl font-bold text-teal-700 mt-1 tabular-nums">
                       6 Patients
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5">3 doctors active</div>
                   </div>
                 </div>
 
-                <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5">
+                <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-3.5 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-900">Active Token Queue</span>
                     <span className="text-[11px] font-mono text-teal-700 font-semibold">Auto-numbered</span>
                   </div>
                   {[
-                    { tok: '02', name: 'Kamran Malik', doc: 'Dr. Tariq Khan', img: DOCTOR_AVATARS.tariq, status: 'In Consultation', color: 'text-teal-700 bg-teal-50' },
-                    { tok: '03', name: 'Sadia Mehmood', doc: 'Dr. Tariq Khan', img: DOCTOR_AVATARS.tariq, status: 'Waiting', color: 'text-amber-700 bg-amber-50' },
-                    { tok: '01', name: 'Hamza Raza', doc: 'Dr. Hira Khan', img: DOCTOR_AVATARS.hira, status: 'Waiting', color: 'text-amber-700 bg-amber-50' },
+                    { tok: '02', name: 'Kamran Malik', doc: 'Dr. Tariq Khan', status: 'In Consultation', color: 'text-teal-700 bg-teal-50' },
+                    { tok: '03', name: 'Sadia Mehmood', doc: 'Dr. Tariq Khan', status: 'Waiting', color: 'text-amber-700 bg-amber-50' },
+                    { tok: '01', name: 'Hamza Raza', doc: 'Dr. Hira Khan', status: 'Waiting', color: 'text-amber-700 bg-amber-50' },
                   ].map((item) => (
                     <div key={`${item.tok}-${item.name}`} className="flex items-center justify-between gap-2 py-1.5 border-t border-slate-100 first:border-t-0">
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -224,23 +287,55 @@ export const LandingPage: React.FC = () => {
                           <div className="text-[11px] text-slate-500 truncate">{item.doc}</div>
                         </div>
                       </div>
-                      <span className={`px-2 py-1 rounded-md text-[10px] font-semibold whitespace-nowrap ${item.color}`}>
+                      <span className={`px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 ${item.color}`}>
                         {item.status}
                       </span>
                     </div>
                   ))}
                 </div>
 
-                <div className="bg-white rounded-xl border border-slate-200 p-3.5 flex items-center justify-between gap-3">
-                  <div className="flex -space-x-2">
-                    <img src={DOCTOR_AVATARS.tariq} alt="Doctor" className="w-8 h-8 rounded-full object-cover border-2 border-white" />
-                    <img src={DOCTOR_AVATARS.hira} alt="Doctor" className="w-8 h-8 rounded-full object-cover border-2 border-white" />
-                    <img src={DOCTOR_AVATARS.usman} alt="Doctor" className="w-8 h-8 rounded-full object-cover border-2 border-white" />
-                    <img src={DOCTOR_AVATARS.sana} alt="Doctor" className="w-8 h-8 rounded-full object-cover border-2 border-white" />
+                <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-3.5 flex items-center justify-between gap-3">
+                  <div className="flex -space-x-2 shrink-0">
+                    <img
+                      src={DOCTOR_AVATARS.tariq}
+                      alt="Dr. Tariq Khan, General Physician"
+                      width={32}
+                      height={32}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-8 h-8 rounded-full object-cover border-2 border-white"
+                    />
+                    <img
+                      src={DOCTOR_AVATARS.hira}
+                      alt="Dr. Hira Khan, Pediatrician"
+                      width={32}
+                      height={32}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-8 h-8 rounded-full object-cover border-2 border-white"
+                    />
+                    <img
+                      src={DOCTOR_AVATARS.usman}
+                      alt="Dr. Usman Farooq, Cardiologist"
+                      width={32}
+                      height={32}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-8 h-8 rounded-full object-cover border-2 border-white"
+                    />
+                    <img
+                      src={DOCTOR_AVATARS.sana}
+                      alt="Dr. Sana Qureshi, Dermatologist"
+                      width={32}
+                      height={32}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-8 h-8 rounded-full object-cover border-2 border-white"
+                    />
                   </div>
-                  <div className="text-right">
+                  <div className="text-right min-w-0">
                     <div className="text-xs font-bold text-slate-900">Branded for your clinic</div>
-                    <div className="text-[11px] text-slate-500">Custom logo, color & receipts</div>
+                    <div className="text-[11px] text-slate-500">Custom logo, color &amp; receipts</div>
                   </div>
                 </div>
               </div>
@@ -250,31 +345,34 @@ export const LandingPage: React.FC = () => {
       </section>
 
       {/* Features */}
-      <section className="py-16 sm:py-20 bg-white">
+      <section id="features" className="py-12 sm:py-20 bg-white scroll-mt-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="max-w-2xl mb-12">
+          <div className="max-w-2xl mb-8 sm:mb-12">
             <p className="text-sm font-semibold text-teal-700">Everything Your Clinic Needs</p>
-            <h2 className="font-display text-3xl sm:text-4xl font-extrabold text-slate-900 mt-1.5 tracking-tight">
+            <h2
+              className="font-display font-extrabold text-slate-900 mt-1.5 tracking-tight"
+              style={{ fontSize: 'clamp(1.5rem, 3.6vw, 2.25rem)' }}
+            >
               Simple for receptionists. Fast for doctors. Clear for owners.
             </h2>
-            <p className="text-slate-600 mt-3 text-base">
-              Built with plain-English labels so clinic staff start working on day one without lengthy IT training.
+            <p className="text-slate-600 mt-2.5 text-[15px] sm:text-base">
+              Built with plain-English labels so Pakistani clinic staff start working on day one without lengthy IT training.
             </p>
           </div>
 
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-5">
             {FEATURES.map((f) => {
               const Icon = f.icon;
               return (
                 <div
                   key={f.title}
-                  className="rounded-xl border border-slate-200 p-5 bg-white hover:border-teal-300 hover:shadow-sm transition-all"
+                  className="rounded-xl border border-slate-200 p-3 sm:p-5 bg-white hover:border-teal-300 hover:shadow-sm transition-all"
                 >
-                  <div className="w-10 h-10 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center mb-4">
-                    <Icon className="w-5 h-5" />
+                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center mb-2.5 sm:mb-4">
+                    <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
                   </div>
-                  <h3 className="font-bold text-slate-900 text-base">{f.title}</h3>
-                  <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">{f.desc}</p>
+                  <h3 className="font-bold text-slate-900 text-[13px] sm:text-base leading-snug">{f.title}</h3>
+                  <p className="text-xs sm:text-sm text-slate-600 mt-1 sm:mt-1.5 leading-relaxed line-clamp-3 sm:line-clamp-none">{f.desc}</p>
                 </div>
               );
             })}
@@ -283,24 +381,27 @@ export const LandingPage: React.FC = () => {
       </section>
 
       {/* How It Works */}
-      <section className="py-16 sm:py-20 bg-slate-50 border-y border-slate-200">
+      <section className="py-12 sm:py-20 bg-slate-50 border-y border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-12">
+          <div className="text-center max-w-2xl mx-auto mb-8 sm:mb-12">
             <p className="text-sm font-semibold text-teal-700">How Activation Works</p>
-            <h2 className="font-display text-3xl sm:text-4xl font-extrabold text-slate-900 mt-1.5 tracking-tight">
+            <h2
+              className="font-display font-extrabold text-slate-900 mt-1.5 tracking-tight"
+              style={{ fontSize: 'clamp(1.5rem, 3.6vw, 2.25rem)' }}
+            >
               Live in 4 straightforward steps
             </h2>
-            <p className="text-slate-600 mt-2">
+            <p className="text-slate-600 mt-2 text-[15px] sm:text-base">
               Manual local verification keeps onboarding personal and secure—no international cards needed.
             </p>
           </div>
 
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
             {STEPS.map((s) => (
-              <div key={s.num} className="bg-white rounded-xl border border-slate-200 p-6 space-y-3">
-                <div className="font-mono text-sm font-bold text-teal-700">{s.num}</div>
-                <h3 className="font-bold text-slate-900 text-lg">{s.title}</h3>
-                <p className="text-sm text-slate-600 leading-relaxed">{s.desc}</p>
+              <div key={s.num} className="bg-white rounded-xl border border-slate-200 p-4 sm:p-6 space-y-2 sm:space-y-3">
+                <div className="font-mono text-xs sm:text-sm font-bold text-teal-700">{s.num}</div>
+                <h3 className="font-bold text-slate-900 text-sm sm:text-lg leading-snug">{s.title}</h3>
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{s.desc}</p>
               </div>
             ))}
           </div>
@@ -308,12 +409,15 @@ export const LandingPage: React.FC = () => {
       </section>
 
       {/* Pricing Preview */}
-      <section className="py-16 sm:py-20 bg-white">
+      <section id="pricing-preview" className="py-12 sm:py-20 bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8 sm:mb-10">
             <div>
               <p className="text-sm font-semibold text-teal-700">Simple Monthly PKR Pricing</p>
-              <h2 className="font-display text-3xl sm:text-4xl font-extrabold text-slate-900 mt-1.5 tracking-tight">
+              <h2
+                className="font-display font-extrabold text-slate-900 mt-1.5 tracking-tight"
+                style={{ fontSize: 'clamp(1.5rem, 3.6vw, 2.25rem)' }}
+              >
                 Plans built for every clinic size
               </h2>
             </div>
@@ -322,14 +426,18 @@ export const LandingPage: React.FC = () => {
             </p>
           </div>
 
-          <div className={`grid gap-6 ${activePlans.length === 1 ? 'max-w-md mx-auto' : activePlans.length === 2 ? 'md:grid-cols-2 max-w-4xl mx-auto' : 'md:grid-cols-3'}`}>
+          <div
+            ref={plansScrollRef}
+            onScroll={handlePlansScroll}
+            className={`flex md:grid overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-2 md:pb-0 gap-4 sm:gap-6 ${activePlans.length === 1 ? 'max-w-md md:mx-auto' : activePlans.length === 2 ? 'md:grid-cols-2 max-w-4xl md:mx-auto' : 'md:grid-cols-3'}`}
+          >
             {activePlans.map((plan) => {
               const price = computePlanPrice(plan.id, 'monthly', state.plans);
               const isPro = plan.id === 'Pro' || plan.tier === 'Pro';
               return (
                 <div
                   key={plan.id}
-                  className={`rounded-2xl p-6 flex flex-col border ${
+                  className={`snap-center shrink-0 w-[86%] sm:w-[70%] md:w-auto rounded-2xl p-5 sm:p-6 flex flex-col border ${
                     plan.popular
                       ? 'border-teal-600 ring-2 ring-teal-600/20 bg-white shadow-lg'
                       : isPro
@@ -375,7 +483,7 @@ export const LandingPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => navigate(`/checkout?plan=${plan.id}`)}
-                    className={`w-full py-3 rounded-lg font-semibold text-sm transition-colors cursor-pointer min-h-[46px] ${
+                    className={`w-full py-3 rounded-lg font-semibold text-sm transition-colors cursor-pointer min-h-[48px] ${
                       plan.popular
                         ? 'bg-teal-700 hover:bg-teal-800 text-white'
                         : 'bg-slate-900 hover:bg-slate-800 text-white'
@@ -387,32 +495,67 @@ export const LandingPage: React.FC = () => {
               );
             })}
           </div>
+          {activePlans.length > 1 && (
+            <div className="flex md:hidden items-center justify-center gap-2 mt-4" role="tablist" aria-label="Plan carousel slides">
+              {activePlans.map((plan, idx) => (
+                <button
+                  key={plan.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activePlanSlide === idx}
+                  aria-label={`View ${plan.name} plan`}
+                  onClick={() => scrollToPlan(idx)}
+                  className={`h-2.5 rounded-full transition-all cursor-pointer ${
+                    activePlanSlide === idx ? 'w-6 bg-teal-700' : 'w-2.5 bg-slate-300'
+                  }`}
+                />
+              ))}
+            </div>
+          )}
+          <div className="text-center mt-6">
+            <a
+              href="#/pricing"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/pricing');
+              }}
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-teal-700 hover:text-teal-800 min-h-[44px]"
+            >
+              Compare full Starter, Growth &amp; Pro clinic software features
+              <ArrowRight className="w-4 h-4" />
+            </a>
+          </div>
         </div>
       </section>
 
-      {/* External Website Connect + Connected Demo preview */}
-      <section className="py-16 bg-slate-50 border-t border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid lg:grid-cols-2 gap-10 items-center">
+      {/* External Website Connect */}
+      <section className="py-12 sm:py-16 bg-slate-50 border-t border-slate-200">
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="space-y-4">
-            <div className="inline-flex items-center gap-2 text-sm font-semibold text-teal-700">
-              <Sparkles className="w-4 h-4" />
+            <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-teal-700">
+              <Sparkles className="w-4 h-4 shrink-0" />
               Included on Pro · External Website Connect (Slug + API Key)
             </div>
-            <h2 className="font-display text-3xl font-extrabold text-slate-900 tracking-tight">
+            <h2
+              className="font-display font-extrabold text-slate-900 tracking-tight"
+              style={{ fontSize: 'clamp(1.4rem, 3.2vw, 1.95rem)' }}
+            >
               Connect your external clinic website directly to your token queue.
             </h2>
-            <p className="text-slate-600 leading-relaxed">
+            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
               On the Pro plan, MediSaaS Platform Admin activates your clinic slug and issues a scoped API key so your external clinic website pulls live doctor schedules, fees, services, and pushes online bookings &amp; advance payment proofs straight into your reception queue.
             </p>
-            <div className="flex flex-wrap gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => navigate('/clinic/shifa-care')}
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm cursor-pointer min-h-[46px]"
+            <div className="flex flex-col sm:flex-row flex-wrap gap-3 pt-1">
+              <a
+                href={DEMO_CLINIC_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm min-h-[46px]"
               >
                 <Globe className="w-4 h-4" />
-                Visit Connected Demo Site
-              </button>
+                Visit Live Demo Clinic Site
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
               <button
                 type="button"
                 onClick={() => navigate('/checkout?plan=Pro')}
@@ -422,55 +565,75 @@ export const LandingPage: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      </section>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-sm">
-            <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-              Sample Provisioned Clinics
-            </div>
-            {[
-              { name: 'Shifa Care Medical Center', city: 'Lahore', badge: 'Pro · Connected Demo', color: '#0F766E', initials: 'SC', slug: 'shifa-care', clickable: true },
-              { name: 'Al-Noor Family Clinic', city: 'Karachi', badge: 'Starter · Software Only', color: '#0369A1', initials: 'AN', slug: 'al-noor-family', clickable: false },
-              { name: 'Margalla Ortho Care', city: 'Islamabad', badge: 'Growth · Software Only', color: '#1E293B', initials: 'MO', slug: 'margalla-ortho', clickable: false },
-            ].map((c) => (
-              <div key={c.name} className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    className="w-10 h-10 rounded-lg text-white font-display font-bold text-sm flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: c.color }}
-                  >
-                    {c.initials}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="font-bold text-slate-900 text-sm truncate">{c.name}</div>
-                    <div className="text-xs text-slate-500">
-                      {c.city} · {c.clickable ? `#/clinic/${c.slug}` : 'Clinic Portal'}
-                    </div>
-                  </div>
-                </div>
-                {c.clickable ? (
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/clinic/${c.slug}`)}
-                    className="text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 px-2.5 py-1.5 rounded-md border border-teal-200/70 shrink-0 cursor-pointer whitespace-nowrap"
-                  >
-                    {c.badge}
-                  </button>
-                ) : (
-                  <span className="text-xs font-semibold text-slate-600 bg-white px-2.5 py-1.5 rounded-md border border-slate-200 shrink-0 whitespace-nowrap">
-                    {c.badge}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
+      {/* SEO Overview Section — Accordion on mobile, expanded on desktop */}
+      <section className="py-10 sm:py-16 bg-white border-t border-slate-200">
+        <div className="max-w-5xl mx-auto px-4 max-[360px]:px-3 sm:px-6 lg:px-8 space-y-4">
+          <h2
+            className="font-display font-extrabold text-slate-900 tracking-tight"
+            style={{ fontSize: 'clamp(1.3rem, 3vw, 1.85rem)' }}
+          >
+            Cloud Clinic Management Software Built for Doctors &amp; Clinics in Pakistan
+          </h2>
+          <p className={`text-[15px] text-slate-600 leading-relaxed ${aboutExpanded ? '' : 'line-clamp-3 md:line-clamp-none'}`}>
+            Whether you run a single-doctor clinic in Lahore, a busy pediatric practice in Karachi, or a multi-specialty medical center in Islamabad, MediSaaS keeps your front desk, consultation rooms, and accounting synced in real time. Receptionists issue automatic OPD token numbers, verify JazzCash or EasyPaisa advance payment screenshots, and create PKR bills directly from unpaid bookings with printable receipts.
+          </p>
+          <p className={`text-[15px] text-slate-600 leading-relaxed ${aboutExpanded ? 'block' : 'hidden md:block'}`}>
+            Doctors get a clean mobile-friendly login to review their own patients, submit structured treatment schedule reports to the admin inbox, and receive instant clinic notifications. Need online appointments on your own website? Upgrade to the Pro plan to connect any external clinic website or AI booking flow directly to your live schedule. Review{' '}
+            <a
+              href="#/pricing"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/pricing');
+              }}
+              className="text-teal-700 font-semibold underline underline-offset-2 hover:text-teal-800"
+            >
+              PKR pricing plans
+            </a>
+            ,{' '}
+            <a
+              href="#/checkout"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/checkout');
+              }}
+              className="text-teal-700 font-semibold underline underline-offset-2 hover:text-teal-800"
+            >
+              order your clinic portal
+            </a>
+            , or{' '}
+            <a
+              href={YOUTUBE_DEMO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-teal-700 font-semibold underline underline-offset-2 hover:text-teal-800"
+            >
+              watch the full MediSaaS demo on YouTube
+            </a>
+            .
+          </p>
+          <button
+            type="button"
+            onClick={() => setAboutExpanded((v) => !v)}
+            aria-expanded={aboutExpanded}
+            className="md:hidden inline-flex items-center gap-1.5 text-sm font-semibold text-teal-700 min-h-[44px] cursor-pointer"
+          >
+            {aboutExpanded ? 'Show less' : 'Read more about MediSaaS'}
+            <ChevronDown className={`w-4 h-4 transition-transform ${aboutExpanded ? 'rotate-180' : ''}`} />
+          </button>
         </div>
       </section>
 
       {/* FAQ */}
-      <section className="py-16 sm:py-20 bg-white border-t border-slate-200">
+      <section id="faq" className="py-12 sm:py-20 bg-slate-50 border-t border-slate-200 scroll-mt-16">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-10">
-            <h2 className="font-display text-3xl font-extrabold text-slate-900 tracking-tight">
+          <div className="text-center mb-8 sm:mb-10">
+            <h2
+              className="font-display font-extrabold text-slate-900 tracking-tight"
+              style={{ fontSize: 'clamp(1.5rem, 3.6vw, 2rem)' }}
+            >
               Frequently Asked Questions
             </h2>
           </div>
@@ -481,10 +644,11 @@ export const LandingPage: React.FC = () => {
                 <div key={item.q} className="border border-slate-200 rounded-xl overflow-hidden bg-white">
                   <button
                     type="button"
+                    aria-expanded={isOpen}
                     onClick={() => setOpenFaq(isOpen ? null : idx)}
-                    className="w-full px-5 py-4 flex items-center justify-between gap-4 text-left font-semibold text-slate-900 cursor-pointer min-h-[54px]"
+                    className="w-full px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between gap-3 text-left font-semibold text-slate-900 cursor-pointer min-h-[52px]"
                   >
-                    <span className="text-sm sm:text-base">{item.q}</span>
+                    <span className="text-sm sm:text-base leading-snug">{item.q}</span>
                     <ChevronDown
                       className={`w-4 h-4 text-slate-500 shrink-0 transition-transform ${
                         isOpen ? 'rotate-180' : ''
@@ -492,7 +656,7 @@ export const LandingPage: React.FC = () => {
                     />
                   </button>
                   {isOpen && (
-                    <div className="px-5 pb-4 text-sm text-slate-600 leading-relaxed border-t border-slate-100 pt-3">
+                    <div className="px-4 sm:px-5 pb-4 text-sm text-slate-600 leading-relaxed border-t border-slate-100 pt-3">
                       {item.a}
                     </div>
                   )}
@@ -504,8 +668,8 @@ export const LandingPage: React.FC = () => {
       </section>
 
       {/* WhatsApp CTA */}
-      <section className="py-14 bg-teal-800 text-white">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-6 text-center md:text-left">
+      <section className="py-12 sm:py-14 bg-teal-800 text-white">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-5 sm:gap-6 text-center md:text-left">
           <div>
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight">
               Ready to modernize your clinic desk?
@@ -518,7 +682,7 @@ export const LandingPage: React.FC = () => {
             <a
               href="https://wa.me/923000000000?text=Assalam-o-Alaikum%2C%20please%20share%20a%20demo%20of%20MediSaaS."
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm min-h-[48px]"
             >
               <MessageCircle className="w-4 h-4" />

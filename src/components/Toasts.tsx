@@ -8,7 +8,7 @@ export const ToastContainer: React.FC = () => {
 
   return (
     <div
-      className="fixed bottom-20 lg:bottom-5 right-4 z-[60] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none no-print"
+      className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] lg:bottom-5 right-3 sm:right-4 z-[60] flex flex-col gap-2 max-w-sm w-[calc(100vw-1.5rem)] sm:w-[calc(100vw-2rem)] pointer-events-none no-print"
       aria-live="polite"
     >
       {toasts.map((toast) => {
@@ -24,7 +24,7 @@ export const ToastContainer: React.FC = () => {
         return (
           <div
             key={toast.id}
-            className="toast-enter pointer-events-auto flex items-center gap-3 px-4 py-3 bg-slate-900 text-white text-sm rounded-lg shadow-lg border border-slate-700/80"
+            className="toast-enter pointer-events-auto flex items-center gap-3 px-4 py-3 bg-slate-900 text-white text-sm rounded-xl shadow-lg border border-slate-700/80"
           >
             {icon}
             <span className="flex-1 leading-snug">{toast.message}</span>
@@ -32,7 +32,7 @@ export const ToastContainer: React.FC = () => {
               type="button"
               onClick={() => dismissToast(toast.id)}
               aria-label="Dismiss notification"
-              className="text-slate-400 hover:text-white p-1 rounded cursor-pointer"
+              className="text-slate-400 hover:text-white p-2 -mr-1.5 rounded-lg cursor-pointer min-h-[36px] min-w-[36px] flex items-center justify-center"
             >
               <X className="w-4 h-4" />
             </button>

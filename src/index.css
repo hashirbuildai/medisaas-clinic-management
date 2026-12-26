@@ -27,6 +27,50 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+}
+
+/* Safe-area utilities for notched phones & sticky bottom bars */
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.px-safe {
+  padding-left: max(0px, env(safe-area-inset-left));
+  padding-right: max(0px, env(safe-area-inset-right));
+}
+
+/* Prevent iOS auto-zoom on form controls on small screens */
+@media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Smooth tap feedback on touch devices without sticky hover states */
+@media (hover: none) {
+  button:active,
+  a:active {
+    opacity: 0.92;
+  }
+}
+
+/* Hide scrollbars cleanly for compact horizontal snap strips on mobile */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Smooth reduced motion respect */
